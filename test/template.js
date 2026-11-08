@@ -5,6 +5,7 @@
 // The example is the folder of its repository next to this one, ../caits-example, with its changes: clone IngeniozIT/caits-example there.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -20,6 +21,26 @@ const projects = [{ name: "empty", options: [] }, { name: "example", options: ["
  * run first, as on a new project: Vite warns of some files only while Vitest has not kept their transforms.
  */
 const CHECKS = ["typecheck", "lint:code", "lint:architecture", "test:coverage", "test:mutation", "test:e2e"];
+
+/**
+ * The ports of the projects, which their .env file gives: the test runs also while the developer runs a server, or the end-to-end tests,
+ * of their own. The commands run without the ports of the environment, which would win over the file: an empty variable counts as none.
+ */
+const PORTS = { PORT: "4321", HMR_PORT: "24679", E2E_PORT: "4322" };
+const WITHOUT_PORTS = { PORT: "", HMR_PORT: "", E2E_PORT: "" };
+
+/**
+ * Holds the default port of the end-to-end tests, 4310, while the checks run: `caits e2e` refuses a port in use, so the tests pass only on
+ * the E2E_PORT of the .env file. When another program uses the port, it holds it already. Gives what lets it go.
+ */
+async function holdDefaultE2EPort() {
+  const holder = createServer();
+  await new Promise(resolve => {
+    holder.once("error", resolve);
+    holder.listen(4310, "127.0.0.1", () => resolve(undefined));
+  });
+  return () => holder.close(() => {});
+}
 
 /** A line that warns, of npm, Vite, Vitest, Stryker, Node or CAITS, or one where npm reports vulnerabilities of the packages. */
 const WARNING = /\bwarn|deprecat|sourcemap for|[1-9]\d* (\w+ severity )?vulnerabilit/i;
@@ -42,7 +63,7 @@ function expectNoWarning(output, what) {
  */
 function run(command, args, cwd) {
   console.log(`\n> ${[command, ...args].join(" ")}`);
-  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...WITHOUT_PORTS } });
   process.stdout.write(stdout);
   process.stderr.write(stderr);
   if (status !== 0) throw new Error(`failed: ${[command, ...args].join(" ")} (in ${cwd})`);
@@ -52,14 +73,13 @@ function run(command, args, cwd) {
 /**
  * `npm run dev` keeps its pages after a build, which empties dist/, and after a change of the Vite configuration, which restarts Vite.
  * While the configuration has an error, the server keeps the configuration that it has.
- * The server uses ports of its own: the test runs also while the developer runs a server of their own.
+ * The server uses the ports of the .env file of the project.
  * @param {string} app
  */
 async function checkDevServer(app) {
   console.log("\n> npm run dev: the pages after a build, after a change of the configuration, and while it has an error");
-  const port = 4321;
-  const page = `http://127.0.0.1:${port}/`;
-  const server = spawn("npm", ["run", "dev"], { cwd: app, detached: true, env: { ...process.env, PORT: String(port), HMR_PORT: "24679" } });
+  const page = `http://127.0.0.1:${PORTS.PORT}/`;
+  const server = spawn("npm", ["run", "dev"], { cwd: app, detached: true, env: { ...process.env, ...WITHOUT_PORTS } });
   let output = "";
   server.stdout.on("data", chunk => { output += chunk; });
   server.stderr.on("data", chunk => { output += chunk; });
@@ -111,18 +131,23 @@ async function checkDevServer(app) {
   }
 }
 
+const letGo = await holdDefaultE2EPort();
 try {
   run("npm", ["pack", "--pack-destination", folder], caits);
   const tarball = join(folder, readdirSync(folder).find(name => name.endsWith(".tgz")) ?? "");
   for (const { name, options } of projects) {
     const app = join(folder, name);
     run("node", [join(caits, "bin/caits.js"), "init", app, "--caits", `file:${tarball}`, ...options], folder);
+    // The .env of the project: its .env.example, with the ports of the test.
+    const example = readFileSync(join(app, ".env.example"), "utf8");
+    writeFileSync(join(app, ".env"), example.replace(/^(\w+)=.*$/gm, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
     for (const check of CHECKS) run("npm", ["run", check], app);
     run("npm", ["run", "check"], app);
     await checkDevServer(app);
   }
   console.log(`\nThe projects that CAITS makes pass all their checks, and warn of nothing.`);
 } finally {
+  letGo();
   if (process.argv.includes("--keep")) console.log(`The projects are in ${folder}`);
   else rmSync(folder, { recursive: true, force: true });
 }

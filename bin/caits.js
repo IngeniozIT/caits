@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { commandOf, painterOf } from "../quality/terminal.mjs";
+import { loadPorts } from "../src/server/ports.js";
 import { defaultsVersions, DEFAULTS_FOLDER, EXAMPLE_SOURCE, init, install, missingPackages, missingValues, otherVersions, SOURCE, update, VERSION } from "./init.js";
 
 const USAGE = `Usage: caits <command>
@@ -31,7 +32,11 @@ const USAGE = `Usage: caits <command>
   mutation-summary     Gives the mutation score of each file (--survivors: the mutants that survived, and those not judged).
 
   --help, -h           Shows this help, also after a command (caits init --help).
-  --version            Shows the version of CAITS.`;
+  --version            Shows the version of CAITS.
+
+The commands that run a tool read the ports of the .env file of the project, when the environment does not give them: PORT, the
+port of the app (3000), HMR_PORT, the port that sends the changes of the code to the browser in \`caits dev\` (24678), and E2E_PORT,
+the port of the app in the end-to-end tests (4310). \`npm start\` reads PORT there too.`;
 
 /** The commands that run a tool of quality/: their code is in the folder quality/ of CAITS. */
 const TOOLS = new Set(["dev", "check", "architecture", "e2e", "mutation", "mutation-summary"]);
@@ -86,6 +91,7 @@ async function main(command, args) {
   if (command === "init") return runInit(args);
   if (command === "update") return runUpdate(args);
   if (TOOLS.has(command)) {
+    loadPorts(process.cwd());
     warnOfOldDefaults(process.cwd());
     // The tools load Vite, Marko and the other packages of the project: only the command that runs imports its code.
     const tool = /** @type {{ run: (args: string[]) => Promise<number | void> }} */ (await importTool(command));

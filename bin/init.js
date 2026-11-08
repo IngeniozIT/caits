@@ -59,7 +59,7 @@ export const SOURCE = `^${VERSION}`;
 const PROJECT_FILES = fileURLToPath(new URL("../template/project/", import.meta.url));
 const EMPTY = fileURLToPath(new URL("../template/empty/", import.meta.url));
 /** The files of the template that the project names otherwise. */
-const NAMES = new Map([["gitignore", ".gitignore"], ["nvmrc", ".nvmrc"], ["AGENTS", "AGENTS.md"]]);
+const NAMES = new Map([["gitignore", ".gitignore"], ["nvmrc", ".nvmrc"], ["env.example", ".env.example"], ["AGENTS", "AGENTS.md"]]);
 
 /**
  * The example, a small app that shows each layer, is not in the package of CAITS: `init --example` gets it from its repository, at the

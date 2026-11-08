@@ -16,10 +16,10 @@ function newFolder(): string {
   return folder;
 }
 
-/** Runs the command of CAITS in a folder, without colors or with those of a terminal: its exit code, and what it prints. */
-function run(colored: boolean, cwd: string, args: string[]) {
+/** Runs the command of CAITS in a folder, without colors or with those of a terminal, and these variables: its exit code, and what it prints. */
+function run(colored: boolean, cwd: string, args: string[], variables: Record<string, string> = {}) {
   const { FORCE_COLOR: _force, NO_COLOR: _no, ...env } = process.env;
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CAITS, ...args], { cwd, env: { ...env, ...(colored ? { FORCE_COLOR: "1" } : { NO_COLOR: "1" }) }, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CAITS, ...args], { cwd, env: { ...env, ...(colored ? { FORCE_COLOR: "1" } : { NO_COLOR: "1" }), ...variables }, encoding: "utf8" });
   return { status, stdout, stderr };
 }
 
@@ -129,6 +129,41 @@ describe("the command caits", () => {
     const { stderr } = caits(folder, "architecture");
 
     expect(stderr.endsWith("src/a.ts:3 [always-wrong] It is wrong. Fix it.\nsrc/b.ts [always-wrong] It is wrong too.\n\n2 architecture violations.\n")).toBe(true);
+  });
+
+  describe("the ports of the .env file of the project", () => {
+    /** A project whose Stryker is a fake: it says the ports that it gets, and another variable of the .env file. */
+    function projectWithEnv(env: string) {
+      const folder = newFolder();
+      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true }\n`);
+      mkdirSync(join(folder, "quality/caits"), { recursive: true });
+      writeFileSync(join(folder, "quality/stryker.config.mjs"), "export default {};\n");
+      mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
+      writeFileSync(join(folder, "node_modules/.bin/stryker"), `#!/bin/sh\necho "ports $PORT $HMR_PORT $E2E_PORT, data \${DATA_DIR:-none}"\nexit 1\n`);
+      chmodSync(join(folder, "node_modules/.bin/stryker"), 0o755);
+      writeFileSync(join(folder, ".env"), env);
+      return folder;
+    }
+    /** No port in the environment, nor DATA_DIR: an empty variable counts as none. */
+    const none = { PORT: "", HMR_PORT: "", E2E_PORT: "", DATA_DIR: "" };
+
+    test("a command that runs a tool gives them to the tool, when the environment does not give them, and no other variable of the file", () => {
+      const folder = projectWithEnv("PORT=3177\nHMR_PORT=24777\nE2E_PORT=4311\nDATA_DIR=/data\n");
+
+      const { stdout } = run(false, folder, ["mutation"], { ...none, HMR_PORT: "25000" });
+
+      expect(stdout).toContain("ports 3177 25000 4311, data none\n");
+    });
+
+    test("a port that is not one stops the command before its tool, and says why", () => {
+      const folder = projectWithEnv("E2E_PORT=43a1\n");
+
+      const { status, stdout, stderr } = run(false, folder, ["mutation"], none);
+
+      expect(status).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toBe('E2E_PORT is "43a1" in .env: a port is a whole number from 1 to 65535.\n');
+    });
   });
 
   describe("in a terminal, with colors", () => {

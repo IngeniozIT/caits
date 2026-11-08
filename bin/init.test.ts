@@ -45,7 +45,7 @@ describe("init", () => {
     const report = init(root, "github:owner/caits#v9");
 
     expect(report.written).toEqual(expect.arrayContaining([
-      ".gitignore", ".nvmrc", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
+      ".gitignore", ".nvmrc", ".env.example", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
     ]));
     expect(report).toMatchObject({ kept: [], ignored: [], values: [] });
     expect(existsSync(join(root, "src/backend"))).toBe(true);

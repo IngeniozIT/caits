@@ -1,8 +1,9 @@
-// `caits dev`: starts the development server, as `marko-run dev` does, on the port PORT (3000 when not set).
+// `caits dev`: starts the development server, as `marko-run dev` does, on the port PORT (3000 when not set), which the environment gives,
+// or the .env file of the project.
 // Before it starts, `marko-run dev` connects to the port of the server and to the port of HMR to find out whether they are free, and
 // it waits for an answer with no time limit. With WSL `networkingMode=mirrored`, a connection to a closed port of 127.0.0.1 gets no
 // answer, so `marko-run dev` never starts. This command gives both ports, so @marko/run does not check them: PORT, and HMR_PORT
-// (24678 when not set). Two projects can run their servers at the same time, each with its two ports.
+// (24678 when not set), also in .env. Two projects can run their servers at the same time, each with its two ports.
 // If a port is already in use, the server stops with EADDRINUSE.
 // It uses the Vite configuration of the project, quality/vite.config.ts: Marko, and the plugin of CAITS. The server is that of the adapter
 // of CAITS: it boots the backend, boots it again when its code changes, and stops it, and the command, on SIGTERM or SIGINT (Ctrl+C).
@@ -12,6 +13,7 @@
 import { existsSync } from "node:fs";
 import { loadConfigFromFile } from "vite";
 import { adapter } from "../src/adapter.js";
+import { portOf } from "../src/server/ports.js";
 import { stopOnSignals } from "../src/server/serve.js";
 import { painterOf } from "./terminal.mjs";
 
@@ -29,8 +31,8 @@ export const OUT_DIR = "node_modules/.caits/dev";
  */
 export async function run(args) {
   if (!existsSync(VITE_CONFIG)) throw new Error(`${VITE_CONFIG} is missing: it gives the configuration of Vite. Run \`npx caits init .\` to write it.`);
-  const port = Number(process.env.PORT ?? 3000);
-  const hmrPort = Number(process.env.HMR_PORT ?? 24678);
+  const port = portOf("PORT");
+  const hmrPort = portOf("HMR_PORT");
   const marko = adapter();
   // The adapter of CAITS has the two methods.
   const getEntryFile = marko.getEntryFile?.bind(marko);

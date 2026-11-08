@@ -6,6 +6,9 @@ dist/
 .marko-run/
 tsconfig.tsbuildinfo
 
+# The ports of this computer: .env.example shows them
+.env
+
 # Data that the app writes while it runs
 tmp/
 
