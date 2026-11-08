@@ -2,6 +2,23 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## Unreleased
+
+### Kernel
+
+- A socket controller answers a request that asks for a WebSocket: `<use-case>.socket.controller.ts` exports a class that extends `SocketController<InputDto, OutputDto>`, from `@ingenioz-it/caits/messaging/SocketController`. Its route places it as any controller, for `GET`. `toDto(request)` gives the input DTO of the opening; the socket writes the events that the handlers of its connection publish (`toMessage`), those of the opening and of the messages, and the output of the opening (`toOutputMessage`); with `follows = "context"`, the output first, the state at the start, then the events of every request of its context, and `stateHolds(state, event)`, as for a feed. Each message of the client, a text, gives an input DTO (`toMessageDto(text)`), that of a use case of its context, and the answer of its handler a message (`toAnswer(output, text)`, nothing by default); `this.contentOf(text)` gives the value of its JSON, or a 400. By default, a socket takes no message: each one gets a problem. The socket opens at the first event that it writes, or at the output of the opening; until then, an error is a response (`toErrorResponse`), so a client that may not open a socket gets its problem, and a request that asks for no WebSocket gets a 426. Once the socket opened, the error of a message is a message `problem`, `{ "event": "problem", "data": … }` with the problem that `toErrorResponse` gives (`toErrorMessage(error, request, text)`), and the socket stays open; an error of the opening, or of the controller as it writes an event, goes in the socket too, which closes (1011). A message that comes once the socket closes goes nowhere. The signal that goes with each DTO aborts when the socket closes, whoever closes it. The socket closes when the backend stops (1001), at a `docker stop` or when `caits dev` reloads the code: its client connects again, to the next backend. The server pings the client every 30 s (`pingMs`): a client that did not answer the last ping is gone. A message larger than 1 MB (`maxSize`) closes the socket (1009), a binary message too (1003).
+- The server of `npm start` and that of `caits dev` give the requests that ask for a WebSocket to the router of the app: the socket controller of the route takes the upgrade, which the server offers with the request (`@ingenioz-it/caits/messaging/upgrades`). The response of a route that takes no upgrade is written, and closes the connection; no route is a 404. A client that leaves before the upgrade aborts the signal of its request. An upgrade that comes while the server closes gets a 503, as a request. `caits dev` keeps the WebSocket of the reload of the pages on a port of its own, as before.
+- CAITS depends on `ws`, and suggests it to a project as a dependency: the server of the app needs it in production, where an image leaves out CAITS, a development dependency. In a project, run `npx caits update`, then the command that it gives.
+
+### Architecture
+
+- `controller-extends-controller` takes `SocketController` for a WebSocket, in `<use-case>.socket.controller.ts`.
+- `use-cases-isolated` lets a socket controller send the DTOs of the other use cases of its context: a WebSocket carries the messages of several use cases. It sends none of another context, nor of shared, and imports nothing else of another use case.
+
+### Tests
+
+- The presentation test of a socket controller opens the socket, sends the messages of the client, and reads what the socket writes: `givenTheSocket(path, headers)`, `givenTheClientSends(…)`, `expectTheSocketToReceive(…)`, which reads as many messages as it expects, and no more, then checks, once the client left, that the signal that went with each DTO aborted. A request that the controller refuses is read with `expectTheResponseToBe`.
+
 ## 0.8.1
 
 ### Packages

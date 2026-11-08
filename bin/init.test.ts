@@ -60,6 +60,14 @@ describe("init", () => {
     });
   });
 
+  test("gives the server of the app ws, at the version that CAITS depends on: an image of production leaves out CAITS, a development dependency", () => {
+    const root = newFolder();
+
+    init(root, "caits");
+
+    expect(packageOf(root).dependencies.ws).toBe(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies.ws);
+  });
+
   test("overrides the versions that the tools ask for and that have an advisory, and denies the install scripts that the tools work without", () => {
     const root = newFolder();
 
@@ -189,7 +197,7 @@ describe("init", () => {
     ]);
     const written = packageOf(root);
     expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev" } });
-    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"] });
+    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws });
     expect(written.devDependencies.marko).toBe("^5.0.0");
   });
 

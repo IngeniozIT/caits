@@ -162,8 +162,13 @@ function listedPackages(layer) {
   };
 }
 
-/** The controllers of the kernel, by what triggers them, and their module: a request, a timer, a request that a stream answers. */
-const KERNEL_CONTROLLERS = /** @type {const} */ ({ Controller: "messaging/Controller", TimerController: "messaging/TimerController", StreamController: "messaging/StreamController" });
+/** The controllers of the kernel, by what triggers them, and their module: a request, a timer, a request that a stream answers, a WebSocket. */
+const KERNEL_CONTROLLERS = /** @type {const} */ ({
+  Controller: "messaging/Controller",
+  TimerController: "messaging/TimerController",
+  StreamController: "messaging/StreamController",
+  SocketController: "messaging/SocketController"
+});
 
 /** @type {Rule[]} */
 export const rules = [
@@ -433,15 +438,16 @@ export const rules = [
   },
   {
     name: "use-cases-isolated",
-    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone.",
+    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone. A socket controller sends the DTOs of the other use cases of its context too: a WebSocket carries the messages of several use cases, which it gives to the message bus.",
     on: "import",
     check: ({ file, from, to, target }) => {
       if (!from.useCase || !to.useCase || to.side !== from.side || (to.context !== from.context && to.context !== "shared")
         || (to.context === from.context && to.useCase === from.useCase)) return;
+      if (to.context === from.context && file.path.endsWith(".socket.controller.ts") && /\.dto\.(js|ts)$/.test(target)) return;
       const context = contextFolderOf(file.path);
       const head = `The use case ${from.useCase} imports ${target}, a file of the use case ${to.useCase}${to.context === from.context ? "" : " of shared"}, but a use case imports nothing from another one: each changes, and goes, alone.`;
       if (to.context === from.context && file.path.endsWith(".controller.ts") && /\.dto\.(js|ts)$/.test(target)) {
-        return `${head} Move this controller into ${context}/${to.useCase}/, since a controller sends the DTO of its own use case.`;
+        return `${head} Move this controller into ${context}/${to.useCase}/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give.`;
       }
       return `${head} Move what they share into ${context}/domain/.`;
     }
@@ -464,7 +470,7 @@ export const rules = [
   },
   {
     name: "controller-extends-controller",
-    description: "A controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream.",
+    description: "A controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket.",
     on: "file",
     check: ({ path, classes }) => {
       const ofKernel = (/** @type {string | null | undefined} */ parent) => typeof parent === "string" && Object.hasOwn(KERNEL_CONTROLLERS, parent);
@@ -472,8 +478,9 @@ export const rules = [
         || classes.some(({ exported, name, extends: parent }) => exported && name !== null && /^\w+Controller$/.test(name) && ofKernel(parent))) return;
       const declared = classes.find(({ name }) => name !== null && /Controller$/.test(name)) ?? classes.find(({ extends: parent }) => ofKernel(parent)) ?? classes[0];
       const expected = declared?.name ? (/Controller$/.test(declared.name) ? declared.name : `${declared.name}Controller`) : "…Controller";
-      const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.stream\.controller\.ts$/.test(path) ? "StreamController" : "Controller";
-      const rule = `a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
+      const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.stream\.controller\.ts$/.test(path) ? "StreamController"
+        : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
+      const rule = `a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
       if (!declared) return `${fileName(path)} holds no exported class …Controller, but ${rule}`;
       const name = declared.name ?? "Its class";
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule}`);

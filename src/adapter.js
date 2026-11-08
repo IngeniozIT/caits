@@ -2,7 +2,8 @@
 // loads it with the configuration of Vite, and strips no types in node_modules, where a project installs the kernel.
 // - `npm run build` builds the server of `npm start` from server/entry.ts: it boots the backend, and stops it on SIGTERM or SIGINT.
 // - `caits dev` serves the app with the dev server of @marko/run, in a server of its own (server/serve.js): it boots the backend through
-//   Vite, boots it again when a module that the backend imports changes, and stops it when it closes.
+//   Vite, boots it again when a module that the backend imports changes, and stops it when it closes. It gives the requests that ask for a
+//   WebSocket to the router of the app, as the dev server of @marko/run gives it the others.
 import { fileURLToPath } from "node:url";
 import baseAdapter, { createDevServer } from "@marko/run/adapter";
 import { serve } from "./server/serve.js";
@@ -29,6 +30,10 @@ export function adapter() {
       try {
         served = await serve({
           handle: vite.middlewares,
+          route: async (request, incoming) => {
+            await vite.ssrLoadModule("@marko/run/router");
+            return globalThis.__marko_run__.fetch(request, { request: incoming });
+          },
           port: options.port ?? 3000,
           boot: async () => /** @type {typeof import("./server/kernel.js")} */ (await vite.ssrLoadModule(KERNEL)).boot()
         });

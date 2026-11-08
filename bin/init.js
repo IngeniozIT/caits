@@ -44,7 +44,7 @@ function readPackage(file) {
  */
 const notStarted = (command, error) => "code" in error && error.code === "ENOENT" ? `${command} is not installed, or is not in the PATH` : `${command} cannot start: ${error.message}`;
 
-const OWN_PACKAGE = /** @type {{ version: string; devDependencies: Section }} */ (readJson(new URL("../package.json", import.meta.url)));
+const OWN_PACKAGE = /** @type {{ version: string; dependencies: Section; devDependencies: Section }} */ (readJson(new URL("../package.json", import.meta.url)));
 
 /** The version of CAITS, and where npm gets it: the npm registry, this version or a later one with the same minor version. */
 export const VERSION = OWN_PACKAGE.version;
@@ -124,9 +124,12 @@ const PACKAGE = {
   }
 };
 
-/** The packages that a project needs. CAITS suggests the versions that it uses itself: those of its own devDependencies. */
+/**
+ * The packages that a project needs. CAITS suggests the versions that it uses itself: those of its own dependencies. The server of the
+ * app needs ws for its WebSockets: a project installs CAITS as a development dependency, which an image of production leaves out.
+ */
 const TOOLS = {
-  dependencies: ["@marko/run", "marko"],
+  dependencies: ["@marko/run", "marko", "ws"],
   devDependencies: [
     "@eslint/js", "@marko/compiler", "@marko/type-check", "@playwright/test", "@stryker-mutator/core", "@stryker-mutator/typescript-checker",
     "@stryker-mutator/vitest-runner", "@types/node", "@vitest/coverage-v8", "eslint", "happy-dom", "sass", "typescript", "typescript-eslint",
@@ -134,7 +137,7 @@ const TOOLS = {
   ]
 };
 /** @param {string[]} names */
-const versionsOf = names => Object.fromEntries(names.map(name => [name, OWN_PACKAGE.devDependencies[name] ?? "*"]));
+const versionsOf = names => Object.fromEntries(names.map(name => [name, OWN_PACKAGE.devDependencies[name] ?? OWN_PACKAGE.dependencies[name] ?? "*"]));
 export const SUGGESTED = { dependencies: versionsOf(TOOLS.dependencies), devDependencies: versionsOf(TOOLS.devDependencies) };
 
 const DEPENDENCY_KEYS = new Set(["dependencies", "devDependencies"]);

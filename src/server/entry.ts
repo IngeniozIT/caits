@@ -1,6 +1,6 @@
 // What `npm start` runs: `npm run build` builds the server of the app from this file, which the adapter of CAITS (adapter.js) gives to
-// @marko/run. It serves the files, the pages and the handlers of the app as the entry of @marko/run does, boots the backend first, and
-// stops it on SIGTERM or SIGINT.
+// @marko/run. It serves the files, the pages and the handlers of the app as the entry of @marko/run does, gives the requests that ask for
+// a WebSocket to the router too, boots the backend first, and stops it on SIGTERM or SIGINT.
 import { createMiddleware } from "@marko/run/adapter/middleware";
 import { fetch } from "@marko/run/router";
 import compression from "compression";
@@ -20,6 +20,7 @@ const serveAssets = createStaticServe(`${folder}/public/assets`, { index: false,
 const served = await serve({
   port: Number(process.env.PORT ?? 3000),
   boot,
+  route: (request, incoming) => fetch(request, { request: incoming }),
   handle: (request, response) => {
     compress(request, response, () => {
       if (request.url?.startsWith("/assets/")) {

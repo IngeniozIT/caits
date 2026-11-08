@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import type { TimerController } from "../../messaging/TimerController.js";
+import { offerUpgrade, type Connection } from "../../messaging/upgrades.js";
 import type { startPresentationApplication } from "./presentationApplication.js";
 
 type PresentationApplication = ReturnType<typeof startPresentationApplication>;
@@ -12,8 +13,20 @@ function bodyOf(body: unknown): RequestInit {
   return { body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json" } };
 }
 
+/** How long a test waits for the messages that it expects from a socket, in milliseconds. */
+const SOCKET_WAIT_MS = 1000;
+
+/** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
+type SocketClient = {
+  readonly sends: string[];
+  readonly received: string[];
+  connection?: Connection;
+  closed?: { readonly code: number; readonly reason: string };
+};
+
 export class PresentationScenario {
   private request: Request | undefined;
+  private socket: SocketClient | undefined;
   /** The client of the request: it leaves when the test has read the start of a stream. */
   private readonly client = new AbortController();
   private timer: (abstract new (...args: never[]) => TimerController<object>) | undefined;
@@ -29,6 +42,57 @@ export class PresentationScenario {
     const sent = bodyOf(body);
     this.request = new Request(`http://localhost${path}`, { method, signal: this.client.signal, ...sent, headers: { ...sent.headers as Record<string, string> | undefined, ...headers } });
     return this;
+  }
+
+  /**
+   * A request that asks for a WebSocket, at this path, with these headers: the scenario offers the upgrade, as the server does, and plays
+   * its client. `expectTheSocketToReceive` opens it; `expectTheResponseToBe` reads the response of a request that the controller refuses.
+   */
+  givenTheSocket(path: string, headers: Readonly<Record<string, string>> = {}): this {
+    this.givenTheRequest("GET", path, undefined, headers);
+    const client: SocketClient = { sends: [], received: [] };
+    offerUpgrade(this.request!, {
+      accept: connection => {
+        client.connection = connection;
+        return {
+          send: text => { client.received.push(text); },
+          close: (code, reason) => { client.closed = { code, reason }; }
+        };
+      }
+    });
+    this.socket = client;
+    return this;
+  }
+
+  /** The messages that the client of the socket sends once it opens, one after the other. */
+  givenTheClientSends(...texts: string[]): this {
+    if (this.socket === undefined) throw new Error("PresentationScenario: call givenTheSocket(...) before givenTheClientSends(...).");
+    this.socket.sends.push(...texts);
+    return this;
+  }
+
+  /**
+   * Opens the socket, sends the messages of the client, then reads what the socket writes, as many messages as the test expects, and no
+   * more: then the client leaves. The socket stays open until then. The signal that went with each DTO aborts when the client leaves: the
+   * handlers see it leave.
+   */
+  async expectTheSocketToReceive(...messages: string[]): Promise<void> {
+    const client = this.socket;
+    if (client === undefined || this.request === undefined) throw new Error("PresentationScenario: call givenTheSocket(...) before expectTheSocketToReceive(...).");
+    const response = await this.app.fetch(this.request);
+    const { connection } = client;
+    if (connection === undefined) throw new Error(`The socket did not open: the controller answered ${response.status} ${await response.text()}`);
+    for (const text of client.sends) connection.onMessage(text);
+    const until = Date.now() + SOCKET_WAIT_MS;
+    while (client.received.length < messages.length && client.closed === undefined && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 5); });
+    // A message more than the test expects comes now, or never.
+    await new Promise(resolve => { setTimeout(resolve, 5); });
+    expect(client.received).toEqual(messages);
+    expect(client.closed, "the server closed the socket").toBeUndefined();
+    connection.onClose();
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    this.app.messageBus.verify();
+    this.app.messageBus.verifyLeft();
   }
 
   /** The timer controller whose turn the test runs, instead of a request. */

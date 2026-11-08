@@ -1,7 +1,9 @@
 import { EventEmitter } from "node:events";
 import { connect } from "node:net";
 import { Agent, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { WebSocket as WsClient } from "ws";
+import { upgradeOf, type Connection, type Socket } from "../messaging/upgrades.js";
 import { serve, stopOnSignals } from "./serve.js";
 
 /**
@@ -277,6 +279,343 @@ describe("serve", () => {
 
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
     await first.close();
+  });
+});
+
+/** A raw request on a new connection, and all that the server writes until it closes the connection. */
+async function rawly(port: number, text: string): Promise<string> {
+  const socket = connect(port, "127.0.0.1");
+  let received = "";
+  socket.on("data", chunk => { received += String(chunk); });
+  await new Promise((resolve, reject) => { socket.on("error", reject).on("close", resolve).write(text); });
+  return received;
+}
+
+const HANDSHAKE = "GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+
+/** A route that accepts each upgrade, as a socket controller does: it echoes what the client sends, and keeps what it saw. */
+function echoRoute(wanted: Partial<Connection> = {}) {
+  const seen = { requests: [] as Request[], closes: 0, sockets: [] as (Socket | undefined)[] };
+  const route = async (request: Request) => {
+    seen.requests.push(request);
+    const socket: Socket | undefined = upgradeOf(request)?.accept({
+      pingMs: 60_000,
+      maxSize: 1000,
+      onMessage: text => { socket?.send(`echo ${text}`); },
+      onClose: () => { seen.closes++; },
+      ...wanted
+    });
+    seen.sockets.push(socket);
+    return new Response(null);
+  };
+  return { seen, route };
+}
+
+/** A client that opens a WebSocket on the server, with what it receives, and how it closed. */
+async function opened(port: number, path = "/socket", options: ConstructorParameters<typeof WsClient>[2] = {}) {
+  const socket = new WsClient(`ws://127.0.0.1:${port}${path}`, options);
+  const received: string[] = [];
+  socket.on("message", data => { received.push((data as Buffer).toString()); });
+  const closed = new Promise<{ code: number; reason: string }>(resolve => { socket.on("close", (code, reason) => { resolve({ code, reason: String(reason) }); }); });
+  await new Promise((resolve, reject) => { socket.once("open", resolve).once("error", reject); });
+  return { socket, received, closed };
+}
+
+describe("serve, the WebSockets", () => {
+  afterEach(() => { delete process.env.ORIGIN; });
+
+  test("a request that asks for a WebSocket goes to the route, whose socket controller accepts the upgrade: the client and the server talk", async () => {
+    const { seen, route } = echoRoute();
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+    const client = await opened(served.port, "/socket?room=1", { headers: { "x-client": "test" } });
+
+    client.socket.send("hello");
+
+    await expect.poll(() => client.received).toEqual(["echo hello"]);
+    const [request] = seen.requests;
+    expect([request.method, request.url, request.headers.get("x-client"), request.headers.get("upgrade")]).toEqual(["GET", `http://127.0.0.1:${served.port}/socket?room=1`, "test", "websocket"]);
+    client.socket.close(1000, "done");
+    expect(await client.closed).toEqual({ code: 1000, reason: "done" });
+    await expect.poll(() => seen.closes).toBe(1);
+    // The signal of the request aborts when its connection ends.
+    await expect.poll(() => request.signal.aborted).toBe(true);
+    // Once the connection closes, the socket sends nothing.
+    seen.sockets[0]?.send("too late");
+    await served.close();
+  });
+
+  test("the server closes a socket as its controller says, with a code and its reason", async () => {
+    const { seen, route } = echoRoute({ onMessage: () => { seen.sockets[0]?.close(4000, "bye"); } });
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+    const client = await opened(served.port);
+
+    client.socket.send("leave");
+
+    expect(await client.closed).toEqual({ code: 4000, reason: "bye" });
+    await served.close();
+  });
+
+  test("what the client sends before the upgrade goes to the WebSocket, once it opens", async () => {
+    const { seen, route } = echoRoute();
+    const served = await serve({
+      handle: answer("hello"),
+      route: async request => {
+        await new Promise(resolve => { setTimeout(resolve, 30); });
+        return route(request);
+      },
+      port: 0,
+      boot: testBackend().boot
+    });
+    const socket = connect(served.port, "127.0.0.1");
+    let received = "";
+    // Each byte as one character: the frames of the server are not UTF-8.
+    socket.on("data", (chunk: Buffer) => { received += chunk.toString("latin1"); });
+    socket.write(HANDSHAKE);
+    await new Promise(resolve => { setTimeout(resolve, 10); });
+    // A text frame "hi" of a client, masked with a key of zeros.
+    socket.write(Buffer.from([0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69]));
+
+    await expect.poll(() => received.endsWith("\r\n\r\n\x81\x07echo hi")).toBe(true);
+    expect(received).toMatch(/^HTTP\/1\.1 101 Switching Protocols\r\n/);
+    socket.destroy();
+    await expect.poll(() => seen.closes).toBe(1);
+    await served.close();
+  });
+
+  test("a connection that fails before the upgrade aborts the signal of its request", async () => {
+    const requests: Request[] = [];
+    const served = await serve({
+      handle: answer("hello"),
+      route: request => { requests.push(request); return new Promise(() => {}); },
+      port: 0,
+      boot: testBackend().boot
+    });
+    const socket = connect(served.port, "127.0.0.1");
+    socket.write(HANDSHAKE);
+    await expect.poll(() => requests).toHaveLength(1);
+
+    socket.resetAndDestroy();
+
+    await expect.poll(() => requests[0].signal.aborted).toBe(true);
+    await served.close();
+  });
+
+  test("the request has the address of the origin that ORIGIN gives, as @marko/run reads it", async () => {
+    process.env.ORIGIN = "https://example.com";
+    const { seen, route } = echoRoute();
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+    const client = await opened(served.port);
+
+    expect(seen.requests[0].url).toBe("https://example.com/socket");
+    client.socket.close();
+    await served.close();
+  });
+
+  test("the server closes the socket of a client that sends a binary message (1003), or a message larger than the controller takes (1009)", async () => {
+    const { seen, route } = echoRoute({ maxSize: 10 });
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+
+    const binary = await opened(served.port);
+    binary.socket.send(Buffer.from([1, 2, 3]));
+    expect(await binary.closed).toEqual({ code: 1003, reason: "The messages are text" });
+
+    const large = await opened(served.port);
+    large.socket.send("more than ten bytes");
+    expect((await large.closed).code).toBe(1009);
+    await expect.poll(() => seen.closes).toBe(2);
+    await served.close();
+  });
+
+  test("a socket that closes leaves no timer behind: the pings stop", async () => {
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const cleared = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const { seen, route } = echoRoute({ pingMs: 21 });
+      const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+      const client = await opened(served.port);
+      const pings = intervals.mock.calls.findIndex(([, every]) => every === 21);
+
+      client.socket.close();
+      await client.closed;
+      await expect.poll(() => seen.closes).toBe(1);
+
+      expect(cleared).toHaveBeenCalledWith(intervals.mock.results[pings].value);
+      await served.close();
+    } finally {
+      intervals.mockRestore();
+      cleared.mockRestore();
+    }
+  });
+
+  test("the server pings the client: a client that answers stays, one that did not answer the last ping is gone, and its socket closes", async () => {
+    const { seen, route } = echoRoute({ pingMs: 20 });
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+
+    const answering = await opened(served.port);
+    const silent = await opened(served.port, "/socket", { autoPong: false });
+
+    expect((await silent.closed).code).toBe(1006);
+    await new Promise(resolve => { setTimeout(resolve, 60); });
+    expect(answering.socket.readyState).toBe(WsClient.OPEN);
+    expect(seen.closes).toBe(1);
+    answering.socket.close();
+    await served.close();
+  });
+
+  test("a route that does not accept the upgrade gives its response, which the server writes, then it closes the connection", async () => {
+    const served = await serve({
+      handle: answer("hello"),
+      route: async () => Response.json({ title: "Not you" }, { status: 403, headers: { "x-reason": "key", connection: "keep-alive", "content-length": "1", "transfer-encoding": "chunked" } }),
+      port: 0,
+      boot: testBackend().boot
+    });
+
+    const received = await rawly(served.port, HANDSHAKE);
+
+    expect(received).toBe('HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\nx-reason: key\r\ncontent-length: 19\r\nconnection: close\r\n\r\n{"title":"Not you"}');
+    await served.close();
+  });
+
+  test("a status without a name is written without one", async () => {
+    const served = await serve({ handle: answer("hello"), route: async () => new Response(null, { status: 499 }), port: 0, boot: testBackend().boot });
+
+    expect(await rawly(served.port, HANDSHAKE)).toBe("HTTP/1.1 499 \r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+    await served.close();
+  });
+
+  test("no route answers: a 404, as by default", async () => {
+    const routed = await serve({ handle: answer("hello"), route: async () => undefined, port: 0, boot: testBackend().boot });
+    expect(await rawly(routed.port, HANDSHAKE)).toMatch(/^HTTP\/1\.1 404 Not Found\r\n/);
+    await routed.close();
+
+    const plain = await serve({ handle: answer("hello"), port: 0, boot: testBackend().boot });
+    expect(await rawly(plain.port, HANDSHAKE)).toMatch(/^HTTP\/1\.1 404 Not Found\r\n/);
+    await plain.close();
+  });
+
+  test("a route that fails is reported, and its connection closes", async () => {
+    const reported: unknown[] = [];
+    const served = await serve({
+      handle: answer("hello"),
+      route: () => Promise.reject(new Error("broken")),
+      port: 0,
+      boot: testBackend().boot,
+      reportError: error => { reported.push(error); }
+    });
+
+    expect(await rawly(served.port, HANDSHAKE)).toBe("");
+    expect(reported).toEqual([new Error("broken")]);
+    await served.close();
+  });
+
+  test("a request that is not a WebSocket gets no socket: ws answers it", async () => {
+    const { seen, route } = echoRoute();
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+
+    const received = await rawly(served.port, "GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+
+    expect(received).toMatch(/^HTTP\/1\.1 400 Bad Request\r\n/);
+    expect(seen.sockets).toEqual([undefined]);
+    await served.close();
+  });
+
+  test("the signal of a request that asks for an upgrade aborts when the client leaves, before the route answers", async () => {
+    const requests: Request[] = [];
+    const served = await serve({
+      handle: answer("hello"),
+      route: request => { requests.push(request); return new Promise(() => {}); },
+      port: 0,
+      boot: testBackend().boot
+    });
+    const socket = connect(served.port, "127.0.0.1");
+    socket.write(HANDSHAKE);
+    await expect.poll(() => requests).toHaveLength(1);
+
+    socket.destroy();
+
+    await expect.poll(() => requests[0].signal.aborted).toBe(true);
+    await served.close();
+  });
+
+  test("an upgrade that comes during a reboot waits for the new backend", async () => {
+    const done: string[] = [];
+    let booted: () => void = () => {};
+    let boots = 0;
+    const served = await serve({
+      handle: answer("hello"),
+      route: async () => { done.push("upgrade"); return new Response(null, { status: 204 }); },
+      port: 0,
+      boot: async () => {
+        done.push(`boot ${++boots}`);
+        if (boots === 2) await new Promise<void>(resolve => { booted = resolve; });
+        return async () => { done.push("stop"); };
+      }
+    });
+    const rebooting = served.reboot();
+    await expect.poll(() => done).toEqual(["boot 1", "stop", "boot 2"]);
+
+    const received = rawly(served.port, HANDSHAKE);
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+    expect(done).toEqual(["boot 1", "stop", "boot 2"]);
+    booted();
+
+    expect(await received).toMatch(/^HTTP\/1\.1 204 No Content\r\n/);
+    await rebooting;
+    expect(done).toEqual(["boot 1", "stop", "boot 2", "upgrade"]);
+    await served.close();
+  });
+
+  test("close takes no new connection, and the requests that it waits for end with the sockets, which the backend closes as it stops", async () => {
+    const { seen, route } = echoRoute();
+    const done: string[] = [];
+    const served = await serve({
+      handle: answer("hello"),
+      route,
+      port: 0,
+      boot: async () => async requestsDone => {
+        // The backend closes its sockets as it stops, as a socket controller does when the events of its context end.
+        for (const socket of seen.sockets) socket?.close(1001, "The server stops");
+        await requestsDone;
+        done.push("stopped");
+      }
+    });
+    const client = await opened(served.port);
+
+    const closing = served.close();
+    await new Promise(resolve => { setTimeout(resolve, 10); });
+    await expect(rawly(served.port, HANDSHAKE)).rejects.toThrow("ECONNREFUSED");
+
+    expect(await client.closed).toEqual({ code: 1001, reason: "The server stops" });
+    await closing;
+    expect([done, seen.closes]).toEqual([["stopped"], 1]);
+  });
+
+  test("an upgrade that comes while the server closes, on a connection that the server still has, gets a 503: the server closes the connection", async () => {
+    let respond: () => void = () => {};
+    const served = await serve({
+      handle: (request, response) => { respond = () => { response.end("first"); }; },
+      route: async () => new Response(null, { status: 204 }),
+      port: 0,
+      boot: testBackend().boot
+    });
+    const socket = connect(served.port, "127.0.0.1");
+    let received = "";
+    socket.on("data", chunk => { received += String(chunk); });
+    const ended = new Promise(resolve => { socket.on("close", resolve); });
+    socket.write("GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+
+    const closing = served.close();
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+    socket.write(HANDSHAKE);
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+    respond();
+    await ended;
+
+    // Node gives the server an upgrade as soon as it reads it, before the response to the request before it: the 503 closes the
+    // connection, as an upgrade would take it.
+    expect(received).toBe("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+    await closing;
   });
 });
 

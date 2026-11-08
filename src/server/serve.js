@@ -1,9 +1,14 @@
 // The HTTP server of an app, for `npm start` (entry.ts) and for `caits dev` (adapter.js). JavaScript, not TypeScript: `caits dev` loads
 // it with Node, which strips no types in node_modules, where a project installs the kernel.
-import { createServer } from "node:http";
+import { createServer, STATUS_CODES } from "node:http";
+import { finished } from "node:stream";
+import { WebSocketServer } from "ws";
 
 /** @import { IncomingMessage, ServerResponse } from "node:http" */
 /** @import { AddressInfo } from "node:net" */
+/** @import { Duplex } from "node:stream" */
+/** @import { WebSocket } from "ws" */
+/** @import { Connection, Socket, Upgrade } from "../messaging/upgrades.js" */
 
 /**
  * What stops the backend: its feeds and its timers, then, once the requests that the server serves are done (the promise), what its
@@ -14,6 +19,10 @@ import { createServer } from "node:http";
 /**
  * @typedef {object} ServeOptions
  * @property {(request: IncomingMessage, response: ServerResponse) => void} handle The requests: the pages, the handlers, the files.
+ * @property {(request: Request, incoming: IncomingMessage) => Promise<Response | undefined | void>} [route] The requests that ask to
+ *   upgrade their connection to a WebSocket, as the router answers them: the socket controller of the route accepts the upgrade that the
+ *   server offers with the request, and the server writes the response of a route that does not, then closes the connection. No route,
+ *   a 404: by default, for each one.
  * @property {number} port The port, 0 for any free port.
  * @property {() => Stop | Promise<Stop>} boot Boots the backend, and gives what stops it.
  * @property {number} [grace] How long the requests, the turns of the timers and the reactions that run may still run once the server
@@ -24,17 +33,99 @@ import { createServer } from "node:http";
 /** What stops no backend: that of a reboot whose boot failed. */
 const NO_STOP = async () => {};
 
+/** Where a request of the web holds the upgrade that the server offers: messaging/upgrades.ts names the same symbol, for the controllers. */
+const UPGRADE = Symbol.for("caits.upgrade");
+
+/** The text of a message of a WebSocket, whose UTF-8 ws checked. */
+const TEXT = new TextDecoder();
+
+/** No route answers the requests that ask for a WebSocket. */
+const NO_ROUTE = () => Promise.resolve(undefined);
+
+/** The headers that the server writes itself, when it answers a request that asked for an upgrade: the connection then closes. */
+const OWN_HEADERS = new Set(["connection", "content-length", "transfer-encoding"]);
+
+/**
+ * The request of the web of a request that asks for an upgrade: its address, at the origin that ORIGIN gives, as @marko/run reads it, or
+ * at its host; its method, its headers, and a signal that aborts when its connection ends.
+ * @param {IncomingMessage} incoming
+ * @param {AbortSignal} signal
+ */
+function requestOf(incoming, signal) {
+  const distinct = /** @type {[string, string[]][]} */ (Object.entries(incoming.headersDistinct));
+  const headers = new Headers(distinct.flatMap(([name, values]) => values.map(value => /** @type {[string, string]} */ ([name, value]))));
+  return new Request(new URL(String(incoming.url), process.env.ORIGIN ?? `http://${incoming.headers.host}`), { method: incoming.method, headers, signal });
+}
+
+/**
+ * Writes a response on the connection of a request that asked for an upgrade, which the server did not upgrade, then closes it.
+ * @param {Duplex} connection
+ * @param {Response} response
+ */
+async function answer(connection, response) {
+  const body = Buffer.from(await response.arrayBuffer());
+  const lines = [`HTTP/1.1 ${response.status} ${STATUS_CODES[response.status] ?? ""}`];
+  for (const [name, value] of response.headers) if (!OWN_HEADERS.has(name)) lines.push(`${name}: ${value}`);
+  lines.push(`content-length: ${body.length}`, "connection: close", "", "");
+  connection.end(Buffer.concat([Buffer.from(lines.join("\r\n")), body]));
+}
+
+/**
+ * Turns the connection of a request into a WebSocket, as the socket controller of its route asks: nothing when the client left, or when
+ * its request is not a WebSocket, which ws answers itself.
+ * @param {IncomingMessage} incoming
+ * @param {Duplex} connection
+ * @param {Buffer} head
+ * @param {Connection} wanted
+ * @returns {Socket | undefined}
+ */
+function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose }) {
+  /** @type {WebSocket | undefined} */
+  let socket;
+  new WebSocketServer({ noServer: true, maxPayload: maxSize }).handleUpgrade(incoming, connection, head, opened => { socket = opened; });
+  if (socket === undefined) return undefined;
+  const ws = socket;
+  // A client that did not answer the last ping is gone: its connection closes.
+  let alive = true;
+  const pings = setInterval(() => {
+    if (!alive) {
+      ws.terminate();
+      return;
+    }
+    alive = false;
+    ws.ping();
+  }, pingMs);
+  ws.on("pong", () => { alive = true; });
+  ws.on("message", (data, binary) => {
+    if (binary) ws.close(1003, "The messages are text");
+    else onMessage(TEXT.decode(/** @type {Buffer} */ (data)));
+  });
+  // A connection that fails closes: its close tells it.
+  ws.onerror = () => {};
+  ws.once("close", () => {
+    clearInterval(pings);
+    onClose();
+  });
+  return {
+    send: text => { ws.send(text); },
+    close: (code, reason) => { ws.close(code, reason); }
+  };
+}
+
 /**
  * Boots the backend, then serves the requests on the port.
  * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes): never two backends at once. A request
  *   that comes meanwhile waits for the new backend. A boot that fails is reported: the server serves on, and the next reboot boots again.
- * - `close` serves no new request, stops the backend (which ends its feeds, then its timers), lets the requests that run end (after the
- *   grace, it closes their connections), then releases what the backend built. The connection of a request that ends closes. A request
- *   that comes meanwhile on a connection that still serves another gets a 503, which closes the connection. A reboot after it boots
- *   nothing.
+ * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,
+ *   and the server pings the client, which answers or is gone. The response of a route that does not accept it is written, and closes
+ *   the connection.
+ * - `close` serves no new request, stops the backend (which ends its feeds and closes its sockets, then stops its timers), lets the
+ *   requests that run end (after the grace, it closes their connections, and the backend waits no more), then releases what the backend
+ *   built. The connection of a request that ends closes. A request that comes meanwhile on a connection that still serves another gets
+ *   a 503, which closes the connection, as a request that asks for an upgrade. A reboot after it boots nothing.
  * @param {ServeOptions} options
  */
-export async function serve({ handle, port, boot, grace = 10_000, reportError = error => { console.error(error); } }) {
+export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_000, reportError = error => { console.error(error); } }) {
   let stop = await boot();
   /** @type {Promise<void>} the reboots, one after the other */
   let reboots = Promise.resolve();
@@ -49,6 +140,37 @@ export async function serve({ handle, port, boot, grace = 10_000, reportError = 
     // the connection stays open, and the client would keep it until its own delay, a few seconds, which the close would wait for.
     response.once("finish", () => { if (closing) server.closeIdleConnections(); });
     void reboots.then(() => { handle(request, response); });
+  });
+  server.on("upgrade", (/** @type {IncomingMessage} */ incoming, /** @type {Duplex} */ connection, /** @type {Buffer} */ head) => {
+    // The signal of the request aborts when its connection ends, or fails: finished hears its errors, for good.
+    const left = new AbortController();
+    finished(connection, () => { left.abort(); });
+    // A client that ends its connection is gone: the server closes its side too. What a client sends before the upgrade waits in the
+    // connection, for the WebSocket.
+    connection.once("end", () => { connection.destroy(); });
+    if (closing) {
+      void answer(connection, new Response(null, { status: 503 }));
+      return;
+    }
+    void reboots.then(async () => {
+      const request = requestOf(incoming, left.signal);
+      let upgraded = false;
+      /** @type {Upgrade} */
+      const upgrade = {
+        accept: wanted => {
+          upgraded = true;
+          return open(incoming, connection, head, wanted);
+        }
+      };
+      Object.defineProperty(request, UPGRADE, { value: upgrade });
+      try {
+        const response = await route(request, incoming) ?? new Response(null, { status: 404 });
+        if (!upgraded) await answer(connection, response);
+      } catch (error) {
+        reportError(error);
+        connection.destroy();
+      }
+    });
   });
   try {
     await new Promise((resolve, reject) => { server.once("error", reject).listen(port, () => { resolve(undefined); }); });

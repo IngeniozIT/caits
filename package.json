@@ -62,7 +62,8 @@
   "dependencies": {
     "compression": "^1.8.2",
     "magic-string": "^1.4.5",
-    "serve-static": "^2.2.1"
+    "serve-static": "^2.2.1",
+    "ws": "^8.22.1"
   },
   "peerDependencies": {
     "@eslint/js": "^10.0.1",
@@ -106,6 +107,7 @@
     "@stryker-mutator/typescript-checker": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "^5.0.5",
     "eslint": "^10.14.0",
     "happy-dom": "^21.0.4",

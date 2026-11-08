@@ -181,7 +181,7 @@ describe("the command caits", () => {
 
       const { stdout } = caitsInColor(folder, "update");
 
-      expect(stdout).toContain(`${yellow(`CAITS ${VERSION} needs packages that package.json does not have. Add them:`)}\n  ${cyan(`npm install "@marko/run@${SUGGESTED.dependencies["@marko/run"]}" "marko@${SUGGESTED.dependencies.marko}"`)}\n  \u001b[36mnpm install --save-dev "@eslint/js@`);
+      expect(stdout).toContain(`${yellow(`CAITS ${VERSION} needs packages that package.json does not have. Add them:`)}\n  ${cyan(`npm install "@marko/run@${SUGGESTED.dependencies["@marko/run"]}" "marko@${SUGGESTED.dependencies.marko}" "ws@${SUGGESTED.dependencies.ws}"`)}\n  \u001b[36mnpm install --save-dev "@eslint/js@`);
       expect(stdout).toContain(`"@stryker-mutator/vitest-runner@${SUGGESTED.devDependencies["@stryker-mutator/vitest-runner"]}"`);
     });
 
