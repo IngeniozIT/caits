@@ -65,6 +65,12 @@ function c(d: A.B.C): void {}
     expect(facts.classes.map(({ name, extends: parent, extendsRoot }) => [name, parent, extendsRoot])).toEqual([["A", "Base", "Base"], ["B", "Base", "K"], ["C", null, "mixin"], ["D", null, null]]);
   });
 
+  test("a property whose value is a function is a method of the class, with its return type", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.handler.ts", "class A {\n  execute = async (): Promise<B> => new B();\n  run = function (): C { return new C(); };\n  limit = 3;\n}\n");
+
+    expect(facts.classes[0].methods.map(({ name, returns, line }) => [name, returns?.map(({ name: type }) => type), line])).toEqual([["execute", ["B"], 2], ["run", ["C"], 3]]);
+  });
+
   test("gives the properties that each call reads after the name that it starts from, up to the call", () => {
     const facts = readTypeScript("src/backend/notes/domain/entity/Note.test.ts", 'test.only.each([1])("a", () => {});\ntest.extend({}).skip("b", () => {});\nrun();\n');
 

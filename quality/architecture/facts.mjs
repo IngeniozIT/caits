@@ -16,8 +16,8 @@
 /** @typedef {{ name: string | null; readonly: boolean; value: string | null; asConst: boolean; line: number }} Property a property of a class */
 /** @typedef {{ name: string | null; text: string }} TypeName a type that a signature names: its name when it is a name (`Note`), and its text */
 /**
- * A method of a class, and what it returns: each type of its return type, out of `Promise<…>` and of the unions (`Promise<A | B>` names A
- * and B), or null when it has no return type.
+ * A method of a class, or a property whose value is a function (`execute = async (): Promise<A> => …`), and what it returns: each type of
+ * its return type, out of `Promise<…>` and of the unions (`Promise<A | B>` names A and B), or null when it has no return type.
  * @typedef {{ name: string | null; returns: TypeName[] | null; line: number }} Method
  */
 /**
@@ -119,6 +119,8 @@ const isGlob = node => node?.type === "MemberExpression" && !node.computed && no
 /** The name that the module exports for a name that the file imports: its own, default, or * for the whole module. @type {(specifier: Node) => string} */
 const originalOf = specifier => specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.type === "ImportNamespaceSpecifier" ? "*"
   : nameOf(specifier.imported) ?? stringOf(specifier.imported) ?? specifier.local.name;
+/** @type {(node: Node) => boolean} */
+const isFunction = node => node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";
 /** The name of a type, qualified or not: `Note`, `globalThis.Request`. @type {(node: Node) => string} */
 const typeNameOf = node => node.type === "TSQualifiedName" ? `${typeNameOf(node.left)}.${typeNameOf(node.right)}` : node.name;
 /** @type {(node: Node) => string | null} */
@@ -194,7 +196,9 @@ const classOf = (node, exported, lineOf, text) => ({
     asConst: member.value?.type === "TSAsExpression" && member.value.typeAnnotation?.typeName?.name === "const",
     line: lineOf(member)
   })),
-  methods: node.body.body.filter((/** @type {Node} */ member) => (member.type === "MethodDefinition" || member.type === "ClassMethod") && member.kind === "method" && !member.static && !member.computed)
+  methods: node.body.body.filter((/** @type {Node} */ member) => !member.static && !member.computed
+    && (((member.type === "MethodDefinition" || member.type === "ClassMethod") && member.kind === "method")
+      || ((member.type === "PropertyDefinition" || member.type === "ClassProperty") && isFunction(member.value))))
     .map((/** @type {Node} */ member) => {
       const returnType = (member.value ?? member).returnType?.typeAnnotation;
       return { name: keyOf(member), returns: returnType ? typeNamesOf(returnType, text) : null, line: lineOf(member) };
@@ -222,7 +226,8 @@ export function stylesOf(node) {
  *   it comes from when the file exports it from another one;
  * - defaultArray: the items of `export default [ … ]`, with the calls of each item (`bind(X).to(Y)` calls bind, to), the name that the first
  *   call takes first (X), and the classes that the item builds, or null;
- * - classes: the classes, with what they extend and implement, their properties, and the return types of their methods;
+ * - classes: the classes, whether the file exports them, what they extend and implement, their properties, and the return types of their
+ *   methods (a property whose value is a function counts as one);
  * - constructed: the class of each `new X(…)`;
  * - typeReferences: the name of each type that the file names (`Note`, `globalThis.Request`), its arguments too (`Map<string, Note>` names Map
  *   and Note);

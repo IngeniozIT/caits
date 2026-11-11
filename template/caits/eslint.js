@@ -29,7 +29,8 @@ export default tseslint.config(
     }
   },
   // A context map translates an event into others: what the new events hold comes from the event that it reads (and, in the backend,
-  // from its envelope), never from the clock, from chance, from the page or from a state that the map would keep.
+  // from its envelope), never from the clock, from chance, from the page or from a state that the map would keep. The modules of Node
+  // that give the clock, chance and the process are refused as their globals are: node:crypto, node:timers, node:perf_hooks, node:process.
   {
     files: ["src/*/*/context-map.ts"],
     rules: {
@@ -37,9 +38,19 @@ export default tseslint.config(
         .map(name => ({ name, message: "a context map reads only the event that it translates: the event of the context holds what the new events need" }))],
       "no-restricted-properties": ["error", ...[["Date", "now"], ["Math", "random"]]
         .map(([object, property]) => ({ object, property, message: "a context map reads only the event that it translates: the event of the context holds when and what" }))],
+      "no-restricted-imports": ["error", {
+        paths: ["crypto", "timers", "timers/promises", "perf_hooks", "process"].flatMap(name => [name, `node:${name}`])
+          .map(name => ({ name, message: "a context map reads only the event that it translates: the event of the context holds when and what" }))
+      }],
       "no-restricted-syntax": ["error",
-        { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: "a context map reads only the event that it translates: the event of the context holds when" },
-        { selector: "Program > VariableDeclaration[kind!='const'], Program > ExportNamedDeclaration > VariableDeclaration[kind!='const']", message: "a context map keeps no state: each line gives the new events from the event alone" }
+        { selector: "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date']", message: "a context map reads only the event that it translates: the event of the context holds when" },
+        { selector: "ImportExpression[source.value=/^(node:)?(crypto|timers|perf_hooks|process)(\\u002F|$)/]", message: "a context map reads only the event that it translates: the event of the context holds when and what" },
+        { selector: "Program > VariableDeclaration[kind!='const'], Program > ExportNamedDeclaration > VariableDeclaration[kind!='const']", message: "a context map keeps no state: each line gives the new events from the event alone" },
+        {
+          selector: ["Program > VariableDeclaration", "Program > ExportNamedDeclaration > VariableDeclaration"]
+            .map(declaration => `${declaration} > VariableDeclarator > NewExpression[callee.name=/^(Map|Set|WeakMap|WeakSet|Array)$/]`).join(", "),
+          message: "a context map keeps no state: a Map, a Set or an Array that the file keeps would hold what the lines saw; each line gives the new events from the event alone"
+        }
       ]
     }
   },

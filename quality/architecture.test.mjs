@@ -687,6 +687,21 @@ const messages = [
   { rule: "backend-use-case-shape", branch: "another file", files: { "src/backend/notes/command/add-note/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/backend/notes/command/add-note/helpers.ts", undefined, "helpers.ts is not a file of a use case: command/add-note/ holds add-note.dto.ts, add-note.handler.ts and add-note.application.test.ts, and its controllers add-note.{name}.controller.ts, each with its test add-note.{name}.presentation.test.ts. Move its code into add-note.handler.ts, or into src/backend/notes/domain/ if another use case needs it."]
     ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports the handler of its use case", files: { "src/backend/notes/command/add-note/add-note.dto.ts": 'export { AddNoteHandler } from "./add-note.handler.js";\nexport class AddNoteCommand {}\nexport class AddNoteOutput {}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports AddNoteHandler from ./add-note.handler.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
+    ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports all of a module", files: { "src/backend/notes/command/add-note/add-note.dto.ts": 'export * from "#context/domain/value-object/Text.js";\nexport class AddNoteCommand {}\nexport class AddNoteOutput {}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports all of #context/domain/value-object/Text.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
+    ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports a type", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {}\nexport class AddNoteOutput {}\nexport type Text = string;\n" }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports Text as a type, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Make Text a class, or move it into src/backend/notes/domain/."]
+    ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports a DTO in a list", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "class AddNoteCommand {}\nexport class AddNoteOutput {}\nexport { AddNoteCommand };\n" }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports AddNoteCommand in a list, `export { … }`, but a DTO file exports its DTOs where it declares them, as classes. Write `export` before the class AddNoteCommand."]
+    ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that imports the handler of its use case", files: { "src/backend/notes/command/add-note/add-note.dto.ts": 'import { AddNoteHandler } from "./add-note.handler";\n\nexport class AddNoteCommand { static handler = AddNoteHandler; }\nexport class AddNoteOutput {}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts imports src/backend/notes/command/add-note/add-note.handler, the handler of its use case, but the handler imports the DTOs, not the other way: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the import."]
+    ] },
   { rule: "frontend-use-case-shape", branch: "a controller", files: { "src/frontend/notes/query/list-notes/list-notes.http.controller.ts": "export class ListNotesHttpController {}\n" }, expected: [
       ["src/frontend/notes/query/list-notes/list-notes.http.controller.ts", undefined, "list-notes.http.controller.ts is a controller, but a use case of the frontend has none: the store sends its DTOs to the message bus. Remove it, and let src/frontend/notes/presentation/store/notesStore.ts send the DTO of list-notes."]
     ] },
@@ -704,6 +719,9 @@ const messages = [
     ] },
   { rule: "frontend-use-case-shape", branch: "another file", files: { "src/frontend/notes/query/list-notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/notes/query/list-notes/helpers.ts", undefined, "helpers.ts is not a file of a use case: query/list-notes/ holds list-notes.dto.ts, list-notes.handler.ts and list-notes.application.test.ts. Move its code into list-notes.handler.ts, or into src/frontend/notes/domain/ if another use case needs it."]
+    ] },
+  { rule: "frontend-use-case-shape", branch: "a DTO file that exports the handler of its use case", files: { "src/frontend/notes/query/list-notes/list-notes.dto.ts": 'export { ListNotesHandler } from "./list-notes.handler.js";\nexport class ListNotesQuery {}\n' }, expected: [
+      ["src/frontend/notes/query/list-notes/list-notes.dto.ts", 1, "list-notes.dto.ts exports ListNotesHandler from ./list-notes.handler.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
     ] },
   {
     rule: "use-cases-isolated", branch: "a controller that sends the DTO of another use case",
@@ -794,6 +812,16 @@ const messages = [
     expected: []
   },
   { rule: "handler-answers-output", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler { execute(): void {} }\n" }, expected: [] },
+  {
+    rule: "handler-answers-output", branch: "an execute that is a property whose value is a function",
+    files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  execute = async (): Promise<AddNoteOutput> => new AddNoteOutput();\n}\n' }, expected: []
+  },
+  {
+    rule: "handler-answers-output", branch: "an execute that is a property, and answers with what is not a DTO",
+    files: { [handler]: "export class AddNoteHandler {\n  execute = (): string => \"\";\n}\n" }, expected: [
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 2, "AddNoteHandler.execute answers with `string`, which is not a DTO of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]
+    ]
+  },
   { rule: "handler-answers-output", branch: "a DTO that the handler imports without the extension of its file", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto";\n\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a controller of another name than its file", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class PostNoteController extends Controller {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a class that extends nothing", files: { [controller]: "export class AddNoteHttpController {}\n" }, expected: [
@@ -943,6 +971,24 @@ export class AddNoteHttpController extends Controller {
   { rule: "dtos-sent-by-store", branch: "a DTO that the file does not name", files: { "src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts": 'import "#context/query/list-notes/list-notes.dto.js";\n' }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts", 1, "This file imports src/frontend/notes/query/list-notes/list-notes.dto.js, an input DTO of the use case query/list-notes, but in the frontend only the store sends input DTOs. Publish an event of notes instead, and let src/frontend/notes/presentation/store/notesStore.ts turn it into its DTO."]
     ] },
+  {
+    rule: "dtos-sent-by-store", branch: "a view that imports a handler",
+    files: { "src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts": 'import { ListNotesHandler } from "#context/query/list-notes/list-notes.handler.js";\n\nexport const load = (handler: ListNotesHandler) => handler;\n' }, expected: [
+      ["src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts", 1, "This file imports ListNotesHandler (src/frontend/notes/query/list-notes/list-notes.handler.js), the handler of the use case query/list-notes, but in the frontend the message bus gives each handler its DTO, which the store sends. Publish an event of notes instead, and let src/frontend/notes/presentation/store/notesStore.ts send the DTO of query/list-notes."]
+    ]
+  },
+  {
+    rule: "dtos-sent-by-store", branch: "an adapter that imports a handler",
+    files: { [frontendAdapter]: `import "#context/query/list-notes/list-notes.handler.js";\n${project[frontendAdapter]}` }, expected: [
+      ["src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts", 1, "This file imports src/frontend/notes/query/list-notes/list-notes.handler.js, the handler of the use case query/list-notes, but in the frontend the message bus gives each handler its DTO, which the store sends. Publish an event of notes instead, and let src/frontend/notes/presentation/store/notesStore.ts send the DTO of query/list-notes."]
+    ]
+  },
+  {
+    rule: "dtos-sent-by-store", branch: "the store that imports a handler",
+    files: { [store]: 'import { ListNotesHandler } from "#context/query/list-notes/list-notes.handler.js";\n\nexport default { handler: ListNotesHandler };\n' }, expected: [
+      ["src/frontend/notes/presentation/store/notesStore.ts", 1, "This file imports ListNotesHandler (src/frontend/notes/query/list-notes/list-notes.handler.js), the handler of the use case query/list-notes, but in the frontend the message bus gives each handler its DTO. Send the DTO of query/list-notes to the message bus instead."]
+    ]
+  },
   { rule: "events-built-with-new", branch: "an event that a class gives", files: { "src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts": '\nexport const requested = { type: "notes.requested" };\n' }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts", 2, "This file builds the event \"notes.requested\" as an object literal, so nothing checks its type or its data. Build it with `new NotesRequested(…)`, from src/frontend/notes/event/NotesRequested.ts."]
     ] },
@@ -1357,6 +1403,10 @@ export class AddNoteHttpController extends Controller {
   { rule: "routes-through-presentation", branch: "a route of the frontend", files: { "src/routes/_frontend/+page.marko": 'import "#frontend/notes/query/list-notes/list-notes.dto.js";\n\n<main/>\n' }, expected: [
       ["src/routes/_frontend/+page.marko", 1, "This route imports src/frontend/notes/query/list-notes/list-notes.dto.js, of the application of notes, but a route reaches a context only through its presentation. Place a view of src/frontend/notes/presentation/view/ instead."]
     ] },
+  { rule: "routes-through-presentation", branch: "the store of a frontend context", files: { "src/routes/_frontend/+page.marko": 'import notesStore from "#frontend/notes/presentation/store/notesStore.js";\n\n<main/>\n' }, expected: [
+      ["src/routes/_frontend/+page.marko", 1, "This route imports src/frontend/notes/presentation/store/notesStore.js, the store of notes, but a page places the views, and the views read the store. Place a view of src/frontend/notes/presentation/view/ instead."]
+    ] },
+  { rule: "routes-through-presentation", branch: "a component of a frontend context", files: { "src/routes/_frontend/+page.marko": 'import NoteLabel from "#frontend/notes/presentation/component/note-label/NoteLabel.marko";\n\n<main/>\n' }, expected: [] },
   { rule: "routes-take-no-frontend", branch: "a page", files: { "src/routes/_frontend/+page.marko": '<button onClick() { frontendOf($global, "notes"); }>Charger</button>\n' }, expected: [
       ["src/routes/_frontend/+page.marko", 1, "This route takes the frontend of notes, but a route only places views. Move the code into a view of src/frontend/notes/presentation/view/, which takes its frontend with frontendOf, and place the view in the page."]
     ] },
@@ -1406,6 +1456,9 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "exceptions-in-quality", branch: "a test that may fail", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": "test.fails(() => {});\n" }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "`test.fails` lets the test pass when it fails, but every test runs, every time, and passes. Remove .fails, and fix the test or the code."]
+    ] },
+  { rule: "exceptions-in-quality", branch: "a test that runs alone, for each of its cases", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'test.only.each([1])("adds %i", () => {});\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "`test.only` keeps the other tests from running, but every test runs, every time, and passes. Remove .only."]
     ] },
   { rule: "exceptions-in-quality", branch: "a file of code that is not a .ts file", files: { "src/frontend/notes/presentation/view/notes-block/notes.mts": "export const notes = [];\n" }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/notes.mts", undefined, "notes.mts is a file of code that is not a .ts file, so the coverage and the mutation tests do not read it: they read the .ts files of src. Rename it notes.ts."]
@@ -1574,7 +1627,11 @@ describe("the exceptions", () => {
     ["a skipped test", "test.skip(\"adds a note\", () => {});"],
     ["a test that runs alone", "describe.only(\"notes\", () => {});"],
     ["a test skipped on a condition", "test.skipIf(process.env.CI)(\"adds a note\", () => {});"],
-    ["a test that may fail", "it.fails(\"adds a note\", () => {});"]
+    ["a test that may fail", "it.fails(\"adds a note\", () => {});"],
+    ["a test that runs alone, for each of its cases", "test.only.each([1, 2])(\"adds %i notes\", () => {});"],
+    ["tests skipped, for each of their cases", "describe.skip.each([1])(\"%i notes\", () => {});"],
+    ["a test skipped, for each of its cases", "test.skip.for([1])(\"adds %i notes\", () => {});"],
+    ["a test skipped in a test of its own", "test.extend({}).skip(\"adds a note\", () => {});"]
   ])("%s breaks exceptions-in-quality", ([, code]) => {
     expect(violationsWith({ [applicationTest]: `${code}\n` })).toEqual([["exceptions-in-quality", applicationTest]]);
   });

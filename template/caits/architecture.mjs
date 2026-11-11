@@ -38,6 +38,8 @@ const subjectOf = layer => layer === "di" ? "This di.ts" : layer === "map" ? "Th
 const objectOf = layer => layer === "di" ? "di.ts" : layer === "map" ? "the context map" : `the ${layer}`;
 /** Whether a path, or the target of an import, is the file of the DTOs of a use case: its .dto.ts, with or without the extension. @type {(target: string) => boolean} */
 const isDto = target => /\.dto$/.test(withoutExtension(target));
+/** Whether a path, or the target of an import, is the handler of a use case. @type {(target: string) => boolean} */
+const isHandler = target => /^src\/(backend|frontend)\/[^/]+\/(command|query)\/[^/]+\/[^/]+\.handler$/.test(withoutExtension(target));
 /** What a file of the project is, in a sentence, from its path: a handler, a view, an adapter… @type {(target: string) => string} */
 const fileKindOf = target =>
   /\.handler$/.test(withoutExtension(target)) ? "a handler"
@@ -139,6 +141,30 @@ function useCaseShape(path, side, paths) {
   }
   const controllers = side === "backend" ? `, and its controllers ${useCase}.{name}.controller.ts, each with its test ${useCase}.{name}.presentation.test.ts` : "";
   return `${name} is not a file of a use case: ${kind}/${useCase}/ holds ${useCase}.dto.ts, ${useCase}.handler.ts and ${useCase}.application.test.ts${controllers}. Move its code into ${useCase}.handler.ts, or into ${context}/domain/ if another use case needs it.`;
+}
+
+/**
+ * What the DTO file of a use case breaks, or nothing. It exports only its DTOs, the classes that it declares, and does not import the
+ * handler of its use case: who imports a DTO gets the DTOs of its use case, and nothing more. A socket controller imports the DTOs of the
+ * other use cases of its context: through them, it would reach their handlers.
+ * @param {File} file
+ * @param {string} root
+ * @returns {Located | undefined}
+ */
+function dtoShape({ path, exports, imports, lines }, root) {
+  if (!path.endsWith(".dto.ts")) return;
+  const file = fileName(path);
+  const rule = "a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more.";
+  const other = exports.find(({ kind, from }) => kind !== "class" || from !== null);
+  if (other?.from) return at(other.line, `${file} exports ${other.name === "*" ? `all of ${other.from}` : `${other.name} from ${other.from}`}, but ${rule} Remove the export.`);
+  if (other?.kind === "specifier") {
+    return at(other.line, `${file} exports ${other.name} in a list, \`export { … }\`, but a DTO file exports its DTOs where it declares them, as classes. Write \`export\` before the class ${other.name}.`);
+  }
+  if (other?.kind === "default") return at(other.line, `${file} has an export without a name (export default), but ${rule} Export each DTO by its name: \`export class …\`.`);
+  if (other) return at(other.line, `${file} exports ${other.name} as ${kindOf(other.kind)}, but ${rule} Make ${other.name} a class, or move it into ${contextFolderOf(path)}/domain/.`);
+  const handler = imports.map(specifier => resolveImport(path, specifier, root).target).findIndex(target => isHandler(target) && folderOf(target) === folderOf(path));
+  if (handler === -1) return;
+  return at(lines.imports[handler], `${file} imports ${resolveImport(path, imports[handler], root).target}, the handler of its use case, but the handler imports the DTOs, not the other way: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the import.`);
 }
 
 /**
@@ -426,18 +452,24 @@ export const rules = [
 
   {
     name: "backend-use-case-shape",
-    description: "A use case of a backend context has its folder, command/{usecase}/ or query/{usecase}/, which holds all of it: its DTOs, its handler and its test, {usecase}.application.test.ts, and its controllers, {usecase}.{name}.controller.ts, each with its test, {usecase}.{name}.presentation.test.ts. An endpoint lives in one folder, and the name of each test says the layer that it tests.",
+    description: "A use case of a backend context has its folder, command/{usecase}/ or query/{usecase}/, which holds all of it: its DTOs, its handler and its test, {usecase}.application.test.ts, and its controllers, {usecase}.{name}.controller.ts, each with its test, {usecase}.{name}.presentation.test.ts. An endpoint lives in one folder, and the name of each test says the layer that it tests. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and does not import the handler: who imports a DTO gets the DTOs of the use case, and nothing more.",
     on: "file",
-    check: ({ path }, { paths }) => /^src\/backend\/[^/]+\/(command|query)\//.test(path)
-      && !/^src\/backend\/[^/]+\/(command|query)\/([a-z0-9-]+)\/\2(\.(handler|dto|application\.test)|\.[a-z0-9-]+\.(controller|presentation\.test))\.ts$/.test(path)
-      && useCaseShape(path, "backend", paths)
+    check: (file, { paths, root }) => {
+      if (!/^src\/backend\/[^/]+\/(command|query)\//.test(file.path)) return;
+      if (!/^src\/backend\/[^/]+\/(command|query)\/([a-z0-9-]+)\/\2(\.(handler|dto|application\.test)|\.[a-z0-9-]+\.(controller|presentation\.test))\.ts$/.test(file.path)) {
+        return useCaseShape(file.path, "backend", paths);
+      }
+      return dtoShape(file, root);
+    }
   },
   {
     name: "frontend-use-case-shape",
-    description: "A use case of a frontend context has its folder, command/{usecase}/ or query/{usecase}/, with its DTOs, its handler and its test, {usecase}.application.test.ts. The store sends its input DTOs: a use case of the frontend has no controller.",
+    description: "A use case of a frontend context has its folder, command/{usecase}/ or query/{usecase}/, with its DTOs, its handler and its test, {usecase}.application.test.ts. The store sends its input DTOs: a use case of the frontend has no controller. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and does not import the handler.",
     on: "file",
-    check: ({ path, classes }, { paths }) => {
-      if (!/^src\/frontend\/[^/]+\/(command|query)\//.test(path) || /^src\/frontend\/[^/]+\/(command|query)\/([a-z0-9-]+)\/\2\.(handler|dto|application\.test)\.ts$/.test(path)) return;
+    check: (file, { paths, root }) => {
+      const { path, classes } = file;
+      if (!/^src\/frontend\/[^/]+\/(command|query)\//.test(path)) return;
+      if (/^src\/frontend\/[^/]+\/(command|query)\/([a-z0-9-]+)\/\2\.(handler|dto|application\.test)\.ts$/.test(path)) return dtoShape(file, root);
       const context = contextFolderOf(path);
       const name = fileName(path);
       if (name.endsWith(".controller.ts")) {
@@ -633,14 +665,24 @@ export const rules = [
   },
   {
     name: "dtos-sent-by-store",
-    description: "In the frontend, only the store and the application (the use cases and the events) import the input DTOs. A view publishes events; the store turns them into DTOs and sends them to the message bus.",
+    description: "In the frontend, only the store and the application (the use cases and the events) import the input DTOs, and no file imports a handler but its test. A view publishes events; the store turns them into DTOs and sends them to the message bus, which gives each one to its handler.",
     on: "import",
-    check: ({ file, specifier, target }, { paths }) => {
-      const [, context, useCase] = /^(src\/frontend\/[^/]+)\/((?:command|query)\/[^/]+)\/.+\.dto\.(js|ts)$/.exec(target) ?? [];
+    check: ({ file, from, to, specifier, target }, { paths }) => {
+      /** @type {(context: string | undefined) => string} */
+      const storeOf = context => [...paths].sort().find(path => path.startsWith(`${context}/presentation/store/`) && path.endsWith("Store.ts")) ?? "the store of the context";
+      const names = file.imported.filter(({ from: module }) => module === specifier).map(({ name }) => name);
+      const named = names.length > 0 ? `${listOf(names)} (${target})` : target;
+      // The handlers that the other rules leave aside: those that the presentation, the infra and the events of its context import.
+      if (isHandler(target) && to.side === "frontend" && withinContext(from, to) && !from.useCase && ["presentation", "infra", "application"].includes(from.layer ?? "")) {
+        const useCase = /\/((?:command|query)\/[^/]+)\/[^/]+$/.exec(target)?.[1];
+        const head = `This file imports ${named}, the handler of the use case ${useCase}, but in the frontend the message bus gives each handler its DTO`;
+        return /\/presentation\/store\//.test(file.path) ? `${head}. Send the DTO of ${useCase} to the message bus instead.`
+          : `${head}, which the store sends. Publish an event of ${from.context} instead, and let ${storeOf(contextFolderOf(file.path))} send the DTO of ${useCase}.`;
+      }
+      const [, context, useCase] = /^(src\/frontend\/[^/]+)\/((?:command|query)\/[^/]+)\/.+\.dto$/.exec(withoutExtension(target)) ?? [];
       if (!context || /^src\/frontend\/[^/]+\/(presentation\/store|command|query|event)\//.test(file.path)) return;
-      const names = file.imported.filter(({ from }) => from === specifier).map(({ name }) => name);
-      const store = [...paths].sort().find(path => path.startsWith(`${context}/presentation/store/`) && path.endsWith("Store.ts")) ?? "the store of the context";
-      return `This file imports ${names.length > 0 ? `${listOf(names)} (${target})` : target}, ${names.length > 1 ? "input DTOs" : "an input DTO"} of the use case ${useCase}, but in the frontend only the store sends input DTOs. Publish an event of ${context.split("/")[2]} instead, and let ${store} turn it into ${names.length > 0 ? listOf(names, "or") : "its DTO"}.`;
+      const store = storeOf(context);
+      return `This file imports ${named}, ${names.length > 1 ? "input DTOs" : "an input DTO"} of the use case ${useCase}, but in the frontend only the store sends input DTOs. Publish an event of ${context.split("/")[2]} instead, and let ${store} turn it into ${names.length > 0 ? listOf(names, "or") : "its DTO"}.`;
     }
   },
   {
@@ -1295,10 +1337,14 @@ export const rules = [
   },
   {
     name: "routes-through-presentation",
-    description: "A route imports only the presentation of the contexts of its side: the views for a page, the controllers for a handler.",
+    description: "A route imports only the presentation of the contexts of its side: the views, and the components that they share, for a page, but not the store, which the views read; the controllers for a handler.",
     on: "import",
     check: ({ from, to, target }, { files }) => {
-      if (from.kind !== "routes" || to.kind !== "layer" || to.side !== from.side || to.layer === "presentation") return;
+      if (from.kind !== "routes" || to.kind !== "layer" || to.side !== from.side) return;
+      if (to.layer === "presentation") {
+        return from.side === "frontend" && /\/presentation\/store\//.test(target)
+          && `This route imports ${target}, the store of ${to.context}, but a page places the views, and the views read the store. Place a view of src/frontend/${to.context}/presentation/view/ instead.`;
+      }
       const head = `This route imports ${target}, of ${objectOf(to.layer)} of ${to.context}, but a route reaches a context only through its presentation.`;
       if (from.side === "frontend") return `${head} Place a view of src/frontend/${to.context}/presentation/view/ instead.`;
       const folder = to.useCase && `src/backend/${to.context}/${to.useCase}/`;
@@ -1353,7 +1399,7 @@ export const rules = [
 
   {
     name: "exceptions-in-quality",
-    description: "The code turns off no check: no comment that turns off a rule of ESLint (eslint-disable…), an error of TypeScript (@ts-ignore, @ts-expect-error, @ts-nocheck), lines of the coverage (v8 ignore, c8 ignore, istanbul ignore) or mutants (Stryker disable), and no test that does not run, runs alone or may fail (skip, skipIf, runIf, only, fails, fail, fixme). An exception lives in quality/, as narrow as it can be: a rule of ESLint turned off for one file in quality/eslint.config.js, a file out of the coverage in quality/vite.config.ts, a file out of the mutants in quality/stryker.config.mjs, a rule of quality/architecture.mjs that leaves one file aside.",
+    description: "The code turns off no check: no comment that turns off a rule of ESLint (eslint-disable…), an error of TypeScript (@ts-ignore, @ts-expect-error, @ts-nocheck), lines of the coverage (v8 ignore, c8 ignore, istanbul ignore) or mutants (Stryker disable), no test that does not run, runs alone or may fail (skip, skipIf, runIf, only, fails, fail, fixme, with each or for after them too), and no file of code in src that the coverage and the mutation tests do not read: they read its .ts files, not .js, .mjs, .cjs, .mts, .cts, .jsx or .tsx. An exception lives in quality/, as narrow as it can be: a rule of ESLint turned off for one file in quality/eslint.config.js, a file out of the coverage in quality/vite.config.ts, a file out of the mutants in quality/stryker.config.mjs, a rule of quality/architecture.mjs that leaves one file aside.",
     on: "file",
     /** The comments that turn off a check: ESLint, TypeScript, the coverage (V8, c8, istanbul) and Stryker. */
     comments: /^[\s*]*(?:eslint-(?:disable|enable)|eslint-env\s|eslint\s+[@\w/-]+\s*:|@ts-(?:ignore|expect-error|nocheck)\b|(?:v8|c8|istanbul|node:coverage)\s+(?:ignore|disable)\b|[Ss]tryker\s+(?:disable|restore)\b)/,
@@ -1382,8 +1428,11 @@ export const rules = [
           : [],
         ...file.comments.flatMap((comment, index) => this.comments.test(comment) ? [at(file.lines.comments[index],
           `This comment turns off a check, \`${comment.trim()}\`, so the exception hides in the code. ${this.fixes.find(([start]) => start.test(comment))?.[1] ?? this.fixes[0][1]}`)] : []),
-        ...file.calls.flatMap(({ name, root, line }) => name === null || root === null || name === root || !this.skips.has(name) || !this.testFunctions.has(root) ? [] : [at(line,
-          `\`${root}.${name}\` ${this.skips.get(name)}, but every test runs, every time, and passes. Remove .${name}${name === "only" ? "" : ", and fix the test or the code"}.`)])
+        ...file.calls.flatMap(({ root, properties, line }) => {
+          const skip = properties.find(property => this.skips.has(property));
+          return skip === undefined || root === null || !this.testFunctions.has(root) ? [] : [at(line,
+            `\`${root}.${skip}\` ${this.skips.get(skip)}, but every test runs, every time, and passes. Remove .${skip}${skip === "only" ? "" : ", and fix the test or the code"}.`)];
+        })
       ];
     }
   }
