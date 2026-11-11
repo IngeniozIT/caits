@@ -29,6 +29,12 @@ describe("a message bus", () => {
     expect(error).toMatchObject({ name: "UnknownInputError", inputName: "Greet", message: "No handler takes Greet: write one next to its DTO, in <use-case>.handler.ts, with execute(input: Greet)" });
   });
 
+  test("refuses an object that only names the class of an input as its constructor: it is no input of the class", async () => {
+    const bus = new InProcessMessageBus();
+    bus.subscribe(Double, input => input.value * 2);
+    await expect(bus.send({ constructor: Double, value: 2 })).rejects.toStrictEqual(new UnknownInputError("Double"));
+  });
+
   test("refuses a second handler for the same input, names it, and keeps the first", async () => {
     const bus = new InProcessMessageBus();
     bus.subscribe(Greet, () => "first");
