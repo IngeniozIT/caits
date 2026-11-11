@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { Controller } from "../messaging/Controller.js";
@@ -101,19 +102,23 @@ class BusController {
   constructor(readonly bus: MessageBus, readonly request: RequestContext) {}
 }
 
-// A context whose handler keeps the signal of each request that it serves.
-class Probe {}
+// A context whose handler keeps the signal of each DTO that it serves, and listens to it without removing its listener, as a handler that
+// marks its work abandoned when its client leaves. A probe that waits runs until its client leaves.
+class Probe { constructor(readonly waits = false) {} }
 type Signals = AbortSignal[];
 const Signals = new Token<Signals>();
 class ProbeHandler {
   constructor(private signals: Signals, private requestContext: RequestContext) {}
-  execute(_input: Probe): string {
-    this.signals.push(this.requestContext.signal);
+  async execute(input: Probe): Promise<string> {
+    const { signal } = this.requestContext;
+    this.signals.push(signal);
+    const left = new Promise(resolve => { signal.addEventListener("abort", resolve); });
+    if (input.waits) await left;
     return "probed";
   }
 }
 class ProbeController extends Controller<Probe, string> {
-  protected toDto(): Probe { return new Probe(); }
+  protected toDto(): Probe { return new Probe(true); }
   protected toResponse(output: string): Response { return new Response(output); }
 }
 const probing = (): BackendModules => ({
@@ -252,27 +257,29 @@ describe("a backend built from the bindings of its contexts", () => {
     expect(backend.get(Memory)).toEqual(["Ada@req-1"]);
   });
 
-  test("a handler reads in its RequestContext the signal that went with its DTO: it aborts when the client leaves, or came aborted", async () => {
+  test("a handler reads in its RequestContext the signal that went with its DTO: it aborts when the client leaves while the handler runs, or came aborted", async () => {
     const backend = createBackend(probing());
     const client = new AbortController();
     const gone = new AbortController();
     gone.abort();
-    await backend.send(new Probe(), { signal: client.signal });
+    const waiting = backend.send(new Probe(true), { signal: client.signal });
     await backend.send(new Probe(), { correlationId: "req-1", signal: gone.signal });
     const [staying, left] = backend.get(Signals);
     expect([staying.aborted, left.aborted]).toEqual([false, true]);
-    client.abort();
-    expect(staying.aborted).toBe(true);
+    client.abort("gone");
+    expect(await waiting).toBe("probed");
+    expect([staying.aborted, staying.reason]).toEqual([true, "gone"]);
   });
 
   test("a controller gives its handler the signal of its request: the handler sees its client leave", async () => {
     const backend = createBackend(probing());
     const client = new AbortController();
-    const response = await backend.controller(ProbeController, { correlationId: "req-2" }).handle(new globalThis.Request("http://localhost/", { signal: client.signal }));
-    expect(await response.text()).toBe("probed");
+    const responding = backend.controller(ProbeController, { correlationId: "req-2" }).handle(new globalThis.Request("http://localhost/", { signal: client.signal }));
+    await vi.waitFor(() => { expect(backend.get(Signals)).toHaveLength(1); });
     const [signal] = backend.get(Signals);
     expect(signal.aborted).toBe(false);
     client.abort();
+    expect(await (await responding).text()).toBe("probed");
     expect(signal.aborted).toBe(true);
   });
 
@@ -339,6 +346,24 @@ describe("a backend built from the bindings of its contexts", () => {
     const backend = createBackend(fetching(BrokenHandler), { reportError: error => { reported.push(error); } });
     expect(await backend.send(new Fetch("a"))).toBe("answered");
     expect(reported).toEqual([new AggregateError([new Error("stuck")], "1 instance failed to release")]);
+  });
+
+  test("a request follows the signal that goes with its DTOs once, and each DTO gets a signal of its own, which follows the request while the DTO runs: a socket sends each of its messages with the same signal, and what its handlers listen to leaves with each message", async () => {
+    const backend = createBackend(probing());
+    const client = new AbortController();
+    const { bus, request } = backend.controller(BusController, { correlationId: "socket" });
+    for (let message = 0; message < 5; message++) await bus.send(new Probe(), { signal: client.signal });
+    const waiting = bus.send(new Probe(true), { signal: client.signal });
+
+    expect(getEventListeners(client.signal, "abort")).toHaveLength(1);
+    // The handlers of the five messages that ended listened to the signal of their DTO: only the message that runs follows the request.
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(1);
+    client.abort("closed");
+    expect(await waiting).toBe("probed");
+    const signals = backend.get(Signals);
+    expect(new Set(signals).size).toBe(6);
+    expect(signals.map(({ aborted, reason }) => aborted ? String(reason) : "running")).toEqual(["running", "running", "running", "running", "running", "closed"]);
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(0);
   });
 
   test("refuses an input or a controller no context owns, and tells where to write it", async () => {

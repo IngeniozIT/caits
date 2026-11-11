@@ -44,7 +44,8 @@ type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { r
  *   `stateHolds`), goes in the socket (`toErrorMessage`), which closes (1011). An error that `toErrorMessage` cannot write is reported,
  *   with the error of `toErrorMessage`, and the socket closes. A message that comes once the socket closes goes nowhere.
  * - It gives the bus a signal with each DTO, the opening and the messages: the signal aborts when the socket closes, whoever closes it,
- *   and the handlers read it in their RequestContext.
+ *   and the handlers read it in their RequestContext. The handler of each DTO reads a signal of its own, which follows the socket while
+ *   the DTO runs: what it listens to leaves with its DTO.
  * - The socket closes when the backend stops (1001), at a `docker stop` or when `caits dev` reloads the code: the events of its context
  *   end (`ContextEvents.signal` aborts), and its client connects again, to the next backend.
  * - The server pings the client every `pingMs`: a client that did not answer the last ping is gone, and its socket closes. A message

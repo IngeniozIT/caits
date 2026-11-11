@@ -82,8 +82,8 @@ const SHARED = "shared";
  * Builds every context in a container of its own, child of the container of shared: the dependencies of a context are private to it,
  * those of shared are built once for all. Each request gets a child of its context, with its correlation id, its signal, the publisher of
  * its events and its message bus: its controllers are built there. Its signal aborts when the signal that goes with its DTO aborts: a
-  * controller gives the signal of its request, so its handler sees its client leave. Each DTO gets a child of its request: its
-  * handler is built there. The backend event bus is the shared bus: the context map of a
+ * controller gives the signal of its request, so its handler sees its client leave. Each DTO gets a child of its request, with a signal
+ * of its own, which follows the signal of the request while the DTO runs: its handler is built there. The backend event bus is the shared bus: the context map of a
  * context shares there the events of shared that the events of its handlers give, and the context map of each context turns the events
  * of shared that it hears into inputs of the context. The handlers of the context shared publish its events there. Each context has a bus
  * of its own too, which carries the events of its handlers that its map reacts to, and never leaves it.
@@ -145,10 +145,18 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
       bus.subscribe(input as never, async (received, { signal }) => {
         follow(signal);
         running++;
-        const dto = scope.scope([bind(RequestContext).toValue(request)]);
+        // Each DTO gets a signal of its own, which follows the signal of the request while the DTO runs: a listener that its handler adds
+        // leaves with the DTO, even when a socket sends many DTOs in its request, or when the request follows the backend, which keeps
+        // a signal that a listener holds until the backend stops.
+        const own = new AbortController();
+        const leave = () => { own.abort(request.signal.reason); };
+        request.signal.addEventListener("abort", leave);
+        if (request.signal.aborted) leave();
+        const dto = scope.scope([bind(RequestContext).toValue({ correlationId, signal: own.signal })]);
         try {
           return await dto.create(handler as Concrete<{ execute(input: unknown): unknown }>).execute(received);
         } finally {
+          request.signal.removeEventListener("abort", leave);
           await dto.dispose().catch(reportError);
           if (--running === 0) await scope.dispose().catch(reportError);
         }
