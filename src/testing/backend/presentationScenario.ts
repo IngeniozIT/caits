@@ -13,11 +13,13 @@ function bodyOf(body: unknown): RequestInit {
   return { body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json" } };
 }
 
-/** How long a test waits for the messages that it expects from a socket, in milliseconds. */
+/** How long a test waits for the messages that it expects from a socket, or for its close, in milliseconds. */
 const SOCKET_WAIT_MS = 1000;
 
 /** The headers of a request that asks for a WebSocket, as a browser sends them. */
 const HANDSHAKE: Readonly<Record<string, string>> = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+
+const later = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
 
 /** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
 type SocketClient = {
@@ -33,6 +35,8 @@ export class PresentationScenario {
   /** The client of the request: it leaves when the test has read the start of a stream. */
   private readonly client = new AbortController();
   private timer: (abstract new (...args: never[]) => TimerController<object>) | undefined;
+  /** The errors that the controller reports, as the test expects them: none by default. */
+  private reported: readonly Error[] = [];
 
   constructor(private readonly app: PresentationApplication) {}
 
@@ -48,8 +52,9 @@ export class PresentationScenario {
   }
 
   /**
-   * A request that asks for a WebSocket, at this path, with these headers: the scenario offers the upgrade, as the server does, and plays
-   * its client. `expectTheSocketToReceive` opens it; `expectTheResponseToBe` reads the response of a request that the controller refuses.
+   * A request that asks for a WebSocket, at this path, with the headers of the handshake of a browser and these: the scenario offers the
+   * upgrade, as the server does, and plays its client. `expectTheSocketToReceive` and `expectTheSocketToClose` open it;
+   * `expectTheResponseToBe` reads the response of a request that the controller refuses.
    */
   givenTheSocket(path: string, headers: Readonly<Record<string, string>> = {}): this {
     this.givenTheRequest("GET", path, undefined, { ...HANDSHAKE, ...headers });
@@ -76,24 +81,50 @@ export class PresentationScenario {
 
   /**
    * Opens the socket, sends the messages of the client, then reads what the socket writes, as many messages as the test expects, and no
-   * more: then the client leaves. The socket stays open until then. The signal that went with each DTO aborts when the client leaves: the
-   * handlers see it leave.
+   * more: then the client leaves. The socket stays open until then, and the controller reports no error, but those of
+   * `expectItToReport`. The signal that went with each DTO aborts when the client leaves: the handlers see it leave.
    */
   async expectTheSocketToReceive(...messages: string[]): Promise<void> {
+    const { client, connection } = await this.openTheSocket("expectTheSocketToReceive");
+    const until = Date.now() + SOCKET_WAIT_MS;
+    while (client.received.length < messages.length && client.closed === undefined && Date.now() < until) await later(5);
+    // A message more than the test expects comes now, or never.
+    await later(5);
+    expect(client.received).toEqual(messages);
+    expect(client.closed, "the server closed the socket").toBeUndefined();
+    expect(this.app.reportedErrors, "the errors that the controller reported").toEqual(this.reported);
+    await this.leave(connection);
+  }
+
+  /**
+   * Opens the socket, sends the messages of the client, then reads what the socket writes until the server closes it: these messages,
+   * then the code of the close, 1011 when the controller fails. The signal that went with each DTO aborts then. The errors that the
+   * controller reported are in `app.reportedErrors`.
+   */
+  async expectTheSocketToClose(code: number, ...messages: string[]): Promise<void> {
+    const { client, connection } = await this.openTheSocket("expectTheSocketToClose");
+    const until = Date.now() + SOCKET_WAIT_MS;
+    while (client.closed === undefined && Date.now() < until) await later(5);
+    expect(client.received).toEqual(messages);
+    expect(client.closed?.code, "the code of the close").toBe(code);
+    await this.leave(connection);
+  }
+
+  /** Opens the socket of the request, then sends the messages of the client. */
+  private async openTheSocket(step: string): Promise<{ client: SocketClient; connection: Connection }> {
     const client = this.socket;
-    if (client === undefined || this.request === undefined) throw new Error("PresentationScenario: call givenTheSocket(...) before expectTheSocketToReceive(...).");
+    if (client === undefined || this.request === undefined) throw new Error(`PresentationScenario: call givenTheSocket(...) before ${step}(...).`);
     const response = await this.app.fetch(this.request);
     const { connection } = client;
     if (connection === undefined) throw new Error(`The socket did not open: the controller answered ${response.status} ${await response.text()}`);
     for (const text of client.sends) connection.onMessage(text);
-    const until = Date.now() + SOCKET_WAIT_MS;
-    while (client.received.length < messages.length && client.closed === undefined && Date.now() < until) await new Promise(resolve => { setTimeout(resolve, 5); });
-    // A message more than the test expects comes now, or never.
-    await new Promise(resolve => { setTimeout(resolve, 5); });
-    expect(client.received).toEqual(messages);
-    expect(client.closed, "the server closed the socket").toBeUndefined();
+    return { client, connection };
+  }
+
+  /** The connection ends, as the client leaves, or as the close that the server asked ends: the signal of each DTO aborted. */
+  private async leave(connection: Connection): Promise<void> {
     connection.onClose();
-    await new Promise(resolve => { setTimeout(resolve, 0); });
+    await later(0);
     this.app.messageBus.verify();
     this.app.messageBus.verifyLeft();
   }
@@ -128,6 +159,15 @@ export class PresentationScenario {
 
   givenTheApplicationFails(error: Error): this {
     this.app.messageBus.failTheLast(error);
+    return this;
+  }
+
+  /**
+   * The errors that the controller reports, in their order, as one that fails in a way that it does not expect answers a problem of 500,
+   * and reports its error: `expectTheSocketToReceive` checks them, instead of no error.
+   */
+  expectItToReport(...errors: Error[]): this {
+    this.reported = errors;
     return this;
   }
 

@@ -13,6 +13,15 @@ function same(left: unknown, right: unknown): boolean {
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
   if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
   if (left instanceof Date) return left.getTime() === (right as Date).getTime();
+  // A Map and a Set hold their content in no field: their entries, one by one.
+  if (left instanceof Map) {
+    const other = right as Map<unknown, unknown>;
+    return left.size === other.size && [...left].every(([key, value]) => other.has(key) && same(value, other.get(key)));
+  }
+  if (left instanceof Set) {
+    const others = [...(right as Set<unknown>)];
+    return left.size === others.length && [...left].every(value => others.some(other => same(value, other)));
+  }
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && same((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
 }

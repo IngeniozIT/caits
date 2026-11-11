@@ -102,6 +102,19 @@ describe("a fake message bus", () => {
     await expect(bus.send(new Nested({ tags: ["a", "b"], at: at(1) }))).resolves.toBe("one");
   });
 
+  test("a Map or a Set is compared by its content: its entries, whose values are compared by their content, and its size", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Sparse({ scores: new Map([["ada", { points: 3 }]]), tags: new Set([1, { name: "x" }]) }));
+    bus.replyToTheLast("one");
+    const sent = (scores: Map<string, unknown>, tags: Set<unknown>) => bus.send(new Sparse({ scores, tags }));
+    await expect(sent(new Map([["ada", { points: 4 }]]), new Set([1, { name: "x" }]))).rejects.toThrow("nobody expected");
+    await expect(sent(new Map([["bob", { points: 3 }]]), new Set([1, { name: "x" }]))).rejects.toThrow("nobody expected");
+    await expect(sent(new Map([["ada", { points: 3 }], ["bob", { points: 3 }]]), new Set([1, { name: "x" }]))).rejects.toThrow("nobody expected");
+    await expect(sent(new Map([["ada", { points: 3 }]]), new Set([1, { name: "y" }]))).rejects.toThrow("nobody expected");
+    await expect(sent(new Map([["ada", { points: 3 }]]), new Set([1, { name: "x" }, 2]))).rejects.toThrow("nobody expected");
+    await expect(sent(new Map([["ada", { points: 3 }]]), new Set([{ name: "x" }, 1]))).resolves.toBe("one");
+  });
+
   test("a message with more fields than the expected one is not the expected one", async () => {
     const bus = new FakeMessageBus();
     bus.expect(new Sparse({ a: 1 }));
