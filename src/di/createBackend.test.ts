@@ -93,6 +93,14 @@ const noting = (map: BackendModules["contexts"][string]["map"]): BackendModules 
 };
 const notes = (event: Greeted, { eventId }: { readonly eventId: string }) => [new Note(event.name, eventId)];
 
+/**
+ * A controller that holds the message bus of its request, and its RequestContext, as a socket controller does, which sends a DTO for
+ * each message.
+ */
+class BusController {
+  constructor(readonly bus: MessageBus, readonly request: RequestContext) {}
+}
+
 // A context whose handler keeps the signal of each request that it serves.
 class Probe {}
 type Signals = AbortSignal[];
@@ -110,7 +118,7 @@ class ProbeController extends Controller<Probe, string> {
 }
 const probing = (): BackendModules => ({
   shared: [],
-  contexts: { probe: { bindings: [bind(Signals).toFactory(() => [])], useCases: [{ input: Probe, handler: ProbeHandler }], controllers: [ProbeController], map: [] } }
+  contexts: { probe: { bindings: [bind(Signals).toFactory(() => [])], useCases: [{ input: Probe, handler: ProbeHandler }], controllers: [ProbeController, BusController], map: [] } }
 });
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -133,10 +141,10 @@ class BrokenTimerController extends TimerController<Remember> {
   readonly every = Number.NaN;
   protected toDto(): Remember { return new Remember("never"); }
 }
-/** Built at each turn of its timer, in the request of the turn: it fails from its second build on. */
+/** Built at each turn of its timer, in the request of the turn, as it needs the RequestContext: it fails from its second build on. */
 class Flaky {
   static builds = 0;
-  constructor() {
+  constructor(readonly requestContext: RequestContext) {
     Flaky.builds++;
     if (Flaky.builds > 1) throw new Error("flaky");
   }
@@ -188,6 +196,45 @@ function testClock() {
 }
 const released: string[] = [];
 const resource = (name: string) => ({ [Symbol.asyncDispose]: async () => { released.push(name); } });
+
+// A context whose classes nobody binds: a cache, which its adapter and its handler share, and the work of a request, which needs the
+// RequestContext. Both release what they hold.
+class Fetch { constructor(readonly key: string) {} }
+type Store = { readonly cache: Cache };
+const Store = new Token<Store>();
+class Cache { readonly entries: string[] = []; }
+class CachedStore implements Store { constructor(readonly cache: Cache) {} }
+class Work implements Disposable {
+  constructor(readonly requestContext: RequestContext) {}
+  [Symbol.dispose](): void { released.push(`work of ${this.requestContext.correlationId}`); }
+}
+/** What the DTOs of a request share: it needs the publisher of the request, but not the RequestContext of its DTO. */
+class Outbox implements Disposable {
+  constructor(readonly publisher: EventPublisher<DomainEvent>) {}
+  [Symbol.dispose](): void { released.push("outbox"); }
+}
+/** What each DTO saw: its cache, the cache of the store, its work, and its outbox. */
+const seen: { cache: Cache; storeCache: Cache; work: Work; outbox: Outbox }[] = [];
+/** Ends the fetch of a key that starts with "slow": the test lets it end. */
+let finishFetch: () => void = () => {};
+class FetchHandler implements AsyncDisposable {
+  constructor(private cache: Cache, private store: Store, private work: Work, private outbox: Outbox) {}
+  async execute(input: Fetch): Promise<string> {
+    seen.push({ cache: this.cache, storeCache: this.store.cache, work: this.work, outbox: this.outbox });
+    if (input.key.startsWith("slow")) await new Promise<void>(resolve => { finishFetch = resolve; });
+    return `fetched ${input.key}`;
+  }
+  async [Symbol.asyncDispose](): Promise<void> { released.push("handler"); }
+}
+class FetchController extends Controller<Fetch, string> {
+  protected toDto(request: Request): Fetch { return new Fetch(new URL(request.url).pathname.slice(1)); }
+  protected toResponse(output: string): Response { return new Response(output); }
+}
+
+const fetching = (handler: BackendModules["contexts"][string]["useCases"][number]["handler"] = FetchHandler): BackendModules => ({
+  shared: [],
+  contexts: { fetcher: { bindings: [bind(Store).to(CachedStore)], useCases: [{ input: Fetch, handler }], controllers: [FetchController, BusController], map: [] } }
+});
 
 describe("a backend built from the bindings of its contexts", () => {
   test("sends an input to the context that handles it, whose events reach the other contexts without making it wait", async () => {
@@ -251,6 +298,47 @@ describe("a backend built from the bindings of its contexts", () => {
     const response = await backend.controller(GreetController).handle(new globalThis.Request("http://localhost/?name=Bob"));
     expect(await response.text()).toBe("recorded");
     expect(sent).toEqual([new Greet("Bob")]);
+  });
+
+  test("a class that nobody binds is one instance for its context, which its adapters and its handlers share in every request; one that needs the RequestContext is built for each DTO", async () => {
+    seen.length = 0;
+    const backend = createBackend(fetching());
+    await backend.send(new Fetch("a"), { correlationId: "first" });
+    await backend.controller(FetchController, { correlationId: "second" }).handle(new globalThis.Request("http://localhost/b"));
+
+    expect(seen[0].cache).toBe(seen[0].storeCache);
+    expect(seen[1].cache).toBe(seen[0].cache);
+    expect([seen[0].work.requestContext.correlationId, seen[1].work.requestContext.correlationId]).toEqual(["first", "second"]);
+  });
+
+  test("a DTO releases what it built and created for itself when it ends: its work, its handler; its request releases what its DTOs share once none of them runs: its outbox; but not what its context built", async () => {
+    released.length = 0;
+    seen.length = 0;
+    const backend = createBackend(fetching());
+    const { bus } = backend.controller(BusController, { correlationId: "socket" });
+    const slow = bus.send(new Fetch("slow one"));
+    expect(await bus.send(new Fetch("two"))).toBe("fetched two");
+    expect(released).toEqual(["handler", "work of socket"]);
+    expect(seen[1].outbox).toBe(seen[0].outbox);
+    expect(seen[1].work).not.toBe(seen[0].work);
+    finishFetch();
+    expect(await slow).toBe("fetched slow one");
+    expect(released).toEqual(["handler", "work of socket", "handler", "work of socket", "outbox"]);
+
+    // A socket sends its next message in the same request: what it needs is built again, then released again.
+    await bus.send(new Fetch("three"));
+    expect(released).toEqual(["handler", "work of socket", "handler", "work of socket", "outbox", "handler", "work of socket", "outbox"]);
+  });
+
+  test("a release that fails is reported: the request gets its answer anyway", async () => {
+    const reported: unknown[] = [];
+    class BrokenHandler {
+      execute(_input: Fetch): string { return "answered"; }
+      [Symbol.dispose](): void { throw new Error("stuck"); }
+    }
+    const backend = createBackend(fetching(BrokenHandler), { reportError: error => { reported.push(error); } });
+    expect(await backend.send(new Fetch("a"))).toBe("answered");
+    expect(reported).toEqual([new AggregateError([new Error("stuck")], "1 instance failed to release")]);
   });
 
   test("refuses an input or a controller no context owns, and tells where to write it", async () => {

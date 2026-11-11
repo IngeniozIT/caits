@@ -81,8 +81,9 @@ const SHARED = "shared";
 /**
  * Builds every context in a container of its own, child of the container of shared: the dependencies of a context are private to it,
  * those of shared are built once for all. Each request gets a child of its context, with its correlation id, its signal, the publisher of
- * its events and its message bus: its handlers and its controllers are built there. Its signal aborts when the signal that goes with its
- * DTO aborts: a controller gives the signal of its request, so its handler sees its client leave. The backend event bus is the shared bus: the context map of a
+ * its events and its message bus: its controllers are built there. Its signal aborts when the signal that goes with its DTO aborts: a
+  * controller gives the signal of its request, so its handler sees its client leave. Each DTO gets a child of its request: its
+  * handler is built there. The backend event bus is the shared bus: the context map of a
  * context shares there the events of shared that the events of its handlers give, and the context map of each context turns the events
  * of shared that it hears into inputs of the context. The handlers of the context shared publish its events there. Each context has a bus
  * of its own too, which carries the events of its handlers that its map reacts to, and never leaves it.
@@ -108,22 +109,29 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   const ownerOfInput = (input: object): Context => ownerOf(input.constructor as Class, () => new UnknownInputError(input.constructor.name));
 
   /**
-   * The container of a request, and its message bus: each input DTO gets a new handler. A request without a client follows `ends`: its
-   * signal aborts when the backend stops it.
+   * The container of a request, and its message bus: each input DTO gets a new handler, in a container of its own, with the
+   * RequestContext of the DTO: what needs it is built for the DTO, and released when the DTO ends. A request without a client follows
+   * `ends`: its signal aborts when the backend stops it. Once none of its DTOs runs, the request releases what it built and created for
+   * itself: at the end of a request of HTTP, of a stream, of a turn, of a reaction; after each message of a socket, whose next message
+   * builds again what it needs.
    */
   const requestOf = (context: Context, { correlationId }: Correlation, ends?: AbortSignal) => {
     const { container, useCases } = context;
     const bus = new InProcessMessageBus();
     const left = new AbortController();
     const request: RequestContext = { correlationId, signal: ends === undefined ? left.signal : AbortSignal.any([left.signal, ends]) };
+    /** The signals that the request follows: a socket sends each of its messages with the same one, which the request hears once. */
+    const followed = new WeakSet<AbortSignal>();
     /** The signal of the request follows the one that goes with a DTO: it aborts with it, or at once if it came aborted. */
     const follow = (signal: AbortSignal | undefined) => {
-      if (signal?.aborted) left.abort(signal.reason);
-      else signal?.addEventListener("abort", () => { left.abort(signal.reason); });
+      if (signal === undefined || followed.has(signal)) return;
+      followed.add(signal);
+      if (signal.aborted) left.abort(signal.reason);
+      else signal.addEventListener("abort", () => { left.abort(signal.reason); });
     };
     // Who listens to the events that the handlers of this request publish: a controller that streams them.
     const heard = new Set<Listener>();
-    const scope = container.child([
+    const scope = container.scope([
       bind(RequestContext).toValue(request),
       bind(EventPublisher).toValue({ publish: (event: DomainEvent) => {
         for (const listener of [...heard]) listener(event);
@@ -132,10 +140,18 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
       ...(container.has(MessageBus) ? [] : [bind(MessageBus).toValue(bus)]),
       ...(container.has(RequestEvents) ? [] : [bind(RequestEvents).toValue(subscriberOf(heard))])
     ]);
+    let running = 0;
     for (const { input, handler } of useCases) {
-      bus.subscribe(input as never, (received, { signal }) => {
+      bus.subscribe(input as never, async (received, { signal }) => {
         follow(signal);
-        return scope.create(handler as Concrete<{ execute(input: unknown): unknown }>).execute(received);
+        running++;
+        const dto = scope.scope([bind(RequestContext).toValue(request)]);
+        try {
+          return await dto.create(handler as Concrete<{ execute(input: unknown): unknown }>).execute(received);
+        } finally {
+          await dto.dispose().catch(reportError);
+          if (--running === 0) await scope.dispose().catch(reportError);
+        }
       });
     }
     return { scope, bus };

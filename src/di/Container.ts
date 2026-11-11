@@ -51,14 +51,17 @@ const isKey = (value: unknown): value is Key => value instanceof Token || typeof
 
 /**
  * Builds a class with its dependencies, and the dependencies of its dependencies. A key without a binding is built if it is a class.
- * Each key gives one instance; `create` gives a new instance of a class each time. A child container (for a request) has bindings of
- * its own, and asks its parent for the others: what the parent builds never depends on what only the child binds.
+ * Each key gives one instance; `create` gives a new instance of a class each time. A child container (for a context) has bindings of
+ * its own, and asks its parent for the others: what the parent builds never depends on what only the child binds. The scope of a
+ * request is a child too, which asks its parent even for a class that nobody binds, unless the class needs what the scope binds.
  */
 export class Container {
   private readonly bindings = new Map<Key, Binding>();
   private readonly built = new Map<Key, unknown>();
+  /** What it made, in order: what it built, and, for a scope, what it created. Its release goes the other way. */
+  private readonly made = new Set<unknown>();
 
-  constructor(bindings: readonly Binding[] = [], private readonly parent?: Container) {
+  constructor(bindings: readonly Binding[] = [], private readonly parent?: Container, private readonly isScope = false) {
     for (const binding of bindings) {
       // A di.ts that gives something else would lose it without a word: the kernel refuses it when it starts.
       if (!isKey((binding as { key?: unknown } | undefined)?.key)) throw new Error(`A di.ts gives bindings, made with bind(Key).to(…), .toValue(…) or .toFactory(…): ${JSON.stringify(binding) ?? typeof binding} is not one`);
@@ -71,6 +74,15 @@ export class Container {
     return new Container(bindings, this);
   }
 
+  /**
+   * The container of a request, whose bindings come first. A class that nobody binds is built once, by this container, for every
+   * request: the scope builds it for itself only when the class needs what the scope binds, itself or through the classes that nobody
+   * binds. Its release releases what the scope built and the instances that it created.
+   */
+  scope(bindings: readonly Binding[]): Container {
+    return new Container(bindings, this, true);
+  }
+
   /** Tells if a binding of this container, or of its parents, says what this key stands for. */
   has(key: Key): boolean {
     return this.bindings.has(key) || this.parent?.has(key) === true;
@@ -81,9 +93,11 @@ export class Container {
     return this.resolve(key, [], true) as T;
   }
 
-  /** A new instance of a class, with its dependencies. */
+  /** A new instance of a class, with its dependencies: a scope releases it with what it built. */
   create<T>(type: Concrete<T>): T {
-    return this.build(type, {}, [type], true) as T;
+    const instance = this.build(type, {}, [type], true) as T;
+    if (this.isScope) this.made.add(instance);
+    return instance;
   }
 
   /** Makes sure that the container can build a class: each dependency has a binding, a value or a default. It builds nothing. */
@@ -104,7 +118,8 @@ export class Container {
    * something needs it.
    */
   async dispose(): Promise<void> {
-    const instances = [...this.built.values()].reverse();
+    const instances = [...this.made].reverse();
+    this.made.clear();
     this.built.clear();
     const errors: unknown[] = [];
     for (const instance of instances) {
@@ -120,6 +135,8 @@ export class Container {
   private resolve(key: Key, path: readonly Key[], make: boolean): unknown {
     const binding = this.bindings.get(key);
     if (!binding && this.parent?.has(key)) return this.parent.resolve(key, path, make);
+    // A token that nobody binds is the parent's error too.
+    if (!binding && this.isScope && !this.needsOwn(key as Concrete, new Set())) return this.parent!.resolve(key, path, make);
     if (binding && "value" in binding) return binding.value;
     if (this.built.has(key)) return this.built.get(key);
     const route = [...path, key];
@@ -128,8 +145,23 @@ export class Container {
     const instance = !binding ? this.build(key as Concrete, {}, route, make)
       : "make" in binding ? (make ? binding.make() : undefined)
       : this.build(binding.to, binding.values, route, make);
-    if (make) this.built.set(key, instance);
+    if (make) {
+      this.built.set(key, instance);
+      this.made.add(instance);
+    }
     return instance;
+  }
+
+  /** Whether a class needs what this container binds: itself, or through the classes that nobody binds. */
+  private needsOwn(type: Concrete, seen: Set<Key>): boolean {
+    const dependencies = (type as unknown as { [DEPENDENCIES]?: readonly Dependency[] })[DEPENDENCIES] ?? [];
+    return dependencies.some(({ token }) => {
+      const key = token?.();
+      if (!isKey(key) || seen.has(key)) return false;
+      seen.add(key);
+      // A token holds no dependencies: only a class that nobody binds leads further.
+      return this.bindings.has(key) || (!this.has(key) && this.needsOwn(key as Concrete, seen));
+    });
   }
 
   private build(type: Concrete, values: Readonly<Record<string, unknown>>, path: readonly Key[], make: boolean): unknown {

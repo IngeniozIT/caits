@@ -62,6 +62,23 @@ class Server implements AsyncDisposable {
   constructor(readonly cache: Cache) {}
   async [Symbol.asyncDispose](): Promise<void> { released.push("server"); }
 }
+/** Needs the clock of a request: a scope that binds a clock builds it for itself. */
+class Session implements Disposable {
+  constructor(readonly clock: Clock) {}
+  [Symbol.dispose](): void { released.push("session"); }
+}
+class Visit implements AsyncDisposable {
+  constructor(readonly session: Session) {}
+  async [Symbol.asyncDispose](): Promise<void> { released.push("visit"); }
+}
+/** Two engines, which nobody binds: one, built once. */
+class Pair {
+  constructor(readonly left: Engine, readonly right: Engine) {}
+}
+/** Takes the clock of a request when there is one. */
+class Watch {
+  constructor(readonly clock?: Clock) {}
+}
 type Socket = { readonly [Symbol.asyncDispose]: () => Promise<void> };
 const Socket = new Token<Socket>();
 const socket = (name: string): Socket => ({ [Symbol.asyncDispose]: async () => { released.push(name); } });
@@ -193,6 +210,67 @@ describe("a container", () => {
       const child = new Container([bind(Car).to(Car)]).child([bind(Clock).to(FixedClock)]);
       expect(() => child.get(Car)).toThrow("Nothing is bound to Car → Clock");
       expect(() => child.check(Shop)).not.toThrow();
+    });
+  });
+
+  describe("the scope of a request, a child that lives as long as its request", () => {
+    test("asks its parent for a class that nobody binds, when the class needs nothing that the scope binds: one instance for every request", () => {
+      const parent = new Container([bind(Pool).to(Pool)]);
+      const first = parent.scope([bind(Clock).to(FixedClock)]);
+      const second = parent.scope([]);
+      expect(first.get(Engine)).toBe(second.get(Engine));
+      expect(first.get(Server)).toBe(parent.get(Server));
+      expect(first.create(Garage).car.engine).toBe(parent.get(Engine));
+      // A parameter without a token, and a class that two parameters need, ask nothing of the scope.
+      const third = parent.scope([]);
+      expect(third.get(Radio)).toBe(second.get(Radio));
+      expect(first.get(Pair)).toBe(second.get(Pair));
+      // What the parent binds is the parent's, whatever it needs.
+      const session = new Session(new FixedClock());
+      const given = new Container([bind(Session).toValue(session)]);
+      expect(given.scope([bind(Clock).to(FixedClock)]).get(Visit)).toBe(given.scope([bind(Clock).to(FixedClock)]).get(Visit));
+    });
+
+    test("builds and keeps for itself a class that needs what the scope binds, itself or through a class that nobody binds, even as an optional parameter", () => {
+      const parent = new Container();
+      const first = parent.scope([bind(Clock).to(FixedClock)]);
+      const second = parent.scope([bind(Clock).to(FixedClock)]);
+      expect(first.get(Session)).toBe(first.get(Session));
+      expect(first.get(Session)).not.toBe(second.get(Session));
+      expect(first.get(Visit)).not.toBe(second.get(Visit));
+      expect(first.get(Car).engine).toBe(parent.get(Engine));
+      expect(first.get(Watch).clock).toBe(first.get(Clock));
+      expect(parent.get(Watch).clock).toBeUndefined();
+    });
+
+    test("tells what is wrong as the container would: a token that nothing binds, a class without a token for its parameter, classes that need each other", () => {
+      expect(() => new Container().scope([]).get(Car)).toThrow("Nothing is bound to Car → Clock");
+      expect(() => new Container().scope([]).get(Gauge)).toThrow("Gauge needs a value for its parameter limit");
+      expect(() => new Container([bind(Clock).to(FixedClock)]).scope([]).get(Greeter)).toThrow("Greeter needs a value for its parameter greeting");
+      expect(() => new Container().scope([]).check(Chicken)).toThrow("Circular dependency: Chicken → Egg → Chicken");
+    });
+
+    test("releases what it built and what it created, the last first, never what its parent built; then builds them again for what needs them", async () => {
+      released.length = 0;
+      const parent = new Container([bind(Pool).to(Pool)]);
+      const scope = parent.scope([bind(Clock).to(FixedClock)]);
+      const visit = scope.create(Visit);
+      scope.get(Server);
+      await scope.dispose();
+      expect(released).toEqual(["visit", "session"]);
+
+      expect(scope.create(Visit).session).not.toBe(visit.session);
+      await parent.dispose();
+      expect(released).toEqual(["visit", "session", "server", "cache", "pool"]);
+    });
+
+    test("a plain child keeps for itself the classes that nobody binds, and releases none that it created", async () => {
+      released.length = 0;
+      const parent = new Container([bind(Clock).to(FixedClock)]);
+      const child = parent.child([]);
+      child.create(Visit);
+      await child.dispose();
+      expect(released).toEqual(["session"]);
     });
   });
 
