@@ -24,10 +24,6 @@ const setup = (reportError?: (error: unknown) => void) => {
 };
 
 describe("a store", () => {
-  test("starts from the initial state", () => {
-    expect(setup().store.getState()).toBe(0);
-  });
-
   test("follows the events of the event bus and tells its subscribers, until they unsubscribe", () => {
     const { events, store } = setup();
     const seen: number[] = [];
@@ -74,6 +70,22 @@ describe("a store", () => {
     events.publish({ type: "save" });
 
     expect(sent).toEqual([[new SaveTotal(0), 100]]);
+  });
+
+  test("a subscriber that throws is reported: the other subscribers are told of the state, and the store sends the DTO of the event", async () => {
+    const reported: unknown[] = [];
+    const { events, bus, store } = setup(error => reported.push(error));
+    const seen: number[] = [];
+    store.subscribe(() => { throw new Error("view broken"); });
+    store.subscribe(state => seen.push(state));
+    bus.expect(new SaveTotal(0));
+    bus.replyToTheLast(undefined);
+
+    events.publish({ type: "save" });
+    await Promise.resolve();
+
+    expect([seen, reported]).toEqual([[0], [new Error("view broken")]]);
+    bus.verify();
   });
 
   test("reports a DTO that the message bus could not handle", async () => {

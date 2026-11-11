@@ -23,14 +23,23 @@ export type StoreLinks<E> = {
   reportError?: ReportError;
 };
 
-/** The store receives every event of the event bus: it keeps the state that the views subscribe to, and sends the input DTOs that the events ask for. */
+/**
+ * The store receives every event of the event bus: it keeps the state that the views subscribe to, and sends the input DTOs that the
+ * events ask for. A subscriber that throws is reported: the others are told of the state, and the store sends the DTO all the same.
+ */
 export function createStore<S, E>(definition: StoreDefinition<S, E>, { events, bus, reportError = reportToConsole }: StoreLinks<E>): Store<S> {
   let state = definition.initialState;
   const listeners = new Set<(state: S) => void>();
   events.subscribe(event => {
     const input = definition.send(state, event);
     state = definition.reduce(state, event);
-    for (const listener of [...listeners]) listener(state);
+    for (const listener of [...listeners]) {
+      try {
+        listener(state);
+      } catch (error) {
+        reportError(error);
+      }
+    }
     if (input) bus.send(input).catch(reportError);
   });
   return {
