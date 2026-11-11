@@ -40,8 +40,11 @@
     "low": 100,
     "break": 100
   },
-  "concurrency": "100%",
+  "concurrency": "50%",
   "timeoutMS": 15000,
+  "timeoutFactor": 3,
+  "incremental": true,
+  "incrementalFile": "reports/mutation/incremental.json",
   "ignorePatterns": [
     "reports"
   ],

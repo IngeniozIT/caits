@@ -27,8 +27,17 @@ export default {
   tempDirName: ".stryker-tmp",
   cleanTempDir: true,
   thresholds: { high: 100, low: 100, break: 100 },
-  concurrency: "100%",
+  // Half of the cores of the processor: on more, each process slows the others, and the tests of a mutant run past their time.
+  // MUTATION_CONCURRENCY, in the environment or the .env file of the project, gives another number (`caits mutation`).
+  concurrency: "50%",
+  // The clock stops a mutant whose tests run three times as long as without it, and 15 s more: a mutant that survives, which runs the
+  // most tests, stays under it on a loaded machine. The counter of Stryker stops most of the mutants that loop without end before.
   timeoutMS: 15000,
+  timeoutFactor: 3,
+  // Stryker keeps the results of a run, and tests again only the mutants whose code or tests changed. `caits mutation` runs them all
+  // when the dependencies or the configuration change; --force runs them all too.
+  incremental: true,
+  incrementalFile: "reports/mutation/incremental.json",
   // A static mutant changes code that runs as a module loads, as a constant: all the tests that load it run it, and Stryker warns that
   // they take time. CAITS tests them all, and counts as killed one whose code throws as soon as a test loads it (`caits mutation`).
   warnings: { slow: false },

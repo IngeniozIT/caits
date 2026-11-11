@@ -25,19 +25,23 @@ const USAGE = `Usage: caits <command>
   check <script>…      Runs the npm scripts of the checks at once. Shows the output of the checks that fail, and only theirs.
                        --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.
-  e2e                  Runs the end-to-end tests on the production build.
-  mutation             Runs the mutation tests (Stryker), runs again with more time the mutants that the clock stopped, then gives
-                       the score of each file and the mutants that survived. Its exit code is that of Stryker, or 1 when a mutant
-                       is not judged (its tests ended in an error that is not a failed test), or when the second run puts the
-                       score under the threshold.
-  mutation-summary     Gives the mutation score of each file (--survivors: the mutants that survived, and those not judged).
+  e2e                  Builds the app, then runs the end-to-end tests on the production build: a server for each worker of
+                       Playwright, on a free port, whose backend boots again, empty, before each test.
+  mutation             Runs the mutation tests (Stryker), then gives the score of each file, the mutants that survived, and those
+                       that the clock stopped. Stryker tests again only the mutants whose code or tests changed, and those that it
+                       did not kill; all of them when the dependencies or the configuration changed, or with --force. Its exit
+                       code is that of Stryker, or 1 when a mutant is not judged (its tests ended in an error that is not a failed
+                       test).
+  mutation-summary     Gives the mutation score of each file (--survivors: the mutants that survived, those not judged, and those
+                       that the clock stopped).
 
   --help, -h           Shows this help, also after a command (caits init --help).
   --version            Shows the version of CAITS.
 
 The commands read the variables that they use in the .env file of the project, when the environment does not give them: \`caits dev\`
 reads PORT, the port of the app (3000; 0 for any free port), and HMR_PORT, the port that sends the changes of the code to the browser
-(24678);
+(24678); \`caits mutation\` reads MUTATION_CONCURRENCY, how many processes test the mutants at once: a number (8), or a share of the cores
+of the processor (50%, by default);
 \`npm start\` reads PORT. \`caits dev\` reads them when it starts: after a change of .env, start it again.`;
 
 /**

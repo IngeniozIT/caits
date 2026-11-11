@@ -16,9 +16,12 @@ function newFolder(): string {
   return folder;
 }
 
-/** Runs the command of CAITS in a folder, without colors or with those of a terminal, and these variables: its exit code, and what it prints. */
+/**
+ * Runs the command of CAITS in a folder, without colors or with those of a terminal, and these variables: its exit code, and what it
+ * prints. The number of processes of the mutation tests of this computer stays out: the tests give the same results on each computer.
+ */
 function run(colored: boolean, cwd: string, args: string[], variables: Record<string, string> = {}) {
-  const { FORCE_COLOR: _force, NO_COLOR: _no, ...env } = process.env;
+  const { FORCE_COLOR: _force, NO_COLOR: _no, MUTATION_CONCURRENCY: _concurrency, ...env } = process.env;
   const { status, stdout, stderr } = spawnSync(process.execPath, [CAITS, ...args], { cwd, env: { ...env, ...(colored ? { FORCE_COLOR: "1" } : { NO_COLOR: "1" }), ...variables }, encoding: "utf8" });
   return { status, stdout, stderr };
 }
@@ -317,19 +320,16 @@ describe("the command caits", () => {
 
     /**
      * A project whose Stryker is a fake: it says how it was called and where the tests write their temporary files, writes there, writes
-     * the report and its page when it has one, and exits with the code. A second report, when there is one, is that of a run that names
-     * its mutants, in JSON only.
+     * the report and its page when it has one, and exits with the code.
      */
-    function projectWithStryker(code: number, report?: unknown, { again, config = "export default {};\n" }: { again?: { code: number; report?: unknown }; config?: string } = {}) {
+    function projectWithStryker(code: number, report?: unknown, { config = "export default {};\n" }: { config?: string } = {}) {
       const folder = newFolder();
       writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true }\n`);
       mkdirSync(join(folder, "quality/caits"), { recursive: true });
       writeFileSync(join(folder, "quality/stryker.config.mjs"), config);
       mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
       const write = (written: unknown, file = REPORT, text = JSON.stringify(written)) => written === undefined ? "" : `mkdir -p reports/mutation && cat > ${file} <<'EOF'\n${text}\nEOF\n`;
-      const run = (outcome: { code: number; report?: unknown }) => `${write(outcome.report)}exit ${outcome.code}\n`;
-      const second = again === undefined ? "" : `case "$*" in *--mutate*) ${run(again).replace(/\n$/, "")} ;; esac\n`;
-      writeFileSync(join(folder, "node_modules/.bin/stryker"), `#!/bin/sh\necho "stryker $*"\necho "temporary $TMPDIR"\ntouch "$TMPDIR/left"\n${second}${report === undefined ? "" : write(report, PAGE, pageOf(report))}${run({ code, report })}`);
+      writeFileSync(join(folder, "node_modules/.bin/stryker"), `#!/bin/sh\necho "stryker $*"\necho "temporary $TMPDIR"\ntouch "$TMPDIR/left"\n${report === undefined ? "" : write(report, PAGE, pageOf(report))}${write(report)}exit ${code}\n`);
       chmodSync(join(folder, "node_modules/.bin/stryker"), 0o755);
       return folder;
     }
@@ -357,34 +357,87 @@ describe("the command caits", () => {
       expect(stdout.match(/stryker run/g)).toHaveLength(1);
     });
 
-    test("runs again, a few at once and with more time, the mutants that the clock stopped: their second result counts, under the threshold of the project", () => {
-      const folder = projectWithStryker(0, reportOf("Killed", late, looping), {
-        again: { code: 1, report: reportOf("Killed", "Survived") },
-        config: "export default { thresholds: { break: 100 } };\n"
-      });
-
-      const { status, stdout } = caits(folder, "mutation");
-
-      expect(status).toBe(1);
-      expect(stdout).toContain("1 mutant ran out of time on the clock, which the load of the machine slows: it runs again, with more time and fewer tests at once.\n");
-      expect(stdout).toContain("stryker run quality/stryker.config.mjs --mutate src/Message.ts:2-2 --concurrency 4 --timeoutFactor 3 --reporters json\n");
-      expect(stdout).toContain("Mutation score: 66.7%  (2 killed of 3 valid mutants)\n");
-      expect(stdout).toContain("L2 [survived] EqualityOperator: if (a > b) throw  →  a >= b\n");
-      expect(stdout).not.toContain("L3 [survived]");
-      const page = readFileSync(join(folder, PAGE), "utf8");
-      expect(page).toContain(pageOf(reportOf("Killed", "Survived", looping)));
-      expect(page).not.toContain('"status":"Timeout","mutatorName"');
-    });
-
-    test("counts as killed a mutant that the clock stops again: it loops", () => {
-      const folder = projectWithStryker(0, reportOf(late, late), { again: { code: 0, report: reportOf(late, "Killed") }, config: "export default { thresholds: { break: 100 } };\n" });
+    test("counts as killed, in one run, a mutant that the clock stopped, and lists it: it loops without end, or survives on a machine too loaded", () => {
+      const folder = projectWithStryker(0, reportOf("Killed", late, looping));
 
       const { status, stdout } = caits(folder, "mutation");
 
       expect(status).toBe(0);
-      expect(stdout).toContain("2 mutants ran out of time on the clock, which the load of the machine slows: they run again, with more time and fewer tests at once.\n");
-      expect(stdout).toContain("--mutate src/Message.ts:1-1,src/Message.ts:2-2 ");
-      expect(stdout).toContain("Mutation score: 100.0%  (2 killed of 2 valid mutants)\n");
+      expect(stdout.match(/stryker run/g)).toHaveLength(1);
+      expect(stdout).toContain("Mutation score: 100.0%  (3 killed of 3 valid mutants)\n");
+      expect(stdout).toContain("L2 [clock] EqualityOperator: if (a > b) throw  →  a >= b\n");
+      expect(stdout).not.toContain("L3 [");
+      expect(stdout).toContain("\n1 mutant ran past its time on the clock, and counts as killed: it loops without end, or survives on a machine too loaded. It is listed with [clock].\n");
+    });
+
+    describe("incremental mode, where Stryker keeps the results of a run for the next", () => {
+      const KEPT = "reports/kept.json";
+      const incremental = `export default { incremental: true, incrementalFile: "${KEPT}" };\n`;
+      /** The results that Stryker keeps, as it would write them at the end of a run. */
+      const keep = (folder: string) => {
+        mkdirSync(join(folder, "reports"), { recursive: true });
+        writeFileSync(join(folder, KEPT), "{}");
+      };
+
+      test("reuses them while the dependencies and the configuration stay the same", () => {
+        const folder = projectWithStryker(0, reportOf("Killed"), { config: incremental });
+
+        expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs\n");
+        keep(folder);
+        expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs\n");
+      });
+
+      test.for([
+        ["package.json", "package.json"],
+        ["package-lock.json", "package-lock.json"],
+        ["tsconfig.json", "tsconfig.json"],
+        ["a configuration at the root", "vitest.config.ts"],
+        ["a file of quality/", "quality/caits/vite.ts"]
+      ])("runs every mutant again when %s changes: Stryker would reuse results that they change", ([, file]) => {
+        const folder = projectWithStryker(0, reportOf("Killed"), { config: incremental });
+        caits(folder, "mutation");
+        keep(folder);
+        writeFileSync(join(folder, file), "changed\n");
+
+        const { stdout } = caits(folder, "mutation");
+
+        expect(stdout).toContain("The dependencies or the configuration changed since the last run: every mutant runs again.\n");
+        expect(stdout).toContain("stryker run quality/stryker.config.mjs --force\n");
+        expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs\n");
+      });
+
+      test("tests again each mutant that it did not kill, whatever changed: a new test may kill a static mutant, and Stryker would not see it", () => {
+        const folder = projectWithStryker(0, reportOf("Killed"), { config: incremental });
+        caits(folder, "mutation");
+        const statuses = ["Killed", "Timeout", "Survived", "NoCoverage", "RuntimeError", "CompileError"];
+        writeFileSync(join(folder, KEPT), JSON.stringify({ files: { "src/a.ts": { mutants: statuses.map(status => ({ status })) } }, testFiles: {} }));
+
+        caits(folder, "mutation");
+
+        expect(JSON.parse(readFileSync(join(folder, KEPT), "utf8"))).toEqual({ files: { "src/a.ts": { mutants: [{ status: "Killed" }, { status: "Timeout" }, { status: "CompileError" }] } }, testFiles: {} });
+      });
+
+      test("runs every mutant again when it kept results that no run of the command wrote", () => {
+        const folder = projectWithStryker(0, reportOf("Killed"), { config: incremental });
+        keep(folder);
+
+        expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs --force\n");
+      });
+
+      test("keeps the key of the dependencies and of the configuration only after a run that ends with its report", () => {
+        const folder = projectWithStryker(2, undefined, { config: incremental });
+        caits(folder, "mutation");
+
+        expect(existsSync(join(folder, `${KEPT}.key`))).toBe(false);
+      });
+
+      test("without incremental mode, keeps nothing", () => {
+        const folder = projectWithStryker(0, reportOf("Killed"));
+        keep(folder);
+
+        expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs\n");
+        expect(existsSync(join(folder, `${KEPT}.key`))).toBe(false);
+      });
     });
 
     /** A mutant not judged, with the reason that Stryker gives for an error outside the tests: each test file that failed to load, then the other errors. */
@@ -421,17 +474,6 @@ describe("the command caits", () => {
       expect(status).toBe(1);
       expect(stdout).toContain("Mutation score: 0.0%  (0 killed of 6 valid mutants)\n");
       expect(stdout).toContain("6 mutants are not judged");
-    });
-
-    test("when the second run stops before its report, keeps the first, and fails", () => {
-      const folder = projectWithStryker(0, reportOf("Killed", late), { again: { code: 2 } });
-
-      const { status, stdout } = caits(folder, "mutation");
-
-      expect(status).toBe(1);
-      expect(stdout).toContain("Mutation score: 100.0%  (2 killed of 2 valid mutants)\n");
-      expect(stdout).toContain("The second run stopped before its report: the mutants that the clock stopped count as killed, as Stryker counts them. Run the mutation tests again.\n");
-      expect(JSON.parse(readFileSync(join(folder, REPORT), "utf8"))).toEqual(reportOf("Killed", late));
     });
 
     test("gives the tests a temporary folder of its own, which goes away at its end, with what a stopped test left in it", () => {
@@ -478,6 +520,25 @@ describe("the command caits", () => {
       const { stdout } = caits(projectWithStryker(0, reportOf("Killed")), "mutation", "--concurrency", "2");
 
       expect(stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 2\n");
+    });
+
+    test("gives Stryker the number of processes of MUTATION_CONCURRENCY, in the .env file of the project, before its options: they win over it", () => {
+      const folder = projectWithStryker(0, reportOf("Killed"));
+      writeFileSync(join(folder, ".env"), "MUTATION_CONCURRENCY=6\n");
+
+      expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 6\n");
+      expect(run(false, folder, ["mutation"], { MUTATION_CONCURRENCY: "25%" }).stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 25%\n");
+      expect(caits(folder, "mutation", "--concurrency", "2").stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 6 --concurrency 2\n");
+    });
+
+    test("a MUTATION_CONCURRENCY that is neither a number nor a share of the cores stops the command before Stryker, which names the variable and where it is", () => {
+      const folder = projectWithStryker(0, reportOf("Killed"));
+
+      const { status, stdout, stderr } = run(false, folder, ["mutation"], { MUTATION_CONCURRENCY: "all" });
+
+      expect(status).toBe(1);
+      expect(stdout).not.toContain("stryker run");
+      expect(stderr).toContain('MUTATION_CONCURRENCY is "all" in the environment: it is a number of processes from 1, or a share of the cores of the processor from 1% to 100%.\n');
     });
 
     test("when Stryker stops before its report, shows no summary, not even that of the run before, and fails", () => {

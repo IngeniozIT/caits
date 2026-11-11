@@ -124,9 +124,10 @@ try {
   for (const { name, options } of projects) {
     const app = join(folder, name);
     run("node", [join(caits, "bin/caits.js"), "init", app, "--caits", `file:${tarball}`, ...options], folder);
-    // The .env of the project: its .env.example, with the ports of the test.
+    // The .env of the project: its .env.example, with the ports of the test; its other settings keep their defaults.
     const example = readFileSync(join(app, ".env.example"), "utf8");
-    writeFileSync(join(app, ".env"), example.replace(/^(\w+)=.*$/gm, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
+    const ports = new RegExp(`^(${Object.keys(PORTS).join("|")})=.*$`, "gm");
+    writeFileSync(join(app, ".env"), example.replace(ports, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
     for (const check of CHECKS) run("npm", ["run", check], app);
     run("npm", ["run", "check"], app);
     await checkDevServer(app);
