@@ -35,6 +35,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The WebSockets of the page, in place of those of the browser: the test opens them, writes in them, and closes them. */
+function fakeSockets() {
+  const sockets: FakeSocket[] = [];
+  class FakeSocket extends EventTarget {
+    static readonly OPEN = 1;
+    readyState = 0;
+    constructor() {
+      super();
+      sockets.push(this);
+    }
+    open() {
+      this.readyState = 1;
+      this.dispatchEvent(new Event("open"));
+    }
+    write(data: unknown) {
+      this.dispatchEvent(Object.assign(new Event("message"), { data }));
+    }
+    shut(code: number) {
+      this.readyState = 3;
+      this.dispatchEvent(Object.assign(new Event("close"), { code, reason: "" }));
+    }
+    close() {}
+  }
+  vi.stubGlobal("WebSocket", FakeSocket);
+  /** Closes the last socket with this code, then gives how long the client waits to open the next one. */
+  const waitOf = (code: number) => {
+    const before = sockets.length;
+    sockets.at(-1)!.shut(code);
+    let waited = 0;
+    while (sockets.length === before) {
+      vi.advanceTimersByTime(10);
+      waited += 10;
+    }
+    return waited;
+  };
+  return { sockets, waitOf };
+}
+
 describe("openSocket", () => {
   test("opens a WebSocket, gives each text message of the server, leaves out a binary one, and sends text once it is open", async () => {
     const hub = await server();
@@ -94,47 +132,61 @@ describe("openSocket", () => {
     expect(opened).toEqual(["ws://hub.localhost:8090/hub/socket", "wss://hub.example/hub/socket", "ws://other:1/x"]);
   });
 
-  test("a connection that fails before it opens waits twice as long as the one before, up to the most; one that opens starts again from the first wait", () => {
+  test("a connection that fails waits twice as long as the one before, up to the most: a refusal, a close before the first message, a 1011; one that got a message starts again from the first wait", () => {
     vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    class FakeSocket extends EventTarget {
-      static readonly OPEN = 1;
-      readyState = 0;
-      constructor() {
-        super();
-        sockets.push(this);
-      }
-      open() {
-        this.readyState = 1;
-        this.dispatchEvent(new Event("open"));
-      }
-      shut(code: number) {
-        this.readyState = 3;
-        this.dispatchEvent(Object.assign(new Event("close"), { code, reason: "" }));
-      }
-      close() {}
-    }
-    vi.stubGlobal("WebSocket", FakeSocket);
+    const { sockets, waitOf } = fakeSockets();
     const socket = openSocket("ws://hub/socket", { onMessage: () => {}, retryMs: 100, maxRetryMs: 300 });
-    const waitOf = () => {
-      const before = sockets.length;
-      sockets.at(-1)!.shut(1006);
-      let waited = 0;
-      while (sockets.length === before) {
-        vi.advanceTimersByTime(10);
-        waited += 10;
-      }
-      return waited;
+    const opened = (...texts: unknown[]) => {
+      sockets.at(-1)!.open();
+      for (const text of texts) sockets.at(-1)!.write(text);
     };
 
-    expect([waitOf(), waitOf(), waitOf(), waitOf()]).toEqual([100, 200, 300, 300]);
-    sockets.at(-1)!.open();
-    // A socket that opened, then closed, waits the first wait; the one that fails after it too.
-    expect([waitOf(), waitOf(), waitOf()]).toEqual([100, 100, 200]);
+    // A browser sees a refused upgrade as a close with 1006, before the socket opens.
+    expect([waitOf(1006), waitOf(1006), waitOf(1006), waitOf(1006)]).toEqual([100, 200, 300, 300]);
+    // A socket that opens, then closes before its first message, as a server that fails at once, fails too.
+    opened();
+    expect(waitOf(1001)).toBe(300);
+    opened("the state");
+    expect(waitOf(1001)).toBe(100);
+    // A binary message counts too.
+    opened(new Blob([]));
+    expect(waitOf(1006)).toBe(100);
+    // A socket that the server closes with 1011, its internal error, fails, even after a message: a problem.
+    opened("the state", "a problem");
+    expect(waitOf(1011)).toBe(100);
+    opened("the state", "a problem");
+    expect(waitOf(1011)).toBe(200);
     socket.close();
     sockets.at(-1)!.shut(1000);
     vi.advanceTimersByTime(60_000);
-    expect(sockets).toHaveLength(8);
+    expect(sockets).toHaveLength(10);
+  });
+
+  test("a retryMs above maxRetryMs is kept: maxRetryMs caps only the waits that grow", () => {
+    vi.useFakeTimers();
+    const { waitOf } = fakeSockets();
+    openSocket("ws://hub/socket", { onMessage: () => {}, retryMs: 400, maxRetryMs: 300 });
+
+    expect([waitOf(1006), waitOf(1006)]).toEqual([400, 400]);
+  });
+
+  test("close in onClose stops the socket for good: it does not open again, and tells nothing more", () => {
+    vi.useFakeTimers();
+    const { sockets } = fakeSockets();
+    const told: string[] = [];
+    const socket = openSocket("ws://hub/socket", {
+      onOpen: () => { told.push("open"); },
+      onMessage: text => { told.push(text); },
+      onClose: code => {
+        told.push(`close: ${code}`);
+        socket.close();
+      }
+    });
+    sockets[0].open();
+    sockets[0].shut(1008);
+    vi.advanceTimersByTime(60_000);
+
+    expect([told, sockets.length]).toEqual([["open", "close: 1008"], 1]);
   });
 
   test("close while the socket waits to open again stops the wait", () => {

@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Fetcher } from "../di/Fetcher.js";
 import { followFeed, type ServerEvent } from "./feed.js";
@@ -17,17 +18,20 @@ function setUp(options: { retryMs?: number; maxRetryMs?: number; init?: RequestI
     onOpen: () => { told.push("open"); },
     onClose: error => { told.push(error === undefined ? "end" : `error: ${error.message}`); }
   });
-  /** Answers the last connection with a stream that the test writes. */
-  const open = () => {
+  /** Answers the last connection with a stream that the test writes, of this type. */
+  const open = (type = "text/event-stream") => {
     let stream!: ReadableStreamDefaultController<Uint8Array>;
-    const body = new ReadableStream<Uint8Array>({ start: controller => { stream = controller; } });
-    connections.at(-1)!.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    const state = { cancelled: false };
+    const body = new ReadableStream<Uint8Array>({ start: controller => { stream = controller; }, cancel: () => { state.cancelled = true; } });
+    connections.at(-1)!.resolve(new Response(body, { headers: { "content-type": type } }));
     const encoder = new TextEncoder();
     return {
       write: (text: string) => { stream.enqueue(encoder.encode(text)); },
       writeBytes: (bytes: number[]) => { stream.enqueue(new Uint8Array(bytes)); },
       end: () => { stream.close(); },
-      fail: (error: Error) => { stream.error(error); }
+      fail: (error: Error) => { stream.error(error); },
+      /** Whether the feed let the connection go, without reading it to its end. */
+      cancelled: () => state.cancelled
     };
   };
   return { connections, told, events, feed, open };
@@ -154,15 +158,19 @@ describe("followFeed", () => {
     expect(connections).toHaveLength(6);
   });
 
-  test("a connection cut while the feed reads is an error, and the feed connects again", async () => {
+  test("a connection cut while the feed reads is an error, and the feed connects again, with the last id that it read", async () => {
     vi.useFakeTimers();
     const { connections, told, open } = setUp();
-    open().fail(new Error("connection reset"));
+    const stream = open();
+    stream.write("id: 8\ndata: a\n\n");
+    await settle();
+    stream.fail(new Error("connection reset"));
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(told).toEqual(["open", "error: connection reset"]);
     expect(connections).toHaveLength(2);
+    expect(new Headers(connections[1].init.headers).get("last-event-id")).toBe("8");
   });
 
   test("a failure that is not an Error is one, with its text", async () => {
@@ -189,24 +197,199 @@ describe("followFeed", () => {
 
   test("a refusal of the server is an error with its problem: the feed tries again after a 5xx, a 408 or a 429, and stops after another 4xx", async () => {
     vi.useFakeTimers();
-    for (const [status, again] of [[503, true], [500, true], [408, true], [429, true], [404, false], [401, false], [499, false]] as const) {
+    for (const [status, again] of [[503, true], [500, true], [408, true], [429, true], [404, false], [401, false], [499, false], [302, false], [304, false]] as const) {
       const { connections, told } = setUp();
-      connections[0].resolve(Response.json({ detail: `refused with ${status}` }, { status }));
+      // A 304 has no body: its problem is its status.
+      connections[0].resolve(status === 304 ? new Response(null, { status }) : Response.json({ detail: `refused with ${status}` }, { status }));
       await settle();
       await vi.advanceTimersByTimeAsync(60_000);
-      expect([status, told[0], connections.length > 1]).toEqual([status, `error: refused with ${status}`, again]);
+      expect([status, told[0], connections.length > 1]).toEqual([status, status === 304 ? "error: HTTP 304" : `error: refused with ${status}`, again]);
     }
+  });
+
+  test("a 204 stops the feed, as the server says that it has no feed to give: the feed does not open, and does not connect again", async () => {
+    vi.useFakeTimers();
+    const { connections, told } = setUp();
+    connections[0].resolve(new Response(null, { status: 204 }));
+    await settle();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(told).toEqual(["error: The server has no feed to give: HTTP 204"]);
+    expect(connections).toHaveLength(1);
   });
 
   test("a feed without a body ends at once, and connects again", async () => {
     vi.useFakeTimers();
     const { connections, told } = setUp();
-    connections[0].resolve(new Response(null, { status: 204 }));
+    connections[0].resolve(new Response(null, { headers: { "content-type": "text/event-stream" } }));
     await settle();
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(told).toEqual(["open", "end"]);
     expect(connections).toHaveLength(2);
+  });
+
+  test("a body that is not text/event-stream stops the feed with a problem, and the feed lets its connection go; the type may have parameters, in any case", async () => {
+    vi.useFakeTimers();
+    for (const type of ["text/html", "", "application/json; charset=utf-8", "text/event-streams", "x-text/event-stream"]) {
+      const { connections, told, open } = setUp();
+      const stream = open(type);
+      await settle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([told, connections.length, stream.cancelled()]).toEqual([[`error: The feed answers ${type || "no type"}, not text/event-stream`], 1, true]);
+    }
+    const bodiless = setUp();
+    bodiless.connections[0].resolve(new Response(null));
+    await settle();
+    expect(bodiless.told).toEqual(["error: The feed answers no type, not text/event-stream"]);
+    for (const type of ["Text/Event-Stream; charset=utf-8", "text/event-stream  ; charset=utf-8"]) {
+      const { events, told, open } = setUp();
+      open(type).write("data: a\n\n");
+      await settle();
+      expect([told, events]).toEqual([["open"], [event("a")]]);
+    }
+  });
+
+  test("each connection reads its text from the start: an event or a line that the end of the last one cut is dropped, and a \\r at its end ends a line", async () => {
+    vi.useFakeTimers();
+    const { events, open } = setUp({ retryMs: 10 });
+    const first = open();
+    await settle();
+    first.write("data: one\r\rdata: cut event\n\ndata: cut li");
+    // The event of the blank line is given at once: the text that comes next says only whether its \r ends the line before.
+    await settle();
+    first.write("ne");
+    first.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(10);
+    const second = open();
+    await settle();
+    second.write("data: two\n\r");
+    second.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(10);
+    const third = open();
+    third.write("data: three\n\ndata: dropped\n");
+    third.end();
+    await settle();
+
+    expect(events.map(({ data }) => data)).toEqual(["one", "cut event", "two", "three"]);
+  });
+
+  test("a retry on the last line of a connection, which a \\r ends, sets the wait", async () => {
+    vi.useFakeTimers();
+    const { connections, open } = setUp();
+    const stream = open();
+    await settle();
+    stream.write("retry: 300\r");
+    stream.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(299);
+    expect(connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connections).toHaveLength(2);
+  });
+
+  test("an id and a retry of one connection count for the next ones", async () => {
+    vi.useFakeTimers();
+    const { connections, events, open } = setUp();
+    const first = open();
+    await settle();
+    first.write("id: 5\nretry: 50\ndata: a\n\n");
+    first.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(50);
+    open().write("data: b\n\n");
+    await settle();
+
+    expect(new Headers(connections[1].init.headers).get("last-event-id")).toBe("5");
+    expect(events).toEqual([event("a", "message", "5"), event("b", "message", "5")]);
+  });
+
+  test("an onEvent, an onOpen or an onClose that throws is reported, and the feed goes on: it reads on, on the same connection", async () => {
+    vi.useFakeTimers();
+    const connections: Connection[] = [];
+    const reported: unknown[] = [];
+    const events: string[] = [];
+    followFeed((url, init = {}) => new Promise((resolve, reject) => { connections.push({ url, init, resolve, reject }); }), "/news", {
+      onEvent: ({ data }) => {
+        if (data === "bad") throw new Error("not JSON");
+        events.push(data);
+      },
+      onOpen: () => { throw new Error("open fails"); },
+      onClose: () => { throw new Error("close fails"); },
+      reportError: error => { reported.push(error); }
+    });
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const cancelled: boolean[] = [];
+    const body = new ReadableStream<Uint8Array>({ start: controller => { stream = controller; }, cancel: () => { cancelled.push(true); } });
+    connections[0].resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    await settle();
+    stream.enqueue(new TextEncoder().encode("data: bad\n\ndata: good\n\n"));
+    await settle();
+    expect([events, connections.length, cancelled]).toEqual([["good"], 1, []]);
+
+    stream.close();
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reported).toEqual([new Error("open fails"), new Error("not JSON"), new Error("close fails")]);
+    expect(connections).toHaveLength(2);
+  });
+
+  test("without reportError, what a callback throws goes to the console", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const connections: Connection[] = [];
+      followFeed((url, init = {}) => new Promise((resolve, reject) => { connections.push({ url, init, resolve, reject }); }), "/news", {
+        onEvent: () => { throw new Error("not JSON"); }
+      });
+      const body = new ReadableStream<Uint8Array>({ start: controller => { controller.enqueue(new TextEncoder().encode("data: bad\n\n")); } });
+      connections[0].resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+      await settle();
+      expect(error).toHaveBeenCalledWith(new Error("not JSON"));
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  test("a wait that the feed or retryMs gives above maxRetryMs is kept: maxRetryMs caps only the waits that grow", async () => {
+    vi.useFakeTimers();
+    const { connections, open } = setUp({ maxRetryMs: 300 });
+    const stream = open();
+    await settle();
+    stream.write("retry: 500\n\n");
+    stream.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connections).toHaveLength(2);
+    connections[1].reject(new TypeError("fetch failed"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(connections).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connections).toHaveLength(3);
+
+    const slow = setUp({ retryMs: 400, maxRetryMs: 300 });
+    slow.connections[0].reject(new TypeError("fetch failed"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(slow.connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slow.connections).toHaveLength(2);
+  });
+
+  test("each wait lets go of the signal of the feed once it ends: the feed holds no listener of its waits", async () => {
+    vi.useFakeTimers();
+    const { connections, open } = setUp();
+    for (let wait = 0; wait < 3; wait++) {
+      open().end();
+      await settle();
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(connections).toHaveLength(4);
+    expect(getEventListeners(connections[3].init.signal!, "abort")).toHaveLength(0);
   });
 
   test("close aborts the connection, and the feed tells nothing more: not the end of its connection, nor an event, and it does not connect again", async () => {
@@ -271,7 +454,7 @@ describe("followFeed", () => {
       }
     });
     const body = new ReadableStream<Uint8Array>({ start: controller => { controller.enqueue(new TextEncoder().encode("data: a\n\ndata: b\n\n")); } });
-    connections[0].resolve(new Response(body));
+    connections[0].resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
     await settle();
 
     expect(events).toEqual(["a"]);
