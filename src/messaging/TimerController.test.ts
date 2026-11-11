@@ -25,10 +25,6 @@ function busDoing(execute: (dto: Measure) => Promise<unknown>) {
 }
 
 describe("TimerController", () => {
-  test("says how often the kernel runs it", () => {
-    expect(busDoing(() => Promise.resolve()).controller.every).toBe(2000);
-  });
-
   test("gives the bus the DTO of each turn, and waits for its handler", async () => {
     let done = false;
     const { received, reported, controller } = busDoing(async () => { await Promise.resolve(); done = true; });

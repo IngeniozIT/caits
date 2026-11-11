@@ -256,10 +256,13 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     return every;
   };
 
-  /** Runs a timer controller of a context every `every` milliseconds, each turn in a request of its own, and never two turns at once. */
+  /**
+   * Runs a timer controller of a context: a first turn at once, then one every `every` milliseconds, each turn in a request of its own,
+   * and never two turns at once. A timer of a day runs in an app that restarts each day.
+   */
   const run = (context: Context, timer: Concrete<TimerController<object>>, every: number) => {
     let running = false;
-    cancels.push(schedule(every, () => {
+    const turnNow = () => {
       if (running) return;
       running = true;
       const turn = (async () => {
@@ -273,13 +276,15 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
         turns.delete(turn);
       });
       turns.set(turn, timer.name);
-    }));
+    };
+    cancels.push(schedule(every, turnNow));
+    turnNow();
   };
 
   return {
     /**
-     * Starts the timer controllers of the contexts: the server calls it once it serves. A second call starts nothing more. Each rhythm is
-     * checked before any timer runs: a timer that is refused leaves none running.
+     * Starts the timer controllers of the contexts, each with a first turn at once: the server calls it when it boots the backend. A second
+     * call starts nothing more. Each rhythm is checked before any timer runs: a timer that is refused leaves none running.
      */
     start: () => {
       if (cancels.length > 0) return;

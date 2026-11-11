@@ -617,21 +617,22 @@ describe("the context maps of the backend", () => {
 });
 
 describe("a backend that runs while the server runs", () => {
-  test("start runs each timer controller of each context at its rhythm, each turn in a request of its own", async () => {
+  test("start runs a first turn of each timer controller of each context at once, then one at its rhythm, each turn in a request of its own", async () => {
     const clock = testClock();
     const backend = createBackend(withTimers([RememberTickController]), { schedule: clock.schedule });
     const memory = backend.get(Memory);
     backend.start();
     expect(clock.timers.map(({ every }) => every)).toEqual([1000]);
+    await vi.waitFor(() => { expect(memory).toHaveLength(1); });
 
     clock.timers[0].turn();
-    await vi.waitFor(() => { expect(memory).toHaveLength(1); });
-    clock.timers[0].turn();
     await vi.waitFor(() => { expect(memory).toHaveLength(2); });
+    clock.timers[0].turn();
+    await vi.waitFor(() => { expect(memory).toHaveLength(3); });
     await backend.stop();
 
     expect(memory.every(entry => /^tick@[0-9a-f-]{36}$/.test(entry))).toBe(true);
-    expect(memory[0]).not.toBe(memory[1]);
+    expect(new Set(memory).size).toBe(3);
   });
 
   test("a turn waits for the last one to end: the timer skips it", async () => {
@@ -842,7 +843,8 @@ describe("a backend that runs while the server runs", () => {
       await vi.advanceTimersByTimeAsync(2500);
       await backend.stop();
       await vi.advanceTimersByTimeAsync(5000);
-      expect(memory).toHaveLength(2);
+      // The first turn at once, then one at 1 s and one at 2 s.
+      expect(memory).toHaveLength(3);
     } finally {
       vi.useRealTimers();
     }

@@ -2,9 +2,9 @@ import type { MessageBus } from "./MessageBus.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
 
 /**
- * Sends an input DTO at each turn of a timer: what an HTTP controller does for a request, with time for the trigger. The kernel runs it
- * every `every` milliseconds while the server runs, in a request of its own at each turn, and skips a turn while the last one runs. An
- * error is reported, never thrown: the next turn comes anyway.
+ * Sends an input DTO at each turn of a timer: what an HTTP controller does for a request, with time for the trigger. The kernel runs a
+ * first turn when the server starts, then one every `every` milliseconds while the server runs, each in a request of its own, and skips
+ * a turn while the last one runs. An error is reported, never thrown: the next turn comes anyway.
  */
 export abstract class TimerController<Dto extends object> {
   constructor(private bus: MessageBus, private reportError: ReportError = reportToConsole) {}

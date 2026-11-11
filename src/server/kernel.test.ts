@@ -46,8 +46,10 @@ describe("the kernel of the server", () => {
       const told: unknown[] = [];
       booted.subscribeToContexts(event => told.push(event));
 
-      await stop(Promise.resolve(), AbortSignal.abort());
+      // The first turn of the timer ran as the backend booted: its events reach the other contexts on the next turns of the clock.
+      const stopping = stop(Promise.resolve(), AbortSignal.abort());
       await vi.advanceTimersByTimeAsync(60_000);
+      await stopping;
 
       expect(told).toEqual([]);
       expect(backend()).not.toBe(booted);
