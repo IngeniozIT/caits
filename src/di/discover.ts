@@ -5,7 +5,7 @@ export type Class = abstract new (...args: never[]) => unknown;
 export type UseCase = { readonly input: Class; readonly handler: Class };
 /**
  * A context of the backend: its bindings, its use cases, its controllers, and its context map: the events of shared that it hears, and
- * the events of its own that it shares.
+ * the events of its own that it shares or reacts to.
  */
 export type ContextModules = { bindings: readonly Binding[]; useCases: UseCase[]; controllers: Class[]; map: Translation[] };
 export type BackendModules = { shared: readonly Binding[]; contexts: Record<string, ContextModules> };
@@ -49,14 +49,14 @@ export function linesIn<L>(path: string, map: unknown, isLine: (line: Partial<Re
   return map as L[];
 }
 
-/** A line of a backend context map: one that hears gives inputs, one that shares gives events. */
-const isTranslation = ({ shares, event, inputs, events }: Partial<Record<string, unknown>>) =>
-  typeof event === "function" && (shares === false ? typeof inputs === "function" : shares === true && typeof events === "function");
+/** A line of a backend context map: one that hears or reacts gives inputs, one that shares gives events. */
+const isTranslation = ({ kind, event, inputs, events }: Partial<Record<string, unknown>>) =>
+  typeof event === "function" && (kind === "shares" ? typeof events === "function" : (kind === "hears" || kind === "reacts") && typeof inputs === "function");
 
 /**
  * Turns the modules found in the backend folder (src/backend by default) into the contexts of the backend: a handler serves the input
- * DTO that its execute takes, and the context map of a context gives the events of shared that it hears and those of its own that it
- * shares.
+ * DTO that its execute takes, and the context map of a context gives the events of shared that it hears, and those of its own that it
+ * shares or reacts to.
  */
 export function discover(found: { bindings: Record<string, readonly Binding[]>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> }): BackendModules {
   const contexts: Record<string, ContextModules> = {};

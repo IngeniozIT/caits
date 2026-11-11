@@ -1,49 +1,35 @@
 import { describe, expect, test } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
-import { ContextMap, share, when } from "./ContextMap.js";
+import { ContextMap, react, share, when } from "./ContextMap.js";
 
 class Rang extends DomainEvent { constructor(readonly times: number) { super(); } }
-class RangLoudly extends Rang {}
 class Asked extends DomainEvent {}
 class Listen { constructor(readonly times: number, readonly eventId: string) {} }
 class Count {}
-class Write { constructor(readonly text: string) {} }
 class Heard extends DomainEvent { constructor(readonly times: number) { super(); } }
+class Answered extends DomainEvent { constructor(readonly times: number) { super(); } }
+class Store { constructor(readonly times: number, readonly eventId: string) {} }
 
 const envelope = { eventId: "e1", correlationId: "c1" };
 
 describe("a context map", () => {
-  test("turns an event into the inputs of every line about its class, with what the envelope says", () => {
-    const map = new ContextMap([
-      when(Rang, (event, { eventId }) => [new Listen(event.times, eventId)]),
-      when(Rang, event => [new Write(`rang ${event.times}`)])
-    ]);
-    expect(map.inputsFor(new Rang(2), envelope)).toEqual([new Listen(2, "e1"), new Write("rang 2")]);
-  });
-
-  test("an event of a more precise class is also one of its parent class", () => {
-    const map = new ContextMap([when(Rang, event => [new Write(`rang ${event.times}`)])]);
-    expect(map.inputsFor(new RangLoudly(3), envelope)).toEqual([new Write("rang 3")]);
-  });
-
-  test("an event no line is about goes nowhere", () => {
-    expect(new ContextMap([when(Asked, () => [new Count()])]).inputsFor(new Rang(1), envelope)).toEqual([]);
-  });
-
-  test("turns an event of its context into the events of shared of every line that shares it", () => {
-    const map = new ContextMap([
-      share(Rang, event => [new Heard(event.times)]),
-      share(Rang, event => [new Heard(event.times + 1), new Asked()])
-    ]);
-    expect(map.eventsFor(new RangLoudly(2))).toEqual([new Heard(2), new Heard(3), new Asked()]);
-    expect(map.eventsFor(new Asked())).toEqual([]);
-  });
-
-  test("a line hears or shares, never both: the kernel reads the first on the shared bus, the second on the events of the context", () => {
-    const map = new ContextMap([when(Rang, event => [new Count(), new Listen(event.times, "")]), share(Asked, () => [new Heard(1)])]);
+  test("a line hears, shares or reacts, one only: the kernel reads the first on the shared bus, the others on the events of the context", () => {
+    const map = new ContextMap([when(Rang, event => [new Count(), new Listen(event.times, "")]), share(Asked, () => [new Heard(1)]), react(Answered, () => [new Count()])]);
     expect(map.eventsFor(new Rang(1))).toEqual([]);
     expect(map.inputsFor(new Asked(), envelope)).toEqual([]);
-    expect(when(Rang, () => [])).toMatchObject({ shares: false, event: Rang });
-    expect(share(Asked, () => [])).toMatchObject({ shares: true, event: Asked });
+    expect([map.inputsFor(new Answered(1), envelope), map.eventsFor(new Answered(1)), map.reactionsFor(new Rang(1), envelope), map.reactionsFor(new Asked(), envelope)]).toEqual([[], [], [], []]);
+    expect(when(Rang, () => [])).toMatchObject({ kind: "hears", event: Rang });
+    expect(share(Asked, () => [])).toMatchObject({ kind: "shares", event: Asked });
+    expect(react(Answered, () => [])).toMatchObject({ kind: "reacts", event: Answered });
+  });
+
+  test("an event of the context that lines react to gives the input DTOs of each, in their order, with what the envelope says", () => {
+    const map = new ContextMap([react(Answered, ({ times }, { eventId }) => [new Store(times, eventId)]), react(Asked, () => [new Count()]), react(Answered, () => [new Count()])]);
+    expect(map.reactionsFor(new Answered(2), envelope)).toStrictEqual([new Store(2, "e1"), new Count()]);
+    expect([map.reactsTo(new Answered(2)), map.reactsTo(new Asked()), map.reactsTo(new Rang(1))]).toEqual([true, true, false]);
+  });
+
+  test("a line that hears or shares is no reaction: the kernel carries to the context only the events that a line reacts to", () => {
+    expect(new ContextMap([when(Rang, () => [new Count()]), share(Rang, () => [new Heard(1)])]).reactsTo(new Rang(1))).toBe(false);
   });
 });

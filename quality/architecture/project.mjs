@@ -195,14 +195,19 @@ export const importedModules = (file, root) => file.imports
   .map(({ target }) => withoutExtension(target));
 
 /** A class that a file names: its name, and its module (the file of the project without its extension, or the specifier of a package). @typedef {{ name: string; module: string }} Named */
+/** The functions that make the lines of a context map. */
+const LINES = ["when", "share", "react"];
+
 /**
- * A line of a context map: whether it shares (share) or hears (when), the event that starts it, the classes that it builds, as the
- * file imports them, and its line in the file. A name that the file does not import has no module: the line names a class of its own file.
- * @typedef {{ shares: boolean; source: string; event: Named | null; gives: Named[]; line: number }} MapLine
+ * A line of a context map: the function that makes it, when (it hears shared), share (it shares an event of its context) or react (it
+ * reacts to an event of its context, in the backend), the event that starts it, the classes that it builds, as the file imports them, and
+ * its line in the file. A name that the file does not import has no module: the line names a class of its own file.
+ * @typedef {{ kind: "when" | "share" | "react"; source: string; event: Named | null; gives: Named[]; line: number }} MapLine
  */
 
 /**
- * The lines of a context map, `export default [when(Event, …), share(Event, …)]`, in their order. Its other items are left aside.
+ * The lines of a context map, `export default [when(Event, …), share(Event, …), react(Event, …)]`, in their order. Its other items are
+ * left aside.
  * @param {File} file
  * @param {string} root
  * @returns {MapLine[]}
@@ -216,9 +221,9 @@ export function linesOf(file, root) {
     return { name, module: internal ? withoutExtension(target) : target };
   };
   return (file.defaultArray ?? [])
-    .filter(({ chain }) => chain.length === 1 && (chain[0] === "when" || chain[0] === "share"))
+    .filter(({ chain }) => chain.length === 1 && LINES.includes(chain[0]))
     .map(({ chain: [call], source, subject, constructed, line }) => ({
-      shares: call === "share",
+      kind: /** @type {MapLine["kind"]} */ (call),
       source,
       event: named(subject),
       gives: constructed.map(named).filter(/** @returns {given is Named} */ given => given !== null),

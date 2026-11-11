@@ -7,16 +7,17 @@ export type Published = { readonly event: DomainEvent; readonly envelope: Envelo
 const nextTurn = () => new Promise(resolve => { setTimeout(resolve, 0); });
 
 /**
- * The shared bus: carries the events of shared that the context maps share. The context map of each context turns the events of shared
- * that it hears into input DTOs of the context, and each input goes to it. The publisher never waits for the reactions; every failure is
- * reported.
+ * A bus of the backend: carries events to the lines that turn them into input DTOs, and each input goes to its context. The shared bus
+ * carries the events of shared to the lines of the context maps that hear them; the bus of a context carries its own events to the lines
+ * of its map that react to them. The publisher never waits for the reactions; every failure is reported.
  */
 export class BackendEventBus {
   private inFlight = new Set<Promise<void>>();
   private listeners = new Set<(published: Published) => void>();
 
   constructor(private readonly options: {
-    map: ContextMap;
+    /** The input DTOs that an event gives: those of the lines that hear it, on the shared bus; those of the lines that react to it, on a context. */
+    map: Pick<ContextMap, "inputsFor">;
     send: (input: object, envelope: Envelope) => Promise<unknown>;
     nextEventId: () => string;
     reportError: ReportError;
@@ -40,7 +41,12 @@ export class BackendEventBus {
     return () => { this.listeners.delete(listener); };
   }
 
-  /** Waits until every event published so far, and every event they led to, has been carried. */
+  /** Whether the bus carries an event still: one published, and not yet carried. */
+  get carrying(): boolean {
+    return this.inFlight.size > 0;
+  }
+
+  /** Waits until every event published so far, and every event they led to on this bus, has been carried. */
   async settled(): Promise<void> {
     while (this.inFlight.size > 0) await Promise.all([...this.inFlight]);
   }

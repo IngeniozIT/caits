@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { share, when } from "../messaging/ContextMap.js";
+import { react, share, when } from "../messaging/ContextMap.js";
 import type { MessageBus } from "../messaging/MessageBus.js";
 import { DomainEvent } from "../DomainEvent.js";
 import { Token } from "../Token.js";
@@ -12,7 +12,7 @@ class ListQuery {}
 class ListHandler { execute(_query: ListQuery) { return []; } }
 class AddForm {}
 class Added extends DomainEvent {}
-const rules = [when(Added, () => []), share(Added, () => [])];
+const rules = [when(Added, () => []), share(Added, () => []), react(Added, () => [])];
 
 const nothing = { bindings: {}, handlers: {}, controllers: {}, maps: {} };
 const root = "../../backend";
@@ -40,24 +40,22 @@ describe("discovering the backend", () => {
     expect(found.contexts.notes.bindings).toBe(notes);
   });
 
-  test("without a shared context, nothing is shared", () => {
-    expect(discover(nothing)).toEqual({ shared: [], contexts: {} });
-  });
-
-  test("each context brings its context map: the events of shared that it hears, and those of its own that it shares", () => {
+  test("each context brings its context map: the events of shared that it hears, and those of its own that it shares or reacts to", () => {
     expect(discover({ ...nothing, maps: { [`${root}/notes/context-map.ts`]: rules } }).contexts.notes.map).toBe(rules);
   });
 
   const mapPath = `${root}/notes/context-map.ts`;
   test.for<[string, unknown, string]>([
-    ["a single line", when(Added, () => []), '{"shares":false} is not a list'],
+    ["a single line", when(Added, () => []), '{"kind":"hears"} is not a list'],
     ["no default export", undefined, "undefined is not a list"],
     ["a text", ["Stryker was here"], '"Stryker was here" is not a line'],
     ["nothing", [null], "null is not a line"],
-    ["a line without its event", [{ shares: true, events: () => [] }], '{"shares":true} is not a line'],
-    ["a line that hears and gives no inputs", [{ shares: false, event: Added, events: () => [] }], '{"shares":false} is not a line'],
-    ["a line that shares and gives no events", [{ shares: true, event: Added, inputs: () => [] }], '{"shares":true} is not a line'],
-    ["a line that says neither that it hears nor that it shares", [{ shares: "yes", event: Added, events: () => [] }], '{"shares":"yes"} is not a line']
+    ["a line without its event", [{ kind: "shares", events: () => [] }], '{"kind":"shares"} is not a line'],
+    ["a line that hears and gives no inputs", [{ kind: "hears", event: Added, events: () => [] }], '{"kind":"hears"} is not a line'],
+    ["a line that reacts and gives no inputs", [{ kind: "reacts", event: Added, events: () => [] }], '{"kind":"reacts"} is not a line'],
+    ["a line that shares and gives no events", [{ kind: "shares", event: Added, inputs: () => [] }], '{"kind":"shares"} is not a line'],
+    ["a line that says neither that it hears, nor that it shares, nor that it reacts", [{ kind: "listens", event: Added, inputs: () => [] }], '{"kind":"listens"} is not a line'],
+    ["a line of the frontend, which hears with a boolean", [{ shares: false, event: Added, inputs: () => [] }], '{"shares":false} is not a line']
   ])("a context map that gives %s is refused when the backend starts: the kernel would lose it without a word", ([, map, what]) => {
     expect(() => discover({ ...nothing, maps: { [mapPath]: map as never } }))
       .toThrow(`${mapPath} lists the lines of its context map, export default [when(…), share(…)], made with @ingenioz-it/caits/messaging/ContextMap: ${what}`);

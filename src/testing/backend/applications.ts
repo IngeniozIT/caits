@@ -37,8 +37,8 @@ export function createTestBackendApplication() {
 }
 
 /**
- * Every context, built from its di.ts with its test.di.ts over it, but alone: no context map hears or shares an event. A test sends
- * input DTOs and reads the events of their context that the handlers published.
+ * Every context, built from its di.ts with its test.di.ts over it, but alone: no context map hears, shares or reacts to an event. A test
+ * sends input DTOs and reads the events of their context that the handlers published.
  */
 export function createTestApplication() {
   const published: DomainEvent[] = [];

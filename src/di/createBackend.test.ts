@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { Controller } from "../messaging/Controller.js";
 import type { EventPublisher } from "../messaging/EventPublisher.js";
-import { share, when } from "../messaging/ContextMap.js";
+import { react, share, when } from "../messaging/ContextMap.js";
 import { MessageBus } from "../messaging/MessageBus.js";
 import { ContextEvents } from "../messaging/ContextEvents.js";
 import { RequestEvents } from "../messaging/RequestEvents.js";
@@ -71,6 +71,27 @@ const withMaps = (maps: { greeter?: BackendModules["contexts"][string]["map"]; m
   const { contexts, ...rest } = modules();
   return { ...rest, contexts: { greeter: { ...contexts.greeter, map: maps.greeter ?? contexts.greeter.map }, memory: { ...contexts.memory, map: maps.memory ?? contexts.memory.map } } };
 };
+
+// The greeter notes each greeting in a use case of its own, as a line of its map reacts to Greeted: the note publishes Noted, its own
+// event too, which the map may share.
+class Noted extends DomainEvent { constructor(readonly name: string) { super(); } }
+class Note { constructor(readonly name: string, readonly eventId: string) {} }
+type Notes = string[];
+const Notes = new Token<Notes>();
+class NoteHandler {
+  constructor(private notes: Notes, private requestContext: RequestContext, private events: EventPublisher<Noted>) {}
+  execute(input: Note): string {
+    this.notes.push(`${input.name}#${input.eventId}@${this.requestContext.correlationId}`);
+    this.events.publish(new Noted(input.name));
+    return "noted";
+  }
+}
+const noting = (map: BackendModules["contexts"][string]["map"]): BackendModules => {
+  const { contexts, ...rest } = modules();
+  const greeter = { ...contexts.greeter, bindings: [bind(Notes).toFactory(() => [])], useCases: [...contexts.greeter.useCases, { input: Note, handler: NoteHandler }], map };
+  return { ...rest, contexts: { ...contexts, greeter } };
+};
+const notes = (event: Greeted, { eventId }: { readonly eventId: string }) => [new Note(event.name, eventId)];
 
 // A context whose handler keeps the signal of each request that it serves.
 class Probe {}
@@ -400,6 +421,71 @@ describe("the context maps of the backend", () => {
     await backend.send(new Greet("Bob"));
 
     expect(told).toEqual([new Greeted("Ada")]);
+  });
+
+  test("a line that reacts to an event of its context sends its inputs to the same context, later, each in a request of its own with the correlation id of the handler, and the event never goes on the shared bus", async () => {
+    const ids = ["e1", "e2"];
+    const backend = createBackend(noting([react(Greeted, notes), share(Greeted, event => [new Arrived(event.name)])]), { nextEventId: () => ids.shift() ?? "none" });
+    const seen: unknown[] = [];
+    backend.subscribe(published => seen.push(published));
+    const noted = backend.get(Notes);
+
+    expect(await backend.send(new Greet("Ada"), { correlationId: "req-1" })).toBe("Hello Ada");
+    expect(noted).toEqual([]);
+    await backend.settled();
+
+    expect(noted).toEqual(["Ada#e1@req-1"]);
+    expect(seen).toEqual([{ event: new Arrived("Ada"), envelope: { eventId: "e2", correlationId: "req-1" } }]);
+    expect(backend.get(Memory)).toEqual(["Ada@req-1"]);
+  });
+
+  test("an event that no line of its context reacts to stays off the bus of its context: it takes no id", async () => {
+    const ids = ["e1", "e2"];
+    const backend = createBackend(noting([react(Noted, () => [new Note("never", "")]), share(Greeted, event => [new Arrived(event.name)])]), { nextEventId: () => ids.shift() ?? "none" });
+    const seen: string[] = [];
+    backend.subscribe(({ envelope }) => seen.push(envelope.eventId));
+
+    await backend.send(new Greet("Ada"));
+    await backend.settled();
+
+    expect(seen).toEqual(["e1"]);
+    expect(backend.get(Notes)).toEqual([]);
+  });
+
+  test("a line that reacts gives only the inputs of its own context: one that gives the input of another context is reported, and sends nothing", async () => {
+    const reported: unknown[] = [];
+    const backend = createBackend(noting([react(Greeted, event => [new Remember(event.name)])]), { reportError: error => { reported.push(error); } });
+
+    await backend.send(new Greet("Ada"));
+    await backend.settled();
+
+    expect(backend.get(Memory)).toEqual([]);
+    expect(reported).toEqual([new Error("the context map of greeter gives Remember, an input of another context: a context map gives the inputs of its own context")]);
+  });
+
+  test("a line that reacts and fails is reported: the handler still answers, and the event is still shared", async () => {
+    const reported: unknown[] = [];
+    const backend = createBackend(noting([react(Greeted, () => { throw new Error("reaction down"); }), share(Greeted, event => [new Arrived(event.name)])]), { reportError: error => { reported.push(error); } });
+
+    expect(await backend.send(new Greet("Ada"))).toBe("Hello Ada");
+    await backend.settled();
+
+    expect(reported).toEqual([new Error("reaction down")]);
+    expect(backend.get(Memory)).toEqual(["Ada@system"]);
+  });
+
+  test("the backend settles, and stops, once the reactions of the contexts and every event that they led to, on every bus, are carried", async () => {
+    const chain = () => noting([react(Greeted, notes), share(Noted, event => [new Arrived(`${event.name} noted`)])]);
+    const settling = createBackend(chain(), { nextEventId: () => "e1" });
+    await settling.send(new Greet("Ada"));
+    await settling.settled();
+    expect([settling.get(Notes), settling.get(Memory)]).toEqual([["Ada#e1@system"], ["Ada noted@system"]]);
+
+    const stopping = createBackend(chain(), { nextEventId: () => "e1" });
+    const [noted, remembered] = [stopping.get(Notes), stopping.get(Memory)];
+    await stopping.send(new Greet("Bob"));
+    await stopping.stop(Promise.resolve(), new AbortController().signal);
+    expect([noted, remembered]).toEqual([["Bob#e1@system"], ["Bob noted@system"]]);
   });
 
   test("the handlers of the context shared publish its events on the shared bus: no context map shares them", async () => {

@@ -50,14 +50,15 @@ const isTimer = (type: Class): type is Concrete<TimerController<object>> => type
 type Listener = (event: DomainEvent) => void;
 
 /**
- * A context, its timer controllers, the events of shared that an event of its handlers gives, and who listens to the events of its
- * handlers.
+ * A context, its timer controllers, the events of shared that an event of its handlers gives, what carries an event of its handlers to
+ * the lines of its map that react to it, and who listens to the events of its handlers.
  */
 type Context = {
   readonly container: Container;
   readonly useCases: readonly UseCase[];
   readonly timers: readonly Concrete<TimerController<object>>[];
   readonly shares: (event: DomainEvent) => DomainEvent[];
+  readonly reacts: (event: DomainEvent, request: Correlation) => void;
   readonly listeners: Set<Listener>;
 };
 
@@ -83,7 +84,8 @@ const SHARED = "shared";
  * its events and its message bus: its handlers and its controllers are built there. Its signal aborts when the signal that goes with its
  * DTO aborts: a controller gives the signal of its request, so its handler sees its client leave. The backend event bus is the shared bus: the context map of a
  * context shares there the events of shared that the events of its handlers give, and the context map of each context turns the events
- * of shared that it hears into inputs of the context. The handlers of the context shared publish its events there.
+ * of shared that it hears into inputs of the context. The handlers of the context shared publish its events there. Each context has a bus
+ * of its own too, which carries the events of its handlers that its map reacts to, and never leaves it.
  */
 export function createBackend(modules: BackendModules, options: BackendOptions = {}) {
   const reportError = options.reportError ?? reportToConsole;
@@ -155,11 +157,13 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   };
 
   /**
-   * An event that a handler publishes, in its context: the events of shared that the lines of its map that share give go to the shared
-   * bus, in the request of the handler. A line that fails is reported: the handler never waits for the other contexts, nor fails for them.
+   * An event that a handler publishes, in its context: it goes to the bus of the context when a line of its map reacts to it, and the
+   * events of shared that the lines of its map that share give go to the shared bus, in the request of the handler. A line that fails is
+   * reported: the handler never waits for the reactions, nor fails for them.
    */
-  const tell = ({ shares, listeners: contextListeners }: Context, event: DomainEvent, request: Correlation) => {
+  const tell = ({ shares, reacts, listeners: contextListeners }: Context, event: DomainEvent, request: Correlation) => {
     for (const listener of [...listeners, ...contextListeners]) listener(event);
+    reacts(event, request);
     let told: DomainEvent[];
     try {
       told = shares(event);
@@ -170,28 +174,36 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     for (const sharedEvent of told) eventBus.publish(sharedEvent, request);
   };
 
-  // The lines that hear shared in the context maps, as one: each line gives the inputs of its own context, never those of another.
-  const lines = Object.entries(modules.contexts).flatMap(([name, { map }]) => map.flatMap((line): Translation[] => line.shares ? [] : [{
-    shares: false,
+  /** The inputs that a line of the map of a context gives: those of its own context, never those of another. */
+  const ownInputs = (name: string, inputs: object[]): object[] => {
+    const foreign = inputs.find(input => ownerOfInput(input) !== contexts.get(name));
+    if (foreign) throw new Error(`the context map of ${name} gives ${foreign.constructor.name}, an input of another context: a context map gives the inputs of its own context`);
+    return inputs;
+  };
+  // The lines that hear shared in the context maps, as one.
+  const lines = Object.entries(modules.contexts).flatMap(([name, { map }]) => map.flatMap((line): Translation[] => line.kind === "hears" ? [{
+    kind: "hears",
     event: line.event,
-    inputs: (event: never, envelope: Envelope) => {
-      const inputs = line.inputs(event, envelope);
-      const foreign = inputs.find(input => ownerOfInput(input) !== contexts.get(name));
-      if (foreign) throw new Error(`the context map of ${name} gives ${foreign.constructor.name}, an input of another context: a context map gives the inputs of its own context`);
-      return inputs;
-    }
-  }]));
-  const eventBus = new BackendEventBus({
-    map: new ContextMap(lines),
-    send: (input, envelope) => react(input, envelope.correlationId),
-    nextEventId: options.nextEventId ?? (() => crypto.randomUUID()),
-    reportError
-  });
+    inputs: (event: DomainEvent, envelope: Envelope) => ownInputs(name, line.inputs(event, envelope))
+  }] : []));
+  const nextEventId = options.nextEventId ?? (() => crypto.randomUUID());
+  /** Sends an input that an event gives, on a bus, in a reaction of its own. */
+  const carry = (input: object, envelope: Envelope) => react(input, envelope.correlationId);
+  const eventBus = new BackendEventBus({ map: new ContextMap(lines), send: carry, nextEventId, reportError });
+  /** The shared bus, and the bus of each context. */
+  const buses = [eventBus];
+  /** Waits until every event published so far, on every bus, and every event they led to, has been carried. */
+  const settled = async () => {
+    while (buses.some(bus => bus.carrying)) await Promise.all(buses.map(bus => bus.settled()));
+  };
 
   for (const [name, { bindings, useCases, controllers, map }] of Object.entries(modules.contexts)) {
     const contextMap = new ContextMap(map);
     const shares = name === SHARED ? (event: DomainEvent) => [event] : (event: DomainEvent) => contextMap.eventsFor(event);
-    const context = { container: shared.child([...bindings, ...(options.replace?.[name] ?? [])]), useCases, timers: controllers.filter(isTimer), shares, listeners: new Set<Listener>() };
+    const own = new BackendEventBus({ map: { inputsFor: (event, envelope) => ownInputs(name, contextMap.reactionsFor(event, envelope)) }, send: carry, nextEventId, reportError });
+    buses.push(own);
+    const reacts = (event: DomainEvent, request: Correlation) => { if (contextMap.reactsTo(event)) own.publish(event, request); };
+    const context = { container: shared.child([...bindings, ...(options.replace?.[name] ?? [])]), useCases, timers: controllers.filter(isTimer), shares, reacts, listeners: new Set<Listener>() };
     if (!context.container.has(ContextEvents)) context.container.use(ContextEvents, { ...subscriberOf(context.listeners), signal: stopping.signal });
     for (const { input } of useCases) owners.set(input, context);
     for (const controller of controllers) owners.set(controller, context);
@@ -265,7 +277,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
       const done = (async () => {
         while (turns.size > 0) await Promise.all([...turns.keys()]);
         await requestsDone;
-        await eventBus.settled();
+        await settled();
       })();
       if (graceOver === undefined) await done;
       else {
@@ -302,7 +314,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    settled: () => eventBus.settled(),
+    settled,
     /** For the tests: the dependency with this token, built now if nothing needed it before. */
     get: <T>(token: Token<T>): T => {
       if (shared.has(token)) return shared.get(token);

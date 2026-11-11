@@ -3,7 +3,8 @@ import { createTestBackendApplication, type TestBackendApplication } from "./app
 
 /**
  * Everything a test of the context map imports. `test` checks what the `ContextMap` gives: the input DTOs for an event of shared
- * (`inputsFor`), the events of shared for an event of the context (`eventsFor`).
+ * (`inputsFor`), the events of shared for an event of the context (`eventsFor`), the input DTOs for an event of the context that it
+ * reacts to (`reactionsFor`).
  */
 export { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 export { ContextMap } from "../../messaging/ContextMap.js";

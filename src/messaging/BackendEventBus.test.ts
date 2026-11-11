@@ -82,14 +82,17 @@ describe("a shared bus", () => {
     expect(seen).toEqual([{ event: new Fell(), envelope: { eventId: "e1", correlationId: "c1" } }]);
   });
 
-  test("is settled once the events, and the events their reactions published, are all carried", async () => {
+  test("carries events until it is settled: once the events, and the events their reactions published, are all carried", async () => {
     const steps: string[] = [];
     const { bus } = eventBus(async input => {
       if (input instanceof Listen && input.times > 0) bus.publish(new Rang(input.times - 1), { correlationId: "c1" });
       steps.push(JSON.stringify(input));
     });
+    expect(bus.carrying).toBe(false);
     bus.publish(new Rang(2), { correlationId: "c1" });
+    expect(bus.carrying).toBe(true);
     await bus.settled();
+    expect(bus.carrying).toBe(false);
     expect(steps.filter(step => step.startsWith('{"times"'))).toEqual(['{"times":2}', '{"times":1}', '{"times":0}']);
   });
 });

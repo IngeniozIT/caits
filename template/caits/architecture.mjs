@@ -893,7 +893,7 @@ export const rules = [
   },
   {
     name: "context-map-translates-shared",
-    description: "The context map of a context translates between its context and the context shared. It turns the events of shared into what its context reacts to: input DTOs of its context in the backend, events of its context in the frontend. It also turns the events of its context that it shares into events of shared. It imports only those, the events of its context and of shared, and the values of the domain.",
+    description: "The context map of a context translates between its context and the context shared. It turns the events of shared into what its context reacts to: input DTOs of its context in the backend, events of its context in the frontend. It also turns the events of its context that it shares into events of shared, and, in the backend, the events of its context that it reacts to into input DTOs of its context. It imports only those, the events of its context and of shared, and the values of the domain.",
     on: "import",
     check: ({ file, to, target }) => {
       const [, side, context] = /^src\/(backend|frontend)\/([^/]+)\/context-map\.ts$/.exec(file.path) ?? [];
@@ -914,10 +914,11 @@ export const rules = [
   },
   {
     name: "context-map-holds-lines",
-    description: "A context map has one export, the list of its lines: `export default [when(Event, event => […]), share(Event, event => […])]`. It takes when and share from the kernel, for its side: @ingenioz-it/caits/messaging/ContextMap in the backend, @ingenioz-it/caits/messaging/FrontendContextMap in the frontend. The kernel reads the list.",
+    description: "A context map has one export, the list of its lines: `export default [when(Event, event => […]), share(Event, event => […])]`, and in the backend `react(Event, event => […])` too. It takes when, share and react from the kernel, for its side: @ingenioz-it/caits/messaging/ContextMap in the backend, @ingenioz-it/caits/messaging/FrontendContextMap in the frontend, which has no react. The kernel reads the list.",
     on: "file",
     modules: { backend: "@ingenioz-it/caits/messaging/ContextMap", frontend: "@ingenioz-it/caits/messaging/FrontendContextMap" },
-    /** @this {{ modules: Record<string, string> }} */
+    lines: { backend: ["when", "share", "react"], frontend: ["when", "share"] },
+    /** @this {{ modules: Record<string, string>; lines: Record<string, string[]> }} */
     check({ path, exports, defaultArray, imported }) {
       const [, side, context] = /^src\/(backend|frontend)\/([^/]+)\/context-map\.ts$/.exec(path) ?? [];
       if (!side) return;
@@ -929,17 +930,21 @@ export const rules = [
         return exports.length === 0 ? message : at((exports.find(({ kind }) => kind !== "default") ?? exports[0]).line, message);
       }
       const module = this.modules[side];
+      const lines = this.lines[side];
+      const made = side === "backend"
+        ? `each line of a context map of the backend is made with when(…), share(…) or react(…). Write it \`when(SharedEvent, event => […])\` to hear an event of shared, \`share(OwnEvent, event => […])\` to share an event of ${context}, or \`react(OwnEvent, event => […])\` to react to it in ${context}.`
+        : `each line of a context map of the frontend is made with when(…) or share(…). Write it \`when(SharedEvent, event => […])\` to hear an event of shared, or \`share(OwnEvent, event => […])\` to share an event of ${context}.`;
       return [
-        ...defaultArray.filter(({ chain }) => chain.length !== 1 || (chain[0] !== "when" && chain[0] !== "share"))
-          .map(({ source, line }) => at(line, `The item \`${source}\` is not a line: each line of a context map is made with when(…) or share(…). Write it \`when(SharedEvent, event => […])\` to hear an event of shared, or \`share(OwnEvent, event => […])\` to share an event of ${context}.`)),
-        ...imported.filter(({ name, from }) => (name === "when" || name === "share") && from !== module)
+        ...defaultArray.filter(({ chain }) => chain.length !== 1 || !lines.includes(chain[0]))
+          .map(({ source, line }) => at(line, `The item \`${source}\` is not a line: ${made}`)),
+        ...imported.filter(({ name, from }) => lines.includes(name) && from !== module)
           .map(({ name, from, line }) => at(line, `The context map takes ${name} from ${from}, but a context map of the ${side} takes it from ${module}. Import ${name} from ${module}.`))
       ];
     }
   },
   {
     name: "context-map-line-direction",
-    description: "Each line of a context map goes one way. share(Event, …) starts from an event of its context, that a handler publishes (in the frontend, also a view or a component), and gives events of shared. when(Event, …) starts from an event of shared, which comes on the shared bus, and gives what its context reacts to: its input DTOs in the backend, its events in the frontend. The kernel reads the lines that share on the events of the context, and those that hear on the shared bus: a line that goes the other way never starts, and its test passes all the same.",
+    description: "Each line of a context map goes one way. share(Event, …) starts from an event of its context, that a handler publishes (in the frontend, also a view or a component), and gives events of shared. when(Event, …) starts from an event of shared, which comes on the shared bus, and gives what its context reacts to: its input DTOs in the backend, its events in the frontend. react(Event, …), in the backend, starts from an event of its context, and gives its input DTOs. The kernel reads the lines that share and react on the events of the context, and those that hear on the shared bus: a line that goes the other way never starts, and its test passes all the same.",
     on: "file",
     check(file, { root }) {
       const [, side, context] = /^src\/(backend|frontend)\/([^/]+)\/context-map\.ts$/.exec(file.path) ?? [];
@@ -952,16 +957,24 @@ export const rules = [
       /** @type {(module: string) => boolean} */
       const isMessage = module => /^src\/(backend|frontend)\/[^/]+\/(domain\/event|event|command|query)\//.test(module);
       const reaction = side === "backend" ? `an input DTO of src/backend/${context}/command/ or src/backend/${context}/query/` : `an event of src/frontend/${context}/event/`;
-      return linesOf(file, root).flatMap(({ shares, event, gives, line }) => {
+      return linesOf(file, root).flatMap(({ kind, event, gives, line }) => {
+        // A line of the frontend that reacts is no line, which context-map-holds-lines reports.
+        if (kind === "react" && side === "frontend") return [];
         const name = event?.name ?? "…";
+        const shares = kind === "share";
         /** @type {string[]} */
         const messages = [];
+        if (event && kind === "react" && !event.module.startsWith(own)) {
+          messages.push(event.module.startsWith(shared)
+            ? `The line \`react(${name}, …)\` starts from ${name}, an event of shared, but react(…) starts from an event of ${context}: this line never runs. Write it \`when(${name}, …)\` to hear ${name}, or start it from an event of ${own}.`
+            : `The line \`react(${name}, …)\` starts from ${name}, which is not an event of ${context}: this line never runs. Start it from an event of ${own}.`);
+        }
         if (event && shares && !event.module.startsWith(own)) {
           messages.push(event.module.startsWith(shared)
             ? `The line \`share(${name}, …)\` starts from ${name}, an event of shared, but share(…) starts from an event of ${context}: this line never runs. Write it \`when(${name}, …)\` to react to ${name}, or start it from an event of ${own}.`
             : `The line \`share(${name}, …)\` starts from ${name}, which is not an event of ${context}: this line never runs. Start it from an event of ${own}.`);
         }
-        if (event && !shares && !event.module.startsWith(shared)) {
+        if (event && kind === "when" && !event.module.startsWith(shared)) {
           messages.push(event.module.startsWith(own)
             ? `The line \`when(${name}, …)\` starts from ${name}, an event of ${context}, but when(…) hears an event of shared, from the shared bus: this line never runs. Write it \`share(${name}, …)\` to share it, or hear an event of ${shared}.`
             : `The line \`when(${name}, …)\` starts from ${name}, which is not an event of shared: this line never runs. Hear an event of ${shared}.`);
@@ -969,7 +982,7 @@ export const rules = [
         for (const given of gives.filter(({ module }) => isMessage(module) && !(shares ? module.startsWith(shared) : reacts(module)))) {
           messages.push(shares
             ? `The line \`share(${name}, …)\` gives ${given.name}, which is not an event of shared, but share(…) gives events of shared. Give an event of ${shared} instead.`
-            : `The line \`when(${name}, …)\` gives ${given.name}, which is not ${side === "backend" ? "an input DTO" : "an event"} of ${context}, but when(…) gives what its context reacts to. Give ${reaction} instead.`);
+            : `The line \`${kind}(${name}, …)\` gives ${given.name}, which is not ${side === "backend" ? "an input DTO" : "an event"} of ${context}, but ${kind}(…) gives what its context reacts to. Give ${reaction} instead.`);
         }
         return messages.map(message => at(line, message));
       });

@@ -204,7 +204,7 @@ import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";
 import { NoteLabelChosen } from "#context/event/NoteLabelChosen.js";
 import { NotesRequested } from "#context/event/NotesRequested.js";
 `;
-const BACKEND_MAP_IMPORTS = `import { share, when } from "@ingenioz-it/caits/messaging/ContextMap";
+const BACKEND_MAP_IMPORTS = `import { react, share, when } from "@ingenioz-it/caits/messaging/ContextMap";
 import { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";
 import { NoteAdded } from "#context/domain/event/NoteAdded.js";
 import { NotePosted } from "#shared/domain/event/NotePosted.js";
@@ -1154,7 +1154,7 @@ export class AddNoteHttpController extends Controller {
       ["src/frontend/notes/context-map.ts", 6, "The context map exports a default that is not a list, but a context map has one export, the list of its lines. Write `export default [when(Event, event => […]), share(Event, event => […])]`, and nothing else."]
     ] },
   { rule: "context-map-holds-lines", branch: "an item that is not a line", files: { [contextMap]: `${project[contextMap].replace("export default [", "export default [...[], ")}` }, expected: [
-      ["src/backend/notes/context-map.ts", 7, "The item `...[]` is not a line: each line of a context map is made with when(…) or share(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, or `share(OwnEvent, event => […])` to share an event of notes."]
+      ["src/backend/notes/context-map.ts", 7, "The item `...[]` is not a line: each line of a context map of the backend is made with when(…), share(…) or react(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, `share(OwnEvent, event => […])` to share an event of notes, or `react(OwnEvent, event => […])` to react to it in notes."]
     ] },
   { rule: "context-map-holds-lines", branch: "when and share of the other side", files: { [contextMap]: `${FRONTEND_MAP_IMPORTS}\nexport default [];\n` }, expected: [
       ["src/backend/notes/context-map.ts", 1, "The context map takes share from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import share from @ingenioz-it/caits/messaging/ContextMap."],
@@ -1912,14 +1912,22 @@ describe("the lines of the context maps", () => {
   const frontendMap = "src/frontend/notes/context-map.ts";
   const backendMapOf = (/** @type {string} */ lines) => ({ [contextMap]: `${BACKEND_MAP_IMPORTS}\nexport default [${lines}];\n` });
 
-  test("a context map lists only its lines, made with the when and the share of the kernel for its side", () => {
-    expect(messagesWith(backendMapOf("when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), ...[]"))).toEqual([
-      ["context-map-holds-lines", "The item `...[]` is not a line: each line of a context map is made with when(…) or share(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, or `share(OwnEvent, event => […])` to share an event of notes."]
+  test("a context map lists only its lines, made with the when, the share and, in the backend, the react of the kernel for its side", () => {
+    expect(messagesWith(backendMapOf("when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), react(NoteAdded, () => [new AddNoteCommand()]), ...[]"))).toEqual([
+      ["context-map-holds-lines", "The item `...[]` is not a line: each line of a context map of the backend is made with when(…), share(…) or react(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, `share(OwnEvent, event => […])` to share an event of notes, or `react(OwnEvent, event => […])` to react to it in notes."]
     ]);
     const frontendLines = BACKEND_MAP_IMPORTS.replace("@ingenioz-it/caits/messaging/ContextMap", "@ingenioz-it/caits/messaging/FrontendContextMap");
-    expect(messagesWith({ [contextMap]: `${frontendLines}\nexport default [when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()])];\n` })).toEqual([
+    expect(messagesWith({ [contextMap]: `${frontendLines}\nexport default [when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), react(NoteAdded, () => [new AddNoteCommand()])];\n` })).toEqual([
+      ["context-map-holds-lines", "The context map takes react from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import react from @ingenioz-it/caits/messaging/ContextMap."],
       ["context-map-holds-lines", "The context map takes share from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import share from @ingenioz-it/caits/messaging/ContextMap."],
       ["context-map-holds-lines", "The context map takes when from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import when from @ingenioz-it/caits/messaging/ContextMap."]
+    ]);
+  });
+
+  test("a context map of the frontend reacts to no event of its context: react is a line of the backend", () => {
+    const imports = `${FRONTEND_MAP_IMPORTS}import { react } from "@ingenioz-it/caits/messaging/ContextMap";\n`;
+    expect(messagesWith({ [frontendMap]: `${imports}\nexport default [when(LabelChosen, () => [new NotesRequested()]), react(NoteLabelChosen, () => [new NotesRequested()])];\n` })).toEqual([
+      ["context-map-holds-lines", "The item `react(NoteLabelChosen, () => [new NotesRequested()])` is not a line: each line of a context map of the frontend is made with when(…) or share(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, or `share(OwnEvent, event => […])` to share an event of notes."]
     ]);
   });
 
@@ -1935,6 +1943,15 @@ describe("the lines of the context maps", () => {
       ["context-map-line-direction", "The line `share(NotePosted, …)` starts from NotePosted, an event of shared, but share(…) starts from an event of notes: this line never runs. Write it `when(NotePosted, …)` to react to NotePosted, or start it from an event of src/backend/notes/domain/event/."],
       ["context-map-line-direction", "The line `share(NoteAdded, …)` gives AddNoteCommand, which is not an event of shared, but share(…) gives events of shared. Give an event of src/backend/shared/domain/event/ instead."],
       ["context-map-line-direction", "The line `when(UserJoined, …)` gives NotePosted, which is not an input DTO of notes, but when(…) gives what its context reacts to. Give an input DTO of src/backend/notes/command/ or src/backend/notes/query/ instead."]
+    ]);
+  });
+
+  test("in the backend, react starts from an event of the context and gives its inputs", () => {
+    const imports = { [contextMap]: `${BACKEND_MAP_IMPORTS}import { Title } from "#context/domain/value-object/Title.js";\n\nexport default [react(NoteAdded, () => [new AddNoteCommand()]), react(NotePosted, () => [new AddNoteCommand()]), react(Title, () => []), react(NoteAdded, () => [new NotePosted()])];\n` };
+    expect(messagesWith(imports)).toEqual([
+      ["context-map-line-direction", "The line `react(NotePosted, …)` starts from NotePosted, an event of shared, but react(…) starts from an event of notes: this line never runs. Write it `when(NotePosted, …)` to hear NotePosted, or start it from an event of src/backend/notes/domain/event/."],
+      ["context-map-line-direction", "The line `react(Title, …)` starts from Title, which is not an event of notes: this line never runs. Start it from an event of src/backend/notes/domain/event/."],
+      ["context-map-line-direction", "The line `react(NoteAdded, …)` gives NotePosted, which is not an input DTO of notes, but react(…) gives what its context reacts to. Give an input DTO of src/backend/notes/command/ or src/backend/notes/query/ instead."]
     ]);
   });
 
