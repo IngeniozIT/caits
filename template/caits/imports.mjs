@@ -6,7 +6,7 @@
  * handler publishes events, and reads the context of its request (its correlation id, and the signal of its client). The presentation, the infra, di.ts and the context map have no list.
  * The project starts from these lists in its quality/imports.mjs.
  */
-const domain = ["@ingenioz-it/caits/Result", "@ingenioz-it/caits/Token", "@ingenioz-it/caits/DomainEvent"];
+const domain = ["@ingenioz-it/caits/Result", "@ingenioz-it/caits/Token", "@ingenioz-it/caits/DomainEvent", "@ingenioz-it/caits/messageOf", "@ingenioz-it/caits/codeOf"];
 
 export const allowed = {
   domain,
