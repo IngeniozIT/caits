@@ -27,7 +27,8 @@ import { WebSocketServer } from "ws";
  * @property {() => Stop | Promise<Stop>} boot Boots the backend, and gives what stops it.
  * @property {number} [grace] How long the requests, the turns of the timers and the reactions that run may still run once the server
  *   stops, in milliseconds: 10 s by default.
- * @property {(error: unknown) => void} [reportError] Reports a boot that fails at a reboot: the console by default.
+ * @property {(error: unknown) => void} [reportError] Reports a boot that fails at a reboot, a handler or a route that fails: the console by
+ *   default.
  */
 
 /** What stops no backend: that of a reboot whose boot failed. */
@@ -120,6 +121,7 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
  * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,
  *   and the server pings the client, which answers or is gone. The response of a route that does not accept it is written, and closes
  *   the connection. A request that a request of the web cannot hold (an address without a host, a method that fetch refuses) gets a 400.
+ * - A handler or a route that fails is reported, and the server serves on.
  * - `close` serves no new request, stops the backend (which ends its feeds and closes its sockets, then stops its timers), lets the
  *   requests that run end (after the grace, it closes their connections, and the backend waits no more), then releases what the backend
  *   built. The connection of a request that ends closes. A request that comes meanwhile on a connection that still serves another gets
@@ -140,7 +142,12 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     // A response that ends while the server closes frees its connection: the server closes it. A stream that started before said that
     // the connection stays open, and the client would keep it until its own delay, a few seconds, which the close would wait for.
     response.once("finish", () => { if (closing) server.closeIdleConnections(); });
-    void reboots.then(() => { handle(request, response); });
+    // A handler that throws is reported: its request gets a 500, or, once its response started, its connection closes.
+    void reboots.then(() => { handle(request, response); }).catch((/** @type {unknown} */ error) => {
+      reportError(error);
+      if (response.headersSent) response.destroy();
+      else response.writeHead(500).end();
+    });
   });
   server.on("upgrade", (/** @type {IncomingMessage} */ incoming, /** @type {Duplex} */ connection, /** @type {Buffer} */ head) => {
     // The signal of the request aborts when its connection ends, or fails: finished hears its errors, for good.
@@ -214,36 +221,49 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
 }
 
 /**
- * @typedef {object} SignalOptions
- * @property {{ on(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown }} [signals] Where the signals come: the process by default.
+ * @typedef {object} StopOptions
+ * @property {{ on(event: "SIGTERM" | "SIGINT" | "unhandledRejection" | "uncaughtException", listener: (error: unknown) => void): unknown }} [events]
+ *   Where the signals, and the errors that nothing handled, come: the process by default.
  * @property {(code: number) => void} [exit] Ends the process: process.exit by default.
- * @property {(error: unknown) => void} [reportError] Reports a close that fails: the console by default.
+ * @property {(error: unknown) => void} [reportError] Reports an error that nothing handled, and a close that fails: the console by default.
  */
 
 /** How long after the first signal a second one ends the process at once, in milliseconds. */
 const SECOND_SIGNAL_MS = 1000;
 
 /**
- * Closes the server on SIGTERM (`docker stop`) or SIGINT (Ctrl+C), then ends the process: 0 when the close succeeds, 1 when it fails. A
- * second signal, a second or more after the first, ends it at once, with 1. A signal often comes twice at once: Ctrl+C reaches each
- * process of the group of the terminal, and npm, in `npm start`, passes it on to the server. It counts once.
+ * Closes the server, then ends the process. On SIGTERM (`docker stop`) or SIGINT (Ctrl+C), it ends with 0 when the close succeeds, 1 when
+ * it fails. A second signal, a second or more after the first, ends it at once, with 1. A signal often comes twice at once: Ctrl+C
+ * reaches each process of the group of the terminal, and npm, in `npm start`, passes it on to the server. It counts once.
+ * An error that nothing handled, a promise that fails without a catch or an error that a callback throws, is reported, and closes the
+ * server the same way; the process then ends with 1. Node would end at once, and cut the requests that run; a server that served on would
+ * keep what the error left half done. Docker starts again a container that ends so, when its compose says `restart: unless-stopped`. An
+ * error that comes while the server closes is reported too, and the process ends with 1.
  * @param {() => Promise<void>} close
- * @param {SignalOptions} [options]
+ * @param {StopOptions} [options]
  */
-export function stopOnSignals(close, { signals = process, exit = code => process.exit(code), reportError = error => { console.error(error); } } = {}) {
+export function stopOnSignalsAndErrors(close, { events = process, exit = code => process.exit(code), reportError = error => { console.error(error); } } = {}) {
   /** @type {number | undefined} */
   let stoppedAt;
-  const stopNow = () => {
-    if (stoppedAt !== undefined) {
-      if (Date.now() - stoppedAt >= SECOND_SIGNAL_MS) exit(1);
-      return;
-    }
+  let failed = false;
+  const stop = () => {
     stoppedAt = Date.now();
-    close().then(() => { exit(0); }, error => {
+    close().then(() => { exit(failed ? 1 : 0); }, error => {
       reportError(error);
       exit(1);
     });
   };
-  signals.on("SIGTERM", stopNow);
-  signals.on("SIGINT", stopNow);
+  const stopOnSignal = () => {
+    if (stoppedAt === undefined) stop();
+    else if (Date.now() - stoppedAt >= SECOND_SIGNAL_MS) exit(1);
+  };
+  const stopOnError = (/** @type {unknown} */ error) => {
+    reportError(new Error("The server stops: nothing handled this error.", { cause: error }));
+    failed = true;
+    if (stoppedAt === undefined) stop();
+  };
+  events.on("SIGTERM", stopOnSignal);
+  events.on("SIGINT", stopOnSignal);
+  events.on("unhandledRejection", stopOnError);
+  events.on("uncaughtException", stopOnError);
 }

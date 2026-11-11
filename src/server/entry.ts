@@ -1,7 +1,7 @@
 // What `npm start` runs: `npm run build` builds the server of the app from this file, which the adapter of CAITS (adapter.js) gives to
 // @marko/run. It serves the files, the pages and the handlers of the app as the entry of @marko/run does, gives the requests that ask for
-// a WebSocket to the router too, boots the backend first, and stops it on SIGTERM or SIGINT. It listens on PORT, which the environment
-// gives, or the .env file of the project, as for the commands of CAITS.
+// a WebSocket to the router too, boots the backend first, and stops it on SIGTERM, on SIGINT, or on an error that nothing handled. It
+// listens on PORT, which the environment gives, or the .env file of the project, as for the commands of CAITS. The
 import { createMiddleware } from "@marko/run/adapter/middleware";
 import { fetch } from "@marko/run/router";
 import compression from "compression";
@@ -11,7 +11,7 @@ import zlib from "node:zlib";
 import createStaticServe from "serve-static";
 import { boot } from "./kernel.js";
 import { loadPorts, portOf } from "./ports.js";
-import { serve, stopOnSignals } from "./serve.js";
+import { serve, stopOnSignalsAndErrors } from "./serve.js";
 
 const folder = dirname(fileURLToPath(import.meta.url));
 const middleware = createMiddleware(fetch);
@@ -38,4 +38,4 @@ const served = await serve({
     });
   }
 });
-stopOnSignals(served.close);
+stopOnSignalsAndErrors(served.close);

@@ -4,7 +4,7 @@ import { Agent, request as httpRequest, type IncomingMessage, type ServerRespons
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
 import { upgradeOf, type Connection, type Socket } from "../messaging/upgrades.js";
-import { serve, stopOnSignals } from "./serve.js";
+import { serve, stopOnSignalsAndErrors } from "./serve.js";
 
 /**
  * What the backend of a test did, in order: each boot and each stop, and when the requests that its stop waited for were done; and the
@@ -72,6 +72,25 @@ describe("serve", () => {
     expect(await running).toBe("late");
     await closing;
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
+  });
+
+  test("a handler that throws is reported: its request gets a 500, or its connection closes once the response started", async () => {
+    const reported: unknown[] = [];
+    const served = await serve({
+      handle: (request, response) => {
+        if (request.url === "/started") response.writeHead(200).write("the start");
+        throw new Error(`broken ${request.url}`);
+      },
+      port: 0,
+      boot: testBackend().boot,
+      reportError: error => { reported.push(error); }
+    });
+
+    expect((await fetch(`${url(served.port)}before`)).status).toBe(500);
+    await expect(fetch(`${url(served.port)}started`).then(response => response.text())).rejects.toThrow();
+
+    expect(reported).toEqual([new Error("broken /before"), new Error("broken /started")]);
+    await served.close();
   });
 
   test("while the server runs, a connection stays open between two requests", async () => {
@@ -651,14 +670,16 @@ describe("serve, the WebSockets", () => {
   });
 });
 
-describe("stopOnSignals", () => {
+describe("stopOnSignalsAndErrors", () => {
   const setUp = (close: () => Promise<void>) => {
     const signals = new EventEmitter();
     const exits: number[] = [];
     const reported: unknown[] = [];
-    stopOnSignals(close, { signals, exit: code => { exits.push(code); }, reportError: error => { reported.push(error); } });
+    stopOnSignalsAndErrors(close, { events: signals, exit: code => { exits.push(code); }, reportError: error => { reported.push(error); } });
     return { signals, exits, reported };
   };
+  /** What the server reports of an error that nothing handled. */
+  const unhandled = (error: unknown) => new Error("The server stops: nothing handled this error.", { cause: error });
 
   test("SIGTERM (docker stop) or SIGINT (Ctrl+C) closes the server, then ends the process with 0", async () => {
     for (const signal of ["SIGTERM", "SIGINT"]) {
@@ -704,21 +725,53 @@ describe("stopOnSignals", () => {
     await expect.poll(() => exits).toEqual([0]);
   });
 
-  test("without options: the signals of the process, process.exit, and the console", async () => {
+  test.for(["unhandledRejection", "uncaughtException"])("an error that nothing handled (%s) is reported, closes the server as a signal does, then ends the process with 1", async event => {
+    const failure = new Error("lost");
+    let closed = false;
+    const { signals, exits, reported } = setUp(async () => { closed = true; });
+    signals.emit(event, failure);
+    await expect.poll(() => exits).toEqual([1]);
+    expect([closed, reported]).toEqual([true, [unhandled(failure)]]);
+    expect((reported[0] as Error).cause).toBe(failure);
+  });
+
+  test("each error that comes while the server closes is reported, and closes nothing more: the process ends with 1, after a signal too", async () => {
+    const closing = Promise.withResolvers<void>();
+    let closes = 0;
+    const { signals, exits, reported } = setUp(() => { closes++; return closing.promise; });
+    signals.emit("SIGTERM");
+    signals.emit("unhandledRejection", "first");
+    signals.emit("uncaughtException", "second");
+    signals.emit("SIGTERM");
+    closing.resolve();
+    await expect.poll(() => exits).toEqual([1]);
+    expect([closes, reported]).toEqual([1, [unhandled("first"), unhandled("second")]]);
+  });
+
+  test("a close that fails after an error that nothing handled is reported too, and the process ends with 1", async () => {
+    const failure = new Error("stuck");
+    const { signals, exits, reported } = setUp(() => Promise.reject(failure));
+    signals.emit("unhandledRejection", "lost");
+    await expect.poll(() => exits).toEqual([1]);
+    expect(reported).toEqual([unhandled("lost"), failure]);
+  });
+
+  test("without options: the signals and the errors of the process, process.exit, and the console", async () => {
     const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const signals = new EventEmitter();
-      stopOnSignals(() => Promise.reject(new Error("stuck")), { signals });
+      stopOnSignalsAndErrors(() => Promise.reject(new Error("stuck")), { events: signals });
       signals.emit("SIGTERM");
       await expect.poll(() => exit.mock.calls).toEqual([[1]]);
       expect(error).toHaveBeenCalledWith(new Error("stuck"));
 
-      const listeners = (signal: NodeJS.Signals) => process.listeners(signal).length;
-      const before = [listeners("SIGTERM"), listeners("SIGINT")];
-      stopOnSignals(async () => {});
-      expect([listeners("SIGTERM"), listeners("SIGINT")]).toEqual([before[0] + 1, before[1] + 1]);
-      for (const signal of ["SIGTERM", "SIGINT"] as const) process.removeListener(signal, process.listeners(signal).at(-1)!);
+      const events = ["SIGTERM", "SIGINT", "unhandledRejection", "uncaughtException"] as const;
+      const listeners = (event: (typeof events)[number]) => process.listeners(event).length;
+      const before = events.map(listeners);
+      stopOnSignalsAndErrors(async () => {});
+      expect(events.map(listeners)).toEqual(before.map(count => count + 1));
+      for (const event of events) process.removeListener(event, process.listeners(event).at(-1) as never);
     } finally {
       exit.mockRestore();
       error.mockRestore();
