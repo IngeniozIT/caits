@@ -7,6 +7,12 @@ import { InvalidInputError, MalformedBodyError, MAX_BODY_SIZE, Request } from ".
 import type { RequestEvents } from "./RequestEvents.js";
 import { upgradeOf } from "./upgrades.js";
 
+/** The key of a WebSocket that a client sends: 16 bytes, in base64. */
+const WEBSOCKET_KEY = /^[+/0-9A-Za-z]{22}==$/;
+
+/** The largest pingMs and maxSize: Node runs a longer timer every millisecond, and ws reads the size as a 32-bit integer. */
+const MAX_LIMIT = 2 ** 31 - 1;
+
 /** The code of a WebSocket that closes because the server stops: its client comes back to the next one. */
 const GOING_AWAY = 1001;
 /** The code of a WebSocket that closes because the controller cannot go on: an error that it could not write, or that ends the socket. */
@@ -25,6 +31,9 @@ type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { r
  *   the messages; or those of every request of its context ("context"), after the output of the opening, the state at the start. An event
  *   of the context may come while the handler reads the state, and be in it already: `stateHolds` says so, and the socket does not write
  *   it again.
+ * - A request whose handshake is not that of a WebSocket (`Upgrade: websocket`, `Sec-WebSocket-Version: 13`, a `Sec-WebSocket-Key` of 16
+ *   bytes in base64) gets a 400 before anything runs. A `pingMs` or a `maxSize` that is not a whole number above 0, up to 2^31 - 1, is an
+ *   internal error, which is reported, before anything runs too.
  * - The socket opens at the first event that it writes, or at the output of the opening (`toOutputMessage`); a socket of the context opens
  *   at the output, the state, which it writes first. Until then, an error is a response, as a Controller gives it (`toErrorResponse`): the
  *   request of a client that may not open a socket is refused with its problem. A request that asks for no WebSocket gets a 426.
@@ -45,9 +54,9 @@ type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { r
 export abstract class SocketController<Dto extends object, Output> {
   /** The events that it writes: those of its connection, or those of its context. */
   protected readonly follows: "connection" | "context" = "connection";
-  /** How often the server pings the client, in milliseconds. */
+  /** How often the server pings the client, in milliseconds: a whole number above 0, up to 2^31 - 1. */
   protected readonly pingMs: number = 30_000;
-  /** The largest message that the client may send, in bytes: 1 MB by default, as the body of a request. */
+  /** The largest message that the client may send, in bytes: 1 MB by default, as the body of a request. A whole number above 0, up to 2^31 - 1. */
   protected readonly maxSize: number = MAX_BODY_SIZE;
 
   constructor(
@@ -123,6 +132,12 @@ export abstract class SocketController<Dto extends object, Output> {
     if (upgrade === undefined) {
       const refusal = problem(426, "upgrade-required", "Upgrade required", "This address takes a WebSocket");
       refusal.headers.set("upgrade", "websocket");
+      return refusal;
+    }
+    this.checkLimits();
+    if (!isHandshake(request)) {
+      const refusal = problem(400, "invalid-websocket-handshake", "Invalid WebSocket handshake", "A WebSocket asks with Upgrade: websocket, Sec-WebSocket-Version: 13, and a Sec-WebSocket-Key of 16 bytes in base64");
+      refusal.headers.set("sec-websocket-version", "13");
       return refusal;
     }
     let dto: Dto;
@@ -248,4 +263,17 @@ export abstract class SocketController<Dto extends object, Output> {
     // The connection is a WebSocket now: the server writes no response.
     return new Response(null);
   }
+
+  /** Refuses a pingMs or a maxSize that the server cannot keep. */
+  private checkLimits(): void {
+    for (const [name, value, unit] of [["pingMs", this.pingMs, "milliseconds"], ["maxSize", this.maxSize, "bytes"]] as const) {
+      if (!(Number.isInteger(value) && value > 0 && value <= MAX_LIMIT)) throw new Error(`${this.constructor.name}.${name} is ${value}, but it is a whole number of ${unit} above 0, up to ${MAX_LIMIT}`);
+    }
+  }
+}
+
+/** Whether a request asks for a WebSocket as the norm says: the upgrade to websocket, its version 13, and a key of 16 bytes. */
+function isHandshake({ headers }: Request): boolean {
+  const protocols = String(headers.get("upgrade")).split(",").map(protocol => protocol.trim().toLowerCase());
+  return protocols.includes("websocket") && headers.get("sec-websocket-version") === "13" && WEBSOCKET_KEY.test(String(headers.get("sec-websocket-key")));
 }

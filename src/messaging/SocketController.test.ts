@@ -113,13 +113,16 @@ function setUp(handle: Handle, type: new (...args: ConstructorParameters<typeof 
   return { request, context, sent, signals, reported, controller: new type(bus, request, context, error => reported.push(error)) };
 }
 
+/** The headers of a request that asks for a WebSocket, as a browser sends them. */
+const HANDSHAKE = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+
 /**
  * A request that asks for a WebSocket, with the client that the upgrade gives: what it receives, how the server closed the socket, and
  * what it sends. An upgrade that the server cannot make gives no socket. The client takes its time to answer a close: the connection
  * ends when it leaves.
  */
-function client(question?: string, { signal, refused = false }: { signal?: AbortSignal; refused?: boolean } = {}) {
-  const request = new globalThis.Request(`http://localhost/talk${question === undefined ? "" : `?q=${question}`}`, { signal });
+function client(question?: string, { signal, refused = false, headers = {} }: { signal?: AbortSignal; refused?: boolean; headers?: Record<string, string> } = {}) {
+  const request = new globalThis.Request(`http://localhost/talk${question === undefined ? "" : `?q=${question}`}`, { signal, headers: { ...HANDSHAKE, ...headers } });
   const state = {
     request,
     received: [] as string[],
@@ -155,6 +158,58 @@ describe("SocketController", () => {
       type: "urn:caits:problem:upgrade-required", title: "Upgrade required", status: 426, detail: "This address takes a WebSocket"
     }]);
     expect(sent).toEqual([]);
+  });
+
+  test("a request whose handshake is not that of a WebSocket gets a 400, before anything runs: Upgrade: websocket, Sec-WebSocket-Version: 13, a Sec-WebSocket-Key of 16 bytes", async () => {
+    const refused: Record<string, string>[] = [
+      { upgrade: "h2c" }, { "sec-websocket-version": "8" }, { "sec-websocket-key": "" }, { "sec-websocket-key": "c2hvcnQ=" },
+      { "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==x" }, { "sec-websocket-key": "!dGhlIHNhbXBsZSBub25jZQ==" }
+    ];
+    for (const headers of refused) {
+      const { controller, sent } = setUp(() => Promise.resolve(1));
+      const talking = client("secret", { headers });
+
+      const response = await controller.handle(talking.request);
+
+      expect([response.status, response.headers.get("sec-websocket-version"), await response.json()]).toEqual([400, "13", {
+        type: "urn:caits:problem:invalid-websocket-handshake",
+        title: "Invalid WebSocket handshake",
+        status: 400,
+        detail: "A WebSocket asks with Upgrade: websocket, Sec-WebSocket-Version: 13, and a Sec-WebSocket-Key of 16 bytes in base64"
+      }]);
+      expect([sent, talking.connection]).toEqual([[], undefined]);
+    }
+    // The upgrade names the protocol in any case, among others.
+    for (const upgrade of ["WebSocket", "foo, websocket", "websocket , foo"]) {
+      const { controller } = setUp(() => Promise.resolve(1));
+      expect((await controller.handle(client("greet", { headers: { upgrade } }).request)).status).toBe(200);
+    }
+  });
+
+  test("a pingMs or a maxSize that is not a whole number above 0, up to 2^31 - 1, is refused with an internal error, before anything runs: the error says which", async () => {
+    const cases: ["pingMs" | "maxSize", number, string][] = [
+      ["pingMs", 0, "PingSocketController.pingMs is 0, but it is a whole number of milliseconds above 0, up to 2147483647"],
+      ["pingMs", 1.5, "PingSocketController.pingMs is 1.5"],
+      ["pingMs", 2 ** 31, "PingSocketController.pingMs is 2147483648"],
+      ["maxSize", -1, "SizeSocketController.maxSize is -1, but it is a whole number of bytes above 0, up to 2147483647"],
+      ["maxSize", Number.NaN, "SizeSocketController.maxSize is NaN"]
+    ];
+    for (const [name, value, message] of cases) {
+      const type = name === "pingMs"
+        ? class PingSocketController extends PlainSocketController { protected override readonly pingMs = value; }
+        : class SizeSocketController extends PlainSocketController { protected override readonly maxSize = value; };
+      const { controller, sent, reported } = setUp(() => Promise.resolve(1), type);
+      const talking = client("greet");
+
+      expect((await controller.handle(talking.request)).status).toBe(500);
+      expect([sent, talking.connection]).toEqual([[], undefined]);
+      expect(String(reported[0])).toContain(message);
+    }
+    const largest = class LargestSocketController extends PlainSocketController {
+      protected override readonly pingMs = 2 ** 31 - 1;
+      protected override readonly maxSize = 2 ** 31 - 1;
+    };
+    expect((await setUp(() => Promise.resolve(1), largest).controller.handle(client("greet").request)).status).toBe(200);
   });
 
   test("opens the socket at the first event that it writes, then writes the events of its connection as they come, and the output: the socket stays open", async () => {

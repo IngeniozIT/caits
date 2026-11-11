@@ -508,6 +508,36 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
+  test("a response whose body fails is reported, and its connection closes", async () => {
+    const reported: unknown[] = [];
+    const served = await serve({
+      handle: answer("hello"),
+      route: async () => new Response(new ReadableStream({ start: stream => { stream.error(new Error("broken body")); } }), { status: 403 }),
+      port: 0,
+      boot: testBackend().boot,
+      reportError: error => { reported.push(error); }
+    });
+
+    expect(await rawly(served.port, HANDSHAKE)).toBe("");
+    expect(reported).toEqual([new Error("broken body")]);
+    await served.close();
+  });
+
+  test("a request for a WebSocket that a request of the web cannot hold gets a 400, which the route never sees: the server serves on", async () => {
+    const { seen, route } = echoRoute();
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+    const upgrade = HANDSHAKE.slice(HANDSHAKE.indexOf("Connection:"));
+
+    // An address without a host, a host that no address takes, a method that fetch refuses.
+    for (const start of ["GET // HTTP/1.1\r\nHost: localhost", "GET /socket HTTP/1.1\r\nHost: a b", "TRACE /socket HTTP/1.1\r\nHost: localhost"]) {
+      expect(await rawly(served.port, `${start}\r\n${upgrade}`)).toBe("HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+    }
+
+    expect(seen.requests).toEqual([]);
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+    await served.close();
+  });
+
   test("a request that is not a WebSocket gets no socket: ws answers it", async () => {
     const { seen, route } = echoRoute();
     const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
@@ -591,7 +621,7 @@ describe("serve, the WebSockets", () => {
   });
 
   test("an upgrade that comes while the server closes, on a connection that the server still has, gets a 503: the server closes the connection", async () => {
-    let respond: () => void = () => {};
+    let respond: (() => void) | undefined;
     const served = await serve({
       handle: (request, response) => { respond = () => { response.end("first"); }; },
       route: async () => new Response(null, { status: 204 }),
@@ -603,17 +633,19 @@ describe("serve, the WebSockets", () => {
     socket.on("data", chunk => { received += String(chunk); });
     const ended = new Promise(resolve => { socket.on("close", resolve); });
     socket.write("GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await expect.poll(() => respond).toBeDefined();
 
+    // The server closes as soon as close is called: the upgrade that comes then finds it closing.
     const closing = served.close();
-    await new Promise(resolve => { setTimeout(resolve, 20); });
     socket.write(HANDSHAKE);
-    await new Promise(resolve => { setTimeout(resolve, 20); });
-    respond();
+    // Node gives the server an upgrade as soon as it reads it, before the response to the request before it: the 503 closes the
+    // connection, as an upgrade would take it. The request before it ends only then. The tests wait for the 503, not for a time: a
+    // response that ended before the server read the upgrade would free the connection, which the server would close with the upgrade
+    // unread, and the client would lose what it had not read yet.
+    await expect.poll(() => received).not.toBe("");
+    respond?.();
     await ended;
 
-    // Node gives the server an upgrade as soon as it reads it, before the response to the request before it: the 503 closes the
-    // connection, as an upgrade would take it.
     expect(received).toBe("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
     await closing;
   });

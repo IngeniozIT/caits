@@ -22,7 +22,7 @@ describe("readTypeScript", () => {
     const facts = readTypeScript("src/backend/notes/infra/clock/adapter.ts", TEXT);
 
     expect(facts.imports.map((specifier, index) => [specifier, facts.lines.imports[index]])).toEqual([["#context/domain/port/clock/Clock.js", 2], ["./lazy.js", 13]]);
-    expect(facts.imported).toEqual([{ name: "Port", from: "#context/domain/port/clock/Clock.js", line: 2 }]);
+    expect(facts.imported).toEqual([{ name: "Port", original: "Port", from: "#context/domain/port/clock/Clock.js", line: 2 }]);
     expect(facts.exports.map(({ name, line }) => [name, line])).toEqual([["LIMIT", 3], ["Adapter", 5], ["default", 9]]);
     expect(facts.comments.map((comment, index) => [comment.trim(), facts.lines.comments[index]])).toEqual([["É, ñ, 😀: the lines count characters, not bytes", 1], ["eslint-disable", 4]]);
     expect(facts.classes.map(({ name, line, properties }) => [name, line, properties.map(property => [property.name, property.line])])).toEqual([["Adapter", 5, [["type", 6]]]]);
@@ -39,5 +39,23 @@ function c(d: A.B.C): void {}
 `);
 
     expect(facts.typeReferences.map((name, index) => [name, facts.lines.typeReferences[index]])).toEqual([["Request", 1], ["globalThis.Request", 2], ["Map", 2], ["Note", 2], ["A.B.C", 3]]);
+  });
+
+  test("gives the name that the module exports for each import: its own name, default, or * for the whole module", () => {
+    const facts = readTypeScript("src/backend/notes/infra/clock/adapter.ts", 'import A, { B as C, "d-e" as F } from "./x.js";\nimport * as N from "./n.js";\n');
+
+    expect(facts.imported.map(({ name, original }) => [name, original])).toEqual([["A", "default"], ["C", "B"], ["F", "d-e"], ["N", "*"]]);
+  });
+
+  test("a class that a list exports, or that the file exports by default, is exported", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", "class A {}\nclass B {}\nclass C {}\nexport { A as D };\nexport default B;\n");
+
+    expect(facts.classes.map(({ name, exported }) => [name, exported])).toEqual([["A", true], ["B", true], ["C", false]]);
+  });
+
+  test("gives what the parent of a class is, and the name that it starts from: the namespace of K.Base, or the name itself", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", "class A extends Base {}\nclass B extends K.Base {}\nclass C extends mixin(Base) {}\nclass D {}\n");
+
+    expect(facts.classes.map(({ name, extends: parent, extendsRoot }) => [name, parent, extendsRoot])).toEqual([["A", "Base", "Base"], ["B", "Base", "K"], ["C", null, "mixin"], ["D", null, null]]);
   });
 });

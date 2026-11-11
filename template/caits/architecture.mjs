@@ -170,6 +170,20 @@ const KERNEL_CONTROLLERS = /** @type {const} */ ({
   SocketController: "messaging/SocketController"
 });
 
+/**
+ * The controller of the kernel that a class extends, as the file imports it from the kernel: under its name, under another one
+ * (`import { SocketController as Socket }`), or through the namespace of its module (`Kernel.SocketController`); else null.
+ * @param {File} file
+ * @param {File["classes"][number]} declared
+ * @returns {keyof typeof KERNEL_CONTROLLERS | null}
+ */
+function kernelParentOf({ imported }, declared) {
+  const source = declared.extendsRoot === null ? undefined : imported.find(({ name }) => name === declared.extendsRoot);
+  if (!source || declared.extends === null) return null;
+  const parent = /** @type {keyof typeof KERNEL_CONTROLLERS} */ (declared.extendsRoot === declared.extends ? source.original : source.original === "*" ? declared.extends : "");
+  return Object.hasOwn(KERNEL_CONTROLLERS, parent) && kernelPathOf(source.from) === KERNEL_CONTROLLERS[parent] ? parent : null;
+}
+
 /** @type {Rule[]} */
 export const rules = [
   // Kernel: the package @ingenioz-it/caits builds the containers and the controllers
@@ -438,12 +452,13 @@ export const rules = [
   },
   {
     name: "use-cases-isolated",
-    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone. A socket controller sends the DTOs of the other use cases of its context too: a WebSocket carries the messages of several use cases, which it gives to the message bus.",
+    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone. A socket controller, a class that extends the SocketController of the kernel, sends the DTOs of the other use cases of its context too: a WebSocket carries the messages of several use cases, which it gives to the message bus.",
     on: "import",
     check: ({ file, from, to, target }) => {
       if (!from.useCase || !to.useCase || to.side !== from.side || (to.context !== from.context && to.context !== "shared")
         || (to.context === from.context && to.useCase === from.useCase)) return;
-      if (to.context === from.context && file.path.endsWith(".socket.controller.ts") && /\.dto\.(js|ts)$/.test(target)) return;
+      const socket = from.layer === "presentation" && file.classes.some(declared => declared.exported && kernelParentOf(file, declared) === "SocketController");
+      if (to.context === from.context && socket && /\.dto\.(js|ts)$/.test(target)) return;
       const context = contextFolderOf(file.path);
       const head = `The use case ${from.useCase} imports ${target}, a file of the use case ${to.useCase}${to.context === from.context ? "" : " of shared"}, but a use case imports nothing from another one: each changes, and goes, alone.`;
       if (to.context === from.context && file.path.endsWith(".controller.ts") && /\.dto\.(js|ts)$/.test(target)) {
@@ -470,13 +485,16 @@ export const rules = [
   },
   {
     name: "controller-extends-controller",
-    description: "A controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket.",
+    description: "A controller is an exported class …Controller that extends a controller of the kernel, which its file imports from the kernel, under its name or another: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket.",
     on: "file",
-    check: ({ path, classes }) => {
-      const ofKernel = (/** @type {string | null | undefined} */ parent) => typeof parent === "string" && Object.hasOwn(KERNEL_CONTROLLERS, parent);
+    check: file => {
+      const { path, classes } = file;
+      const ofKernel = (/** @type {File["classes"][number]} */ declared) => kernelParentOf(file, declared) !== null;
       if (!/^src\/backend\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.controller\.ts$/.test(path)
-        || classes.some(({ exported, name, extends: parent }) => exported && name !== null && /^\w+Controller$/.test(name) && ofKernel(parent))) return;
-      const declared = classes.find(({ name }) => name !== null && /Controller$/.test(name)) ?? classes.find(({ extends: parent }) => ofKernel(parent)) ?? classes[0];
+        || classes.some(declared => declared.exported && declared.name !== null && /^\w+Controller$/.test(declared.name) && ofKernel(declared))) return;
+      /** @type {(declared: File["classes"][number]) => boolean} */
+      const named = ({ name }) => name !== null && /Controller$/.test(name);
+      const declared = classes.find(each => each.exported && named(each)) ?? classes.find(named) ?? classes.find(ofKernel) ?? classes[0];
       const expected = declared?.name ? (/Controller$/.test(declared.name) ? declared.name : `${declared.name}Controller`) : "…Controller";
       const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.stream\.controller\.ts$/.test(path) ? "StreamController"
         : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
@@ -484,7 +502,10 @@ export const rules = [
       if (!declared) return `${fileName(path)} holds no exported class …Controller, but ${rule}`;
       const name = declared.name ?? "Its class";
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule}`);
-      if (!ofKernel(declared.extends)) return at(declared.line, `${name} extends ${declared.extends ?? "nothing"}, but ${rule}`);
+      if (declared.extends !== null && Object.hasOwn(KERNEL_CONTROLLERS, declared.extends) && !ofKernel(declared)) {
+        return at(declared.line, `${name} extends a ${declared.extends} that the file does not import from the kernel, but ${rule}`);
+      }
+      if (!ofKernel(declared)) return at(declared.line, `${name} extends ${declared.extends ?? "nothing"}, but ${rule}`);
       return at(declared.line, `${name} does not end with Controller, but ${rule}`);
     }
   },

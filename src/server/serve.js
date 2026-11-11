@@ -47,7 +47,8 @@ const OWN_HEADERS = new Set(["connection", "content-length", "transfer-encoding"
 
 /**
  * The request of the web of a request that asks for an upgrade: its address, at the origin that ORIGIN gives, as @marko/run reads it, or
- * at its host; its method, its headers, and a signal that aborts when its connection ends.
+ * at its host; its method, its headers, and a signal that aborts when its connection ends. It throws when a request of the web cannot
+ * hold it: an address without a host (`//`), a host that no address takes, a method that fetch refuses (TRACE).
  * @param {IncomingMessage} incoming
  * @param {AbortSignal} signal
  */
@@ -118,7 +119,7 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
  *   that comes meanwhile waits for the new backend. A boot that fails is reported: the server serves on, and the next reboot boots again.
  * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,
  *   and the server pings the client, which answers or is gone. The response of a route that does not accept it is written, and closes
- *   the connection.
+ *   the connection. A request that a request of the web cannot hold (an address without a host, a method that fetch refuses) gets a 400.
  * - `close` serves no new request, stops the backend (which ends its feeds and closes its sockets, then stops its timers), lets the
  *   requests that run end (after the grace, it closes their connections, and the backend waits no more), then releases what the backend
  *   built. The connection of a request that ends closes. A request that comes meanwhile on a connection that still serves another gets
@@ -148,28 +149,33 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     // A client that ends its connection is gone: the server closes its side too. What a client sends before the upgrade waits in the
     // connection, for the WebSocket.
     connection.once("end", () => { connection.destroy(); });
-    if (closing) {
-      void answer(connection, new Response(null, { status: 503 }));
-      return;
-    }
-    void reboots.then(async () => {
-      const request = requestOf(incoming, left.signal);
-      let upgraded = false;
-      /** @type {Upgrade} */
-      const upgrade = {
-        accept: wanted => {
-          upgraded = true;
-          return open(incoming, connection, head, wanted);
-        }
-      };
-      Object.defineProperty(request, UPGRADE, { value: upgrade });
-      try {
-        const response = await route(request, incoming) ?? new Response(null, { status: 404 });
-        if (!upgraded) await answer(connection, response);
-      } catch (error) {
-        reportError(error);
-        connection.destroy();
+    let upgraded = false;
+    /** @type {Upgrade} */
+    const upgrade = {
+      accept: wanted => {
+        upgraded = true;
+        return open(incoming, connection, head, wanted);
       }
+    };
+    /** The response of the route, which the server writes unless the route took the upgrade. */
+    const respond = async () => {
+      if (closing) return new Response(null, { status: 503 });
+      await reboots;
+      /** @type {Request} */
+      let request;
+      try {
+        request = requestOf(incoming, left.signal);
+      } catch {
+        // A request that no route can read: the client asks for nothing that the app answers.
+        return new Response(null, { status: 400 });
+      }
+      Object.defineProperty(request, UPGRADE, { value: upgrade });
+      return await route(request, incoming) ?? new Response(null, { status: 404 });
+    };
+    // A route that fails, or a response that the server cannot write, is reported, and its connection closes.
+    respond().then(async response => { if (!upgraded) await answer(connection, response); }).catch((/** @type {unknown} */ error) => {
+      reportError(error);
+      connection.destroy();
     });
   });
   try {

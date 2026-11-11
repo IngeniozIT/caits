@@ -16,13 +16,25 @@
  * and B), or null when it has no return type.
  * @typedef {{ name: string | null; returns: TypeName[] | null; line: number }} Method
  */
-/** @typedef {{ name: string | null; exported: boolean; extends: string | null; implements: string[]; properties: Property[]; methods: Method[]; line: number }} Class */
+/**
+ * A class: its name; whether the file exports it, where it declares it, in a list (`export { A }`) or by default; the name of its parent
+ * (`Base` for `extends Base` and `extends K.Base`) and the name that its parent starts from (`K` for `extends K.Base`, `Base` for
+ * `extends Base`), or null; the interfaces that it implements, its properties, its methods, and its line.
+ * @typedef {{
+ *   name: string | null; exported: boolean; extends: string | null; extendsRoot: string | null; implements: string[]; properties: Property[];
+ *   methods: Method[]; line: number
+ * }} Class
+ */
 /**
  * An item of `export default [ … ]`: the names that its chain calls, its text, the name that the first call takes first (`when(Event, …)`
  * takes Event), the class of each `new X(…)` in it, and its line.
  * @typedef {{ chain: string[]; source: string; subject: string | null; constructed: (string | null)[]; line: number }} Item
  */
-/** @typedef {{ name: string; from: string; line: number }} Imported a name that the file imports, the module it comes from, and its line */
+/**
+ * A name that the file imports, the name that the module exports it under (the same name, another one for `import { A as B }`, `default`
+ * for a default import, `*` for `import * as K`), the module it comes from, and its line.
+ * @typedef {{ name: string; original: string; from: string; line: number }} Imported
+ */
 /**
  * A call: the name that it calls, the name that its chain starts from (`test` for `test.skip(…)`), its arguments that are strings, and its
  * line.
@@ -81,6 +93,9 @@ const rootOf = node => {
   while (node?.type === "MemberExpression" || node?.type === "CallExpression") node = node.type === "MemberExpression" ? node.object : node.callee;
   return node?.type === "Identifier" ? node.name : null;
 };
+/** The name that the module exports for a name that the file imports: its own, default, or * for the whole module. @type {(specifier: Node) => string} */
+const originalOf = specifier => specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.type === "ImportNamespaceSpecifier" ? "*"
+  : nameOf(specifier.imported) ?? stringOf(specifier.imported) ?? specifier.local.name;
 /** The name of a type, qualified or not: `Note`, `globalThis.Request`. @type {(node: Node) => string} */
 const typeNameOf = node => node.type === "TSQualifiedName" ? `${typeNameOf(node.left)}.${typeNameOf(node.right)}` : node.name;
 /** @type {(node: Node) => string | null} */
@@ -142,6 +157,7 @@ const classOf = (node, exported, lineOf, text) => ({
   name: node.id?.name ?? null,
   exported,
   extends: nameOf(node.superClass),
+  extendsRoot: rootOf(node.superClass),
   implements: (node.implements ?? []).map((/** @type {Node} */ heritage) => nameOf(heritage.expression)).filter(Boolean),
   properties: node.body.body.filter((/** @type {Node} */ member) => member.type === "PropertyDefinition" || member.type === "ClassProperty").map((/** @type {Node} */ member) => ({
     name: keyOf(member),
@@ -197,6 +213,8 @@ export function factsOf(program, text, comments = []) {
   };
   const seenComments = new WeakSet();
   const exportedClasses = new WeakSet();
+  /** The names that the file exports in a list (`export { A }`), or by default (`export default A`): the classes of these names are exported. @type {Set<string | null>} */
+  const listed = new Set();
   const seen = new WeakSet();
   /** @type {{ node: Node; item: Item }[]} */
   const items = [];
@@ -207,7 +225,7 @@ export function factsOf(program, text, comments = []) {
       const source = stringOf(node.source);
       if (source !== null) addImport(source, node);
       if (source !== null && node.type === "ImportDeclaration") {
-        for (const specifier of node.specifiers) facts.imported.push({ name: specifier.local.name, from: source, line: lineOf(specifier) });
+        for (const specifier of node.specifiers) facts.imported.push({ name: specifier.local.name, original: originalOf(specifier), from: source, line: lineOf(specifier) });
       }
     }
     if (node.type === "TSImportType") {
@@ -221,6 +239,10 @@ export function factsOf(program, text, comments = []) {
     if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration" || node.type === "ExportAllDeclaration") {
       facts.exports.push(...exportsOf(node, lineOf));
       if (node.declaration?.type === "ClassDeclaration") exportedClasses.add(node.declaration);
+      if (node.type === "ExportNamedDeclaration" && !node.source && !node.declaration) {
+        for (const specifier of node.specifiers) listed.add(nameOf(specifier.local));
+      }
+      if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "Identifier") listed.add(node.declaration.name);
       if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "ArrayExpression") {
         facts.defaultArray = node.declaration.elements.map((/** @type {Node} */ element) => {
           /** @type {Item} */
@@ -290,5 +312,6 @@ export function factsOf(program, text, comments = []) {
   };
 
   walk(program);
+  for (const declared of facts.classes) if (declared.name !== null && listed.has(declared.name)) declared.exported = true;
   return facts;
 }

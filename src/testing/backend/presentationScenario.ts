@@ -16,6 +16,9 @@ function bodyOf(body: unknown): RequestInit {
 /** How long a test waits for the messages that it expects from a socket, in milliseconds. */
 const SOCKET_WAIT_MS = 1000;
 
+/** The headers of a request that asks for a WebSocket, as a browser sends them. */
+const HANDSHAKE: Readonly<Record<string, string>> = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+
 /** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
 type SocketClient = {
   readonly sends: string[];
@@ -49,7 +52,7 @@ export class PresentationScenario {
    * its client. `expectTheSocketToReceive` opens it; `expectTheResponseToBe` reads the response of a request that the controller refuses.
    */
   givenTheSocket(path: string, headers: Readonly<Record<string, string>> = {}): this {
-    this.givenTheRequest("GET", path, undefined, headers);
+    this.givenTheRequest("GET", path, undefined, { ...HANDSHAKE, ...headers });
     const client: SocketClient = { sends: [], received: [] };
     offerUpgrade(this.request!, {
       accept: connection => {

@@ -226,6 +226,8 @@ const backendRoute = "src/routes/_backend/api/notes/+handler.ts";
 const controller = "src/backend/notes/command/add-note/add-note.http.controller.ts";
 const backendAdapter = "src/backend/notes/infra/note-repository/in-memory-note-repository.ts";
 const frontendAdapter = "src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts";
+/** The import of the SocketController of the kernel. */
+const SOCKET = 'import { SocketController } from "@ingenioz-it/caits/messaging/SocketController";\n';
 
 /**
  * For each rule: what breaks it, and the files that do so. The project then breaks this rule in the first of these files, and no other
@@ -291,7 +293,7 @@ const cases = [
   { rule: "frontend-use-case-shape", breaks: "a use case of the frontend has a controller", files: { "src/frontend/notes/query/list-notes/list-notes.http.controller.ts": "export class ListNotesHttpController {}\n" } },
   {
     rule: "use-cases-isolated", breaks: "a controller sends the DTO of another use case",
-    files: { "src/backend/notes/query/list-notes/list-notes.http.controller.ts": 'import { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class ListNotesHttpController extends Controller { toDto() { return new AddNoteCommand(); } }\n' }
+    files: { "src/backend/notes/query/list-notes/list-notes.http.controller.ts": 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\nimport { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class ListNotesHttpController extends Controller { toDto() { return new AddNoteCommand(); } }\n' }
   },
   { rule: "handler-answers-output", breaks: "a handler answers with what is not a DTO", files: { [handler]: "export class AddNoteHandler { execute(): void {} }\n" } },
   { rule: "controller-extends-controller", breaks: "a controller does not extend the Controller of the kernel", files: { "src/backend/notes/command/add-note/add-note.http.controller.ts": "export class AddNoteHttpController {}\n" } },
@@ -722,21 +724,45 @@ const messages = [
   },
   {
     rule: "use-cases-isolated", branch: "a socket controller that sends the DTO of another use case of its context, which its messages give",
-    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesSocketController extends SocketController { toMessageDto() { return new ForgetNotesCommand(); } }\n' },
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": `${SOCKET}import { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesSocketController extends SocketController { toMessageDto() { return new ForgetNotesCommand(); } }\n` },
     expected: []
   },
   {
-    rule: "use-cases-isolated", branch: "a socket controller that imports the handler of another use case of its context",
-    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { ForgetNotesHandler } from "#context/command/forget-notes/forget-notes.handler.js";\n\nexport class FollowNotesSocketController extends SocketController { handler = ForgetNotesHandler; }\n' },
+    rule: "use-cases-isolated", branch: "a socket controller under another name, and in a file of another name: its class says what it is",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.ws.controller.ts": 'import { SocketController as Socket } from "@ingenioz-it/caits/messaging/SocketController";\nimport { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesWsController extends Socket { toMessageDto() { return new ForgetNotesCommand(); } }\n' },
+    expected: []
+  },
+  {
+    rule: "use-cases-isolated", branch: "a socket controller through the namespace of its module",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import * as Kernel from "@ingenioz-it/caits/messaging/SocketController";\nimport { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesSocketController extends Kernel.SocketController { toMessageDto() { return new ForgetNotesCommand(); } }\n' },
+    expected: []
+  },
+  {
+    rule: "use-cases-isolated", branch: "a controller of requests in a file named as a socket controller: its class says what it is",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\nimport { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesSocketController extends Controller { toDto() { return new ForgetNotesCommand(); } }\n' },
     expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.handler.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move what they share into src/backend/notes/domain/."]
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.dto.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move this controller into src/backend/notes/command/forget-notes/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give."]
+    ]
+  },
+  {
+    rule: "use-cases-isolated", branch: "a class named SocketController that the kernel does not give",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nclass SocketController {}\nexport class FollowNotesSocketController extends SocketController { toMessageDto() { return new ForgetNotesCommand(); } }\n' },
+    expected: [
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.dto.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move this controller into src/backend/notes/command/forget-notes/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give."]
+    ]
+  },
+  {
+    rule: "use-cases-isolated", branch: "a socket controller that imports the handler of another use case of its context",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": `${SOCKET}import { ForgetNotesHandler } from "#context/command/forget-notes/forget-notes.handler.js";\n\nexport class FollowNotesSocketController extends SocketController { handler = ForgetNotesHandler; }\n` },
+    expected: [
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.handler.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move what they share into src/backend/notes/domain/."]
     ]
   },
   {
     rule: "use-cases-isolated", branch: "a socket controller that sends the DTO of a use case of shared",
-    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { AnnounceCommand } from "#shared/command/announce/announce.dto.js";\n\nexport class FollowNotesSocketController extends SocketController { toMessageDto() { return new AnnounceCommand(); } }\n' },
+    files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": `${SOCKET}import { AnnounceCommand } from "#shared/command/announce/announce.dto.js";\n\nexport class FollowNotesSocketController extends SocketController { toMessageDto() { return new AnnounceCommand(); } }\n` },
     expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "The use case query/follow-notes imports src/backend/shared/command/announce/announce.dto.js, a file of the use case command/announce of shared, but a use case imports nothing from another one: each changes, and goes, alone. Move what they share into src/backend/notes/domain/."]
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "The use case query/follow-notes imports src/backend/shared/command/announce/announce.dto.js, a file of the use case command/announce of shared, but a use case imports nothing from another one: each changes, and goes, alone. Move what they share into src/backend/notes/domain/."]
     ]
   },
   { rule: "use-cases-isolated", branch: "a use case of shared", files: { [handler]: 'import "#shared/command/announce/announce.dto.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
@@ -783,6 +809,13 @@ const messages = [
       ["src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts", 1, "FollowNotesStreamController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesStreamController extends StreamController`, with StreamController from @ingenioz-it/caits/messaging/StreamController."]
     ] },
   { rule: "controller-extends-controller", branch: "a socket controller", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { SocketController } from "@ingenioz-it/caits/messaging/SocketController";\n\nexport class FollowNotesSocketController extends SocketController {}\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "a socket controller under another name", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { SocketController as Socket } from "@ingenioz-it/caits/messaging/SocketController";\n\nexport class FollowNotesSocketController extends Socket {}\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "a controller through the namespace of its module", files: { [controller]: 'import * as Kernel from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Kernel.Controller {}\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "a controller that a list exports", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nclass AddNoteHttpController extends Controller {}\nexport { AddNoteHttpController };\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "a class that extends a controller that the kernel does not give", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": "class SocketController {}\nexport class FollowNotesSocketController extends SocketController {}\n" }, expected: [
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "FollowNotesSocketController extends a SocketController that the file does not import from the kernel, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
+    ] },
+  { rule: "controller-extends-controller", branch: "a controller of another kind than the name of its file says", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { StreamController } from "@ingenioz-it/caits/messaging/StreamController";\n\nexport class FollowNotesSocketController extends StreamController {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a socket controller that extends nothing", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": "export class FollowNotesSocketController {}\n" }, expected: [
       ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "FollowNotesSocketController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
     ] },
