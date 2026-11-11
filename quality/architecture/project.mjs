@@ -24,7 +24,8 @@ import { dirname, join, posix, relative, resolve } from "node:path";
  */
 /**
  * An import of the production code: its file, where the file and its target live, the specifier, the target (a path from the root of the
- * project when the import is internal, else the specifier), and the line of the import.
+ * project when the import is internal, else the specifier), and the line of the import. A pattern of `import.meta.glob(…)` is an import
+ * of each file of the project that it matches: its specifier is the pattern, and its target the file.
  * @typedef {{ file: File; from: Location; to: Location; specifier: string; internal: boolean; target: string; line: number }} Import
  */
 /** A message, at a line of the file: the rule points at one construct (an import, a class, a call…). @typedef {{ line?: number; message: string }} Located */
@@ -43,6 +44,16 @@ import { dirname, join, posix, relative, resolve } from "node:path";
  * )} Rule
  */
 
+/** The extensions of the files of code, of TypeScript and of JavaScript: an import names a file with one of them, or without one. */
+const CODE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+/**
+ * A path, or the target of an import, without the extension of a file of code: `add-note.http.controller` for add-note.http.controller.js,
+ * .ts or no extension. TypeScript resolves an import without an extension, as Vite does.
+ * @type {(path: string) => string}
+ */
+export const withoutExtension = path => path.replace(CODE_EXTENSION, "");
+
 /** The kernel is a package: the app imports it by its name, and it holds no file of the project. */
 export const KERNEL = { name: "@ingenioz-it/caits" };
 
@@ -56,7 +67,8 @@ export const kernelPathOf = specifier => specifier.startsWith(`${KERNEL.name}/`)
  * Where a file lives: a test environment (test.di.ts), the routes of one side, the context map, a layer of a context (its di.ts is a
  * layer too), or elsewhere. The folders of a context say its layers: a use case, in command/ or query/, is of the application, but its
  * controllers ({usecase}.{name}.controller.ts) and their tests ({usecase}.{name}.presentation.test.ts), which are of the presentation;
- * the events of the frontend, in event/, are of the application.
+ * the events of the frontend, in event/, are of the application. The path may be the target of an import, with the extension of a file of
+ * code or without one: an import of add-note.http.controller is of the presentation too.
  * @param {string} path
  * @returns {Location}
  */
@@ -65,32 +77,72 @@ export function locate(path) {
   if (parts[0] !== "src") return { kind: "other" };
   if (parts[1] === "routes") return { kind: "routes", side: parts[2] === "_frontend" ? "frontend" : "backend" };
 
-  if (/^test\.di\.(js|ts)$/.test(parts[parts.length - 1])) return { kind: "test-environment" };
+  if (withoutExtension(parts[parts.length - 1]) === "test.di") return { kind: "test-environment" };
   if (parts[1] !== "backend" && parts[1] !== "frontend") return { kind: "other" };
   const [, side, context, folder] = parts;
-  if (parts.length === 4) return { kind: "layer", context, side, layer: /^context-map(\.test)?\.(js|ts)$/.test(folder) ? "map" : "di" };
+  if (parts.length === 4) return { kind: "layer", context, side, layer: /^context-map(\.test)?$/.test(withoutExtension(folder)) ? "map" : "di" };
   if ((folder === "command" || folder === "query") && parts.length === 6) {
-    const layer = /\.(controller|presentation\.test)\.(js|ts)$/.test(parts[5]) ? "presentation" : "application";
+    const layer = /\.(controller|presentation\.test)$/.test(withoutExtension(parts[5])) ? "presentation" : "application";
     return { kind: "layer", context, side, layer, useCase: `${folder}/${parts[4]}` };
   }
   return { kind: "layer", context, side, layer: ["command", "query", "event"].includes(folder) ? "application" : folder };
 }
 
-/** The domain and the application: the code that holds no technology. @type {(where: Location) => boolean} */
-export const isCore = where => where.kind === "layer" && (where.layer === "domain" || where.layer === "application");
-
 /** Tests, contracts, test environments (test.di.ts) and test/. @type {(path: string) => boolean} */
 export const isTestCode = path => /\.(test|contract)\.ts$|(^|\/)test\.di\.ts$/.test(path) || path.startsWith("test/");
 
 /**
- * The shortcuts of the imports, to the folders they lead to. #context leads to the context of the file: each context has a package.json
- * that says it. #shared leads to the backend context shared, and #frontend-shared to the frontend context shared: tsconfig.json says it
- * to TypeScript, and the kernel's plugin to Vite. #backend and #frontend lead to the sides, for the routes: the package.json of the
+ * The shortcuts of the imports that CAITS gives, to the folders they lead to. #context leads to the context of the file: each context has a
+ * package.json that says it. #shared leads to the backend context shared, and #frontend-shared to the frontend context shared: tsconfig.json
+ * says it to TypeScript, and the kernel's plugin to Vite. #backend and #frontend lead to the sides, for the routes: the package.json of the
  * project says it.
  */
 const SHORTCUTS = new Map([
   ["shared", "src/backend/shared"], ["frontend-shared", "src/frontend/shared"], ["backend", "src/backend"], ["frontend", "src/frontend"]
 ]);
+
+/** The shortcuts that the package.json of each project gives, by the root of the project: read once. @type {Map<string, Map<string, string>>} */
+const projectShortcuts = new Map();
+
+/**
+ * The shortcuts that the imports of the package.json of a project give, to the paths they lead to from its root: `#component/*` to
+ * src/routes/_frontend/component/*, `#config` to src/config.ts. A shortcut leads to a path (`"./src/…"`), or to the path of the default of
+ * its conditions (`{ "default": "./src/…" }`).
+ * @param {string} root
+ * @returns {Map<string, string>}
+ */
+export function shortcutsOf(root) {
+  const known = projectShortcuts.get(root);
+  if (known) return known;
+  const file = join(root, "package.json");
+  /** @type {unknown} */
+  const read = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const imports = /** @type {{ imports?: Record<string, unknown> }} */ (read).imports ?? {};
+  const shortcuts = new Map(Object.entries(imports).flatMap(([key, value]) => {
+    const target = typeof value === "string" ? value : /** @type {{ default?: unknown }} */ (value)?.default;
+    return key.startsWith("#") && typeof target === "string" && target.startsWith("./") ? [[key, posix.normalize(target)]] : [];
+  }));
+  projectShortcuts.set(root, shortcuts);
+  return shortcuts;
+}
+
+/**
+ * The path that a shortcut of the project leads to, or undefined: `#component/Logo.marko` leads to src/routes/_frontend/component/Logo.marko
+ * when the package.json gives `#component/*`.
+ * @param {string} specifier
+ * @param {string} root
+ * @returns {string | undefined}
+ */
+function shortcutTarget(specifier, root) {
+  for (const [key, target] of shortcutsOf(root)) {
+    if (key === specifier) return target;
+    const [start, end] = key.split("*");
+    if (end !== undefined && specifier.startsWith(start) && specifier.endsWith(end) && specifier.length >= key.length - 1) {
+      return posix.normalize(target.replace("*", specifier.slice(start.length, specifier.length - end.length)));
+    }
+  }
+  return undefined;
+}
 
 /** The folder of the tags of the components of the frontend context shared, as the marko.json of the frontend gives it. */
 const SHARED_TAGS = "shared/presentation/component";
@@ -115,7 +167,9 @@ export const contextFolderOf = path => /^src\/(backend|frontend)\/[^/]+(?=\/)/.e
 
 /**
  * An import names a package (the kernel is one), or a file of the project: its target is then the path from the root of the project.
- * So is a shortcut: `#context/domain/entity/Note.js`, in src/backend/notes, is src/backend/notes/domain/entity/Note.js.
+ * So is a shortcut: `#context/domain/entity/Note.js`, in src/backend/notes, is src/backend/notes/domain/entity/Note.js; a shortcut of the
+ * package.json of the project leads where it says. A shortcut that leads nowhere (#context/ out of a context, or a shortcut that nothing
+ * gives) is no file of the project: the rule imports-by-shortcut refuses it.
  * So is a path from the root of the project (`/src/…`): Vite reads it, and the reading of a stylesheet gives one for a load path.
  * @param {string} from the path of the file that imports, from the root of the project
  * @param {string} specifier
@@ -126,6 +180,8 @@ export function resolveImport(from, specifier, root) {
   const [, shortcut, rest] = /^#([^/]+)\/(.*)$/.exec(specifier) ?? [];
   const folder = shortcut === "context" ? contextFolderOf(from) : SHORTCUTS.get(shortcut);
   if (folder) return { internal: true, target: posix.normalize(`${folder}/${rest}`) };
+  const own = specifier.startsWith("#") && shortcut !== "context" ? shortcutTarget(specifier, root) : undefined;
+  if (own) return { internal: true, target: own };
   if (specifier.startsWith("/")) return { internal: true, target: posix.normalize(specifier.slice(1)) };
   if (!specifier.startsWith(".")) return { internal: false, target: specifier };
   const absolute = resolve(root, dirname(from), specifier);
@@ -136,7 +192,7 @@ export function resolveImport(from, specifier, root) {
 export const importedModules = (file, root) => file.imports
   .map(specifier => resolveImport(file.path, specifier, root))
   .filter(({ internal }) => internal)
-  .map(({ target }) => target.replace(/\.(js|ts)$/, ""));
+  .map(({ target }) => withoutExtension(target));
 
 /** A class that a file names: its name, and its module (the file of the project without its extension, or the specifier of a package). @typedef {{ name: string; module: string }} Named */
 /**
@@ -157,7 +213,7 @@ export function linesOf(file, root) {
     const imported = file.imported.find(entry => entry.name === name);
     if (!name || !imported) return null;
     const { internal, target } = resolveImport(file.path, imported.from, root);
-    return { name, module: internal ? target.replace(/\.(js|ts)$/, "") : target };
+    return { name, module: internal ? withoutExtension(target) : target };
   };
   return (file.defaultArray ?? [])
     .filter(({ chain }) => chain.length === 1 && (chain[0] === "when" || chain[0] === "share"))
@@ -174,9 +230,6 @@ export function linesOf(file, root) {
 export const isPackage = (specifier, ...names) => names.some(name => specifier === name || specifier.startsWith(`${name}/`));
 /** @type {(specifier: string) => boolean} */
 export const isMarko = specifier => isPackage(specifier, "marko", "@marko/run", "@marko/vite") || specifier.endsWith(".marko");
-/** @type {(specifier: string) => boolean} */
-export const isNode = specifier => specifier.startsWith("node:");
-
 /**
  * A port, or its contract: {context}/domain/port/{folder}/{Port}.ts or {Port}.contract.ts. Its module is its path without the extension.
  * @param {string} path
@@ -204,8 +257,6 @@ export function adapterOf(path, paths) {
   return { folder, test: name.endsWith(".test.ts"), portModule: port?.module ?? null };
 }
 
-/** The contexts whose frontend a file takes: `frontendOf($global, "notes")` takes the frontend of notes. @type {(file: File) => string[]} */
-export const frontendsOf = file => frontendCallsOf(file).map(({ context }) => context);
 /** Each call of a file that takes a frontend: its context, and its line. @type {(file: File) => { context: string; line: number }[]} */
 export const frontendCallsOf = file => file.calls.flatMap(({ name, args: [, context], line }) => name === "frontendOf" && typeof context === "string" ? [{ context, line }] : []);
 
@@ -226,8 +277,8 @@ export const isListed = (specifier, list) => list.some(entry => entry.endsWith("
 
 /** @type {(name: string) => string} */
 export const kebab = name => name.replace(/(?<!^)([A-Z])/g, "-$1").toLowerCase();
-/** @type {(kebab: string) => string} */
-export const pascal = kebab => kebab.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join("");
+/** A name in PascalCase, from kebab-case, camelCase, snake_case or dots: message-board and messageBoard give MessageBoard. @type {(name: string) => string} */
+export const pascal = name => name.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join("");
 
 /**
  * The type of a frontend event, which the store reads: the context, then the name of the event without the context, in kebab-case.

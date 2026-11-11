@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   adapterOf, contextFolderOf, frontendCallsOf, givesSharedTags, importedModules, isListed, isMarko, isPackage, isTestCode, kebab, kernelPathOf,
-  LISTS, linesOf, locate, portOf, resolveImport, typeOfEvent
+  LISTS, linesOf, locate, pascal, portOf, resolveImport, typeOfEvent, withoutExtension
 } from "@ingenioz-it/caits/quality/architecture";
 
 /** @import { File, Located, Location, Rule } from "@ingenioz-it/caits/quality/architecture" */
@@ -12,7 +12,8 @@ import {
  * the check gives nothing when the rule holds, else what is wrong and how to fix it, as a message or a list of messages. A message is a
  * text, or `{ line, message }` when the rule points at one construct of the file (an import, an export, a class, a call…).
  * - on "import": each import of the production code, as { file, from, to, specifier, internal, target, line } (from and to: see locate),
- *   with the project. The message of an import is at its line. The rules on imports do not overlap: an import breaks two of them only
+ *   with the project: a pattern of import.meta.glob is an import of each file that it matches, and breaks a rule once; a <style> block of a
+ *   template imports what it loads. The message of an import is at its line. The rules on imports do not overlap: an import breaks two of them only
  *   when it has two problems.
  * - on "file": each file, with the project ({ root, files, paths, packages }); `production: true` leaves the test code aside.
  * - on "project": the project once; the check gives a list of { file, line?, message }.
@@ -23,10 +24,8 @@ import {
 const fileName = path => path.slice(path.lastIndexOf("/") + 1);
 /** The folder of a file. @type {(path: string) => string} */
 const folderOf = path => path.slice(0, path.lastIndexOf("/"));
-/** A name in PascalCase, from kebab-case, camelCase, snake_case or dots: message-board and messageBoard give MessageBoard. @type {(name: string) => string} */
-const pascalOf = name => name.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join("");
 /** A name in camelCase: messages gives messages, user-profiles gives userProfiles. @type {(name: string) => string} */
-const camelOf = name => pascalOf(name).replace(/^./, first => first.toLowerCase());
+const camelOf = name => pascal(name).replace(/^./, first => first.toLowerCase());
 /** Names in a sentence: a, b and c. @type {(items: string[], last?: string) => string} */
 const listOf = (items, last = "and") => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
 /** A message at a line of the file. @type {(line: number, message: string) => Located} */
@@ -37,16 +36,18 @@ const kindOf = kind => ({ interface: "an interface", type: "a type", function: "
 const subjectOf = layer => layer === "di" ? "This di.ts" : layer === "map" ? "The context map" : `The ${layer}`;
 /** A layer that gets something, in a sentence: the domain, di.ts, the context map. @type {(layer: string) => string} */
 const objectOf = layer => layer === "di" ? "di.ts" : layer === "map" ? "the context map" : `the ${layer}`;
+/** Whether a path, or the target of an import, is the file of the DTOs of a use case: its .dto.ts, with or without the extension. @type {(target: string) => boolean} */
+const isDto = target => /\.dto$/.test(withoutExtension(target));
 /** What a file of the project is, in a sentence, from its path: a handler, a view, an adapter… @type {(target: string) => string} */
 const fileKindOf = target =>
-  /\.handler\.(js|ts)$/.test(target) ? "a handler"
-  : /\.controller\.(js|ts)$/.test(target) ? "a controller"
-  : /\.dto\.(js|ts)$/.test(target) ? "an input DTO"
+  /\.handler$/.test(withoutExtension(target)) ? "a handler"
+  : /\.controller$/.test(withoutExtension(target)) ? "a controller"
+  : isDto(target) ? "an input DTO"
   : /\/presentation\/view\//.test(target) ? "a view"
   : /\/presentation\/component\//.test(target) ? "a component"
   : /\/presentation\/store\//.test(target) ? "the store"
   : /\/infra\//.test(target) ? "an adapter"
-  : /\/(test\.)?di\.(js|ts)$/.test(target) ? "a di.ts"
+  : /\/(test\.)?di$/.test(withoutExtension(target)) ? "a di.ts"
   : `a file of ${objectOf(locate(target).layer ?? "project")}`;
 /**
  * An import from a layer of a context to a layer of its context, or of the context shared of its side: the rules on the layers read it.
@@ -74,14 +75,14 @@ const portOfAdapter = (target, { paths, files }) => {
  * @type {(file: File, module: string, root: string) => Set<string>}
  */
 const namesFrom = (file, module, root) => new Set(file.imported
-  .filter(({ from }) => resolveImport(file.path, from, root).target.replace(/\.(js|ts)$/, "") === module).map(({ name }) => name));
+  .filter(({ from }) => withoutExtension(resolveImport(file.path, from, root).target) === module).map(({ name }) => name));
 /**
  * The port folder of the domain that a class implements, through the module that the file imports its interface from.
  * @type {(file: File, root: string) => { implementer: string; name: string; folder: string } | undefined}
  */
 const implementedPortOf = (file, root) => file.classes.flatMap(declared => declared.implements.flatMap(name => {
   const from = file.imported.find(imported => imported.name === name)?.from;
-  const port = from === undefined ? null : portOf(`${resolveImport(file.path, from, root).target.replace(/\.(js|ts)$/, "")}.ts`);
+  const port = from === undefined ? null : portOf(`${withoutExtension(resolveImport(file.path, from, root).target)}.ts`);
   return port && !port.contract ? [{ implementer: declared.name ?? "Its class", name, folder: port.folder }] : [];
 }))[0];
 /**
@@ -155,7 +156,7 @@ function listedPackages(layer) {
     on: "import",
     check: ({ from, specifier, internal }, { packages }) => {
       const list = packages[key];
-      if (internal || from.kind !== "layer" || from.layer !== layer || !list || isListed(specifier, list)) return;
+      if (internal || specifier.startsWith("#") || from.kind !== "layer" || from.layer !== layer || !list || isListed(specifier, list)) return;
       const where = layer === "presentation" || layer === "infra" ? `the ${layer}` : key;
       return `${subject} imports ${specifier}, ${specifier.startsWith("node:") ? "a Node API" : "a package"} that quality/imports.mjs does not list for ${objectOf(layer)}. Add it to ${where} in quality/imports.mjs, or move the code that needs it to a layer whose list holds it.`;
     }
@@ -237,7 +238,7 @@ export const rules = [
       const test = name.endsWith(".test.ts");
       const contract = name.endsWith(".contract.ts");
       // A port is named after its folder, when the folder has the name of a port.
-      const base = kind === "port" && parts.length === 3 && /^[a-z0-9-]+$/.test(parts[1]) ? pascalOf(parts[1]) : pascalOf(name.replace(/(\.test|\.contract)?\.[^.]+$/, ""));
+      const base = kind === "port" && parts.length === 3 && /^[a-z0-9-]+$/.test(parts[1]) ? pascal(parts[1]) : pascal(name.replace(/(\.test|\.contract)?\.[^.]+$/, ""));
       if (kind === "port" && parts.length === 2) {
         return `${name} is in port/, but a port lives in a folder of its own, port/{port}/{Port}.ts. Move it to ${context}/domain/port/${kebab(base)}/${name}.`;
       }
@@ -378,7 +379,7 @@ export const rules = [
     /** @this {{ kernel: Record<string, string> }} */
     check({ file, from, specifier, internal }, { packages }) {
       const list = packages.domain;
-      if (internal || from.layer !== "domain" || !list || isListed(specifier, list)) return;
+      if (internal || specifier.startsWith("#") || from.layer !== "domain" || !list || isListed(specifier, list)) return;
       const kernel = kernelPathOf(specifier);
       if (kernel !== null) return `The domain layer imports ${specifier}, a module of the kernel that quality/imports.mjs does not list for the domain. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
       return `The domain layer imports ${specifier}, ${specifier.startsWith("node:") ? "a Node API" : "a package"} that quality/imports.mjs does not list for the domain. Declare what it needs as a port in ${contextFolderOf(file.path)}/domain/port/, and implement it in the infra; or, to use ${specifier} in the domain anyway, add it to the domain in quality/imports.mjs.`;
@@ -397,7 +398,7 @@ export const rules = [
     /** @this {{ kernel: Record<string, string> }} */
     check({ file, from, specifier, internal }, { packages }) {
       const list = packages.application;
-      if (internal || from.layer !== "application" || !list || isListed(specifier, list)) return;
+      if (internal || specifier.startsWith("#") || from.layer !== "application" || !list || isListed(specifier, list)) return;
       const kernel = kernelPathOf(specifier);
       if (kernel !== null) return `The application layer imports ${specifier}, a module of the kernel that quality/imports.mjs does not list for the application. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
       const context = contextFolderOf(file.path);
@@ -416,7 +417,7 @@ export const rules = [
       const kind = /\/domain\/(entity|value-object)\/(?:.+\/)?\w+\.ts$/.exec(file.path)?.[1];
       if (from.layer !== "domain" || !kind || !/\/domain\/port\//.test(target)) return;
       const name = file.classes.find(({ exported }) => exported)?.name ?? fileName(file.path).replace(/\.ts$/, "");
-      const port = file.imported.find(({ from: source }) => source === specifier)?.name ?? fileName(target).replace(/\.(js|ts)$/, "");
+      const port = file.imported.find(({ from: source }) => source === specifier)?.name ?? withoutExtension(fileName(target));
       return `The ${kind === "entity" ? "entity" : "value object"} ${name} imports the port ${port} (${target}), but an entity or a value object holds business rules, and never talks to a port. Let the handler call ${port}, and give ${name} the values it needs.`;
     }
   },
@@ -458,10 +459,10 @@ export const rules = [
       if (!from.useCase || !to.useCase || to.side !== from.side || (to.context !== from.context && to.context !== "shared")
         || (to.context === from.context && to.useCase === from.useCase)) return;
       const socket = from.layer === "presentation" && file.classes.some(declared => declared.exported && kernelParentOf(file, declared) === "SocketController");
-      if (to.context === from.context && socket && /\.dto\.(js|ts)$/.test(target)) return;
+      if (to.context === from.context && socket && isDto(target)) return;
       const context = contextFolderOf(file.path);
       const head = `The use case ${from.useCase} imports ${target}, a file of the use case ${to.useCase}${to.context === from.context ? "" : " of shared"}, but a use case imports nothing from another one: each changes, and goes, alone.`;
-      if (to.context === from.context && file.path.endsWith(".controller.ts") && /\.dto\.(js|ts)$/.test(target)) {
+      if (to.context === from.context && from.layer === "presentation" && isDto(target)) {
         return `${head} Move this controller into ${context}/${to.useCase}/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give.`;
       }
       return `${head} Move what they share into ${context}/domain/.`;
@@ -478,7 +479,7 @@ export const rules = [
       const execute = classes.flatMap(({ name, methods }) => methods.filter(method => method.name === "execute").map(method => ({ ...method, label: name === null ? "Its execute" : `${name}.execute` })))[0];
       if (!execute) return `${fileName(path)} has no execute, but ${rule}`;
       if (!execute.returns) return at(execute.line, `${execute.label} has no return type, but ${rule}`);
-      const dtos = new Set(imported.filter(({ from }) => /\.dto\.(js|ts)$/.test(from)).map(({ name }) => name));
+      const dtos = new Set(imported.filter(({ from }) => isDto(from)).map(({ name }) => name));
       const others = execute.returns.filter(({ name }) => name === null || !dtos.has(name)).map(({ text }) => `\`${text}\``);
       if (others.length > 0) return at(execute.line, `${execute.label} answers with ${listOf(others)}, ${others.length > 1 ? "which are not DTOs" : "which is not a DTO"} of its use case, but ${rule}`);
     }
@@ -533,7 +534,7 @@ export const rules = [
     check: ({ path }) => {
       const [, context, rest] = /^(src\/frontend\/[^/]+)\/event\/(.+)$/.exec(path) ?? [];
       if (!rest || /^[A-Z]\w*\.ts$/.test(rest)) return;
-      return `${rest} is not an event file: the events of a frontend context are in event/, one file per event, at its root. Move it to ${context}/event/${pascalOf(fileName(rest).replace(/\.[^.]+$/, ""))}.ts.`;
+      return `${rest} is not an event file: the events of a frontend context are in event/, one file per event, at its root. Move it to ${context}/event/${pascal(fileName(rest).replace(/\.[^.]+$/, ""))}.ts.`;
     }
   },
   {
@@ -587,10 +588,10 @@ export const rules = [
       const [, context, name, rest] = /^(src\/frontend\/([^/]+))\/presentation\/(.+)$/.exec(path) ?? [];
       if (!rest || /^((view|component)\/[a-z0-9-]+\/[^/]+|store\/[a-z]\w*Store\.ts|[A-Z]\w*Frontend\.ts)$/.test(rest)) return;
       const file = fileName(path);
-      const frontend = `${pascalOf(name)}Frontend.ts`;
+      const frontend = `${pascal(name)}Frontend.ts`;
       const parts = rest.split("/");
       if (parts.length === 1) {
-        const module = path.replace(/\.(js|ts)$/, "");
+        const module = withoutExtension(path);
         const views = [...new Set(files.filter(other => importedModules(other, root).includes(module))
           .flatMap(other => /\/presentation\/view\/([a-z0-9-]+)\//.exec(other.path)?.[1] ?? []))];
         return `${file} is at the root of the presentation, which holds only ${frontend} besides view/, component/ and store/. Move it into the folder of the view that uses it${views.length === 1 ? `, view/${views[0]}/` : ""}, or into a component of component/ if several views share it.`;
@@ -598,10 +599,10 @@ export const rules = [
       const [folder] = parts;
       if (folder === "store") return `${file} is in store/, but the store of the context is store/${camelOf(name)}Store.ts. Rename it ${camelOf(name)}Store.ts, or move its code into the store.`;
       if ((folder === "view" || folder === "component") && parts.length === 2) {
-        return `${file} is in ${folder}/ but in no folder of a ${folder}: ${folder}/ holds one folder each. Move it to ${folder}/${kebab(pascalOf(file.replace(/\..*$/, "")))}/${file}.`;
+        return `${file} is in ${folder}/ but in no folder of a ${folder}: ${folder}/ holds one folder each. Move it to ${folder}/${kebab(pascal(file.replace(/\..*$/, "")))}/${file}.`;
       }
       if (folder === "view" || folder === "component") {
-        return `${rest} is not in a folder of a ${folder}: ${folder}/ holds one folder per ${folder}, named in kebab-case. Move it to ${context}/presentation/${folder}/${kebab(pascalOf(parts[1]))}/${file}.`;
+        return `${rest} is not in a folder of a ${folder}: ${folder}/ holds one folder per ${folder}, named in kebab-case. Move it to ${context}/presentation/${folder}/${kebab(pascal(parts[1]))}/${file}.`;
       }
       return `${rest} is in presentation/${parts.slice(0, -1).join("/")}/, but the presentation holds only view/, component/, store/ and ${frontend}, and the pages live in src/routes/_frontend/. Move a page to src/routes/_frontend/, and the rest into a view or a component.`;
     }
@@ -656,7 +657,7 @@ export const rules = [
           : [])[0];
         if (event) return [at(lines.objectTypes[index], `${head} Build it with \`new ${event.name}(…)\`, from ${event.path}.`)];
         const [context, name] = type.split(".");
-        const guess = `${pascalOf(context)}${pascalOf(name)}`;
+        const guess = `${pascal(context)}${pascal(name)}`;
         return [at(lines.objectTypes[index], `${head} Write the class ${guess}, with \`readonly type = "${type}" as const\`, in a file of its own in src/frontend/${context}/event/, and build the event with \`new ${guess}(…)\`.`)];
       });
     }
@@ -809,9 +810,17 @@ export const rules = [
 
   {
     name: "sides-hold-contexts",
-    description: "src/backend and src/frontend hold only the contexts: a context map goes in its context. src/backend holds the integration tests of the whole backend too (*.integration.test.ts).",
+    description: "src holds only src/backend, src/frontend and src/routes: no rule knows a file elsewhere. src/backend and src/frontend hold only the contexts: a context map goes in its context. src/backend holds the integration tests of the whole backend too (*.integration.test.ts).",
     on: "file",
     check: ({ path }, { paths }) => {
+      if (path.startsWith("src/") && !/^src\/(backend|frontend|routes)\//.test(path)) {
+        const head = `${path} is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere.`;
+        if (path.endsWith(".marko")) {
+          return `${head} A template that the views of several contexts place is a component of src/frontend/shared/presentation/component/, which they place by its tag; one that only the pages place goes in src/routes/_frontend/component/.`;
+        }
+        const contexts = [...new Set([...paths].flatMap(other => /^src\/(backend|frontend)\/[^/]+\//.exec(other)?.[0] ?? []))].sort();
+        return `${head} Move it into the context that it belongs to${contexts.length > 0 ? `, such as ${contexts.join(" or ")}` : ""}.`;
+      }
       const [, side, inside] = /^src\/(backend|frontend)\/([^/]+)$/.exec(path) ?? [];
       if (!side || (side === "backend" && /^[\w.-]+\.integration\.test\.ts$/.test(inside))) return;
       const integration = side === "backend" ? ", and the integration tests of the whole backend (*.integration.test.ts)" : "";
@@ -848,14 +857,14 @@ export const rules = [
       const [, side, context] = /^src\/(backend|frontend)\/([^/]+)\/context-map\.ts$/.exec(file.path) ?? [];
       if (!side || to.kind !== "layer" || to.side !== side || (to.context !== context && to.context !== "shared")) return;
       const reads = side === "backend"
-        ? to.layer === "domain" || (to.context === context && /^src\/backend\/[^/]+\/(command|query)\/[^/]+\/[^/.]+\.dto\.(js|ts)$/.test(target))
+        ? to.layer === "domain" || (to.context === context && /^src\/backend\/[^/]+\/(command|query)\/[^/]+\/[^/.]+\.dto$/.test(withoutExtension(target)))
         : to.layer === "domain" || /^src\/frontend\/[^/]+\/event\//.test(target);
       if (reads) return;
       if (side === "frontend") {
         return `The context map imports ${target}, ${fileKindOf(target)}, but a context map of the frontend only translates: it imports events and the values of the domain. Give an event of ${context} from the line instead: the store and the handlers hear it.`;
       }
       const head = `The context map imports ${target}, ${fileKindOf(target)}, but a context map only translates: it imports events, the input DTOs of its context, and the values of the domain.`;
-      if (to.context === context && to.useCase && /\.(handler|controller)\.(js|ts)$/.test(target)) {
+      if (to.context === context && to.useCase && /\.(handler|controller)$/.test(withoutExtension(target))) {
         return `${head} Import the input DTO from src/backend/${context}/${to.useCase}/${to.useCase.split("/")[1]}.dto.js instead, and give it from the line: the kernel sends it to the handler.`;
       }
       return `${head} Remove the import, and give an event or an input DTO from the line.`;
@@ -1045,11 +1054,18 @@ export const rules = [
   },
   {
     name: "imports-by-shortcut",
-    description: "In src, an import does not go up a folder (../). A context imports its own files with #context/, and the context shared of its side with #shared/ in the backend, #frontend-shared/ in the frontend; a route imports the contexts with #backend/ and #frontend/. Thus an import does not change when its file moves. A stylesheet loads only the files of its folder: Sass reads # as the start of a fragment, and a view reads the values of the theme as CSS variables.",
+    description: "In src, an import does not go up a folder (../). A context imports its own files with #context/, and the context shared of its side with #shared/ in the backend, #frontend-shared/ in the frontend; a route imports the contexts with #backend/ and #frontend/. Thus an import does not change when its file moves. An import that starts with # takes one of these shortcuts, or one that the imports of the package.json of the project give: the rules know the file that it imports. A stylesheet, or a <style> block of a template, loads only the files of its folder: Sass reads # as the start of a fragment, and a view reads the values of the theme as CSS variables.",
     on: "file",
-    check: ({ path, imports, lines }, { root }) => path.startsWith("src/") && imports.flatMap((specifier, index) => {
+    check: ({ path, imports, stylesheetImports, lines }, { root }) => path.startsWith("src/") && imports.flatMap((specifier, index) => {
+      const stylesheet = stylesheetImports.includes(specifier);
+      if (specifier.startsWith("#") && !stylesheet && !resolveImport(path, specifier, root).internal) {
+        const shortcut = /^#[^/]*\/?/.exec(specifier)?.[0];
+        return [at(lines.imports[index], shortcut === "#context/"
+          ? `This file imports ${specifier}, but #context/ leads to the context of its file, and this file is in no context, so no rule knows the file that it imports. Use #backend/ or #frontend/ in a route.`
+          : `This file imports ${specifier} by the shortcut ${shortcut}, which neither CAITS nor the imports of package.json give, so no rule knows the file that it imports. Use #context/, #shared/ or #frontend-shared/ in a context, #backend/ or #frontend/ in a route, or give ${shortcut} in the imports of package.json.`)];
+      }
       if (!specifier.split("/").includes("..")) return [];
-      if (path.endsWith(".scss")) {
+      if (stylesheet) {
         return [at(lines.imports[index], `This stylesheet loads ${specifier}, which goes up a folder, but a stylesheet loads only the files of its folder: Sass reads # as the start of a fragment. Read the values of the theme as CSS variables instead.`)];
       }
       const shortcut = shortcutOf(path, resolveImport(path, specifier, root).target);
@@ -1118,7 +1134,7 @@ export const rules = [
     check: ({ file, from, to, target }) => {
       if (!withinContext(from, to) || from.layer !== "domain" || to.layer !== "application") return;
       const head = `The domain layer must not import the application layer (${target}): the use cases depend on the domain, not the other way.`;
-      return /\.dto\.(js|ts)$/.test(target)
+      return isDto(target)
         ? `${head} Let the handler read the DTO, and give ${fileName(file.path).replace(/\.[^.]+$/, "")} the values it needs.`
         : `${head} Move what the domain needs into ${contextFolderOf(file.path)}/domain/.`;
     }
@@ -1214,9 +1230,9 @@ export const rules = [
     name: "contexts-without-routes",
     description: "A context does not import the routes. The routes use the contexts, not the opposite.",
     on: "import",
-    check: ({ file, from, to, target }, { paths }) => {
+    check: ({ file, from, to, specifier, target }, { paths }) => {
       if (from.kind !== "layer" || to.kind !== "routes") return;
-      return file.path.endsWith(".scss")
+      return file.stylesheetImports.includes(specifier)
         ? `This stylesheet loads ${stylesheetOf(target, paths)}, a stylesheet of the routes, but the routes use the contexts, never the other way. Read the values of the theme as CSS variables instead.`
         : `The context ${from.context} imports ${target}, a route, but the routes use the contexts, never the other way. Move what it needs into ${contextFolderOf(file.path)}.`;
     }
@@ -1354,9 +1370,16 @@ export const rules = [
       ["only", "keeps the other tests from running"], ["fails", "lets the test pass when it fails"], ["fail", "lets the test pass when it fails"]
     ]),
     testFunctions: new Set(["test", "it", "describe", "suite"]),
-    /** @this {{ comments: RegExp; fixes: [RegExp, string][]; skips: Map<string, string>; testFunctions: Set<string> }} */
+    /** The files of code that are not .ts files: the coverage and the mutation tests read only the .ts files of src. */
+    unread: /\.(?:[cm]?js|[cm]ts|[jt]sx)$/,
+    /** @this {{ comments: RegExp; fixes: [RegExp, string][]; skips: Map<string, string>; testFunctions: Set<string>; unread: RegExp }} */
     check(file) {
+      const name = fileName(file.path);
+      const markup = /\.[jt]sx$/.test(name) ? ", and write its markup in a Marko template" : "";
       return [
+        ...file.path.startsWith("src/") && this.unread.test(name)
+          ? [`${name} is a file of code that is not a .ts file, so the coverage and the mutation tests do not read it: they read the .ts files of src. Rename it ${withoutExtension(name)}.ts${markup}.`]
+          : [],
         ...file.comments.flatMap((comment, index) => this.comments.test(comment) ? [at(file.lines.comments[index],
           `This comment turns off a check, \`${comment.trim()}\`, so the exception hides in the code. ${this.fixes.find(([start]) => start.test(comment))?.[1] ?? this.fixes[0][1]}`)] : []),
         ...file.calls.flatMap(({ name, root, line }) => name === null || root === null || name === root || !this.skips.has(name) || !this.testFunctions.has(root) ? [] : [at(line,

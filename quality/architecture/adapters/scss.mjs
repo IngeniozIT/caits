@@ -11,8 +11,8 @@ const QUOTED = /^\s*(["'])(.+)\1\s*$/;
 export const STYLE_FOLDER = "src/routes/_frontend/style";
 
 /**
- * Reads a stylesheet (SCSS): the files that it loads with `@use`, `@forward` and `@import`, in the order of their lines, and its comments.
- * The comments load nothing.
+ * Reads a stylesheet (SCSS, or CSS): the files that it loads with `@use`, `@forward` and `@import`, in the order of their lines, and its
+ * comments. The comments load nothing. Each import is an import of a stylesheet.
  * Sass looks for a path first next to the file, then in its load path, then in the packages. Thus a path that leads to a file next to
  * the stylesheet (`theme` for _theme.scss) becomes relative (`./theme`); a path that leads to a file of the load path becomes a path
  * from the root of the project (`/src/routes/_frontend/style/values`); the others stay names of packages, as `sass:math` does.
@@ -50,7 +50,8 @@ export function readScss(path, text, paths) {
     return isIn(STYLE_FOLDER, specifier, paths) ? `/${posix.join(STYLE_FOLDER, specifier)}` : specifier;
   });
   return {
-    imports, imported: [], exports: [], defaultArray: null, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [], tags: [], comments,
+    imports, imported: [], exports: [], defaultArray: null, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [], tags: [],
+    globs: [], stylesheetImports: [...imports], comments,
     lines: { imports: found.map(({ line }) => line), constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: commentLines }
   };
 }

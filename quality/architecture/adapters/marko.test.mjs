@@ -45,4 +45,24 @@ describe("readMarko", () => {
 
     expect(readMarko(file, "<badge/>\n<unknown-element/>\n", root).imports).toEqual([]);
   });
+
+  test("a <style> block is a stylesheet: what it loads are imports, at their line, which the stylesheet imports give too", () => {
+    const file = join(root, "src/frontend/notes/presentation/view/notes-block/NotesBlock.marko");
+    const paths = new Set(["src/routes/_frontend/style/_values.scss", "src/frontend/notes/presentation/view/notes-block/_theme.scss"]);
+    const text = 'import "./NotesBlock.scss";\n<style>\n  @import "./reset.css";\n</style>\n<style.scss>\n  @use "values";\n  // @use "hidden";\n  @use "theme";\n</style>\n<p>Notes</p>\n';
+    const { imports, stylesheetImports, comments, lines } = readMarko(file, text, root, paths);
+
+    expect(imports.map((specifier, index) => [specifier, lines.imports[index]]))
+      .toEqual([["./NotesBlock.scss", 1], ["./reset.css", 3], ["/src/routes/_frontend/style/values", 6], ["./theme", 8]]);
+    expect(stylesheetImports).toEqual(["./reset.css", "/src/routes/_frontend/style/values", "./theme"]);
+    expect(comments.map((comment, index) => [comment, lines.comments[index]])).toEqual([[' @use "hidden";', 7]]);
+  });
+
+  test("an import.meta.glob of a template imports its patterns", () => {
+    const file = join(root, "src/frontend/notes/presentation/view/notes-block/NotesBlock.marko");
+    const { imports, globs } = readMarko(file, 'static const stores = import.meta.glob("/src/frontend/*/presentation/store/*.ts");\n<p>Notes</p>\n', root);
+
+    expect(imports).toEqual(["/src/frontend/*/presentation/store/*.ts"]);
+    expect(globs).toEqual([{ pattern: "/src/frontend/*/presentation/store/*.ts", ignore: [] }]);
+  });
 });

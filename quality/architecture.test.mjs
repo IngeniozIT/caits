@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
-import { checkArchitecture } from "./architecture.mjs";
+import { checkArchitecture, sourcesOf } from "./architecture.mjs";
 import { rules } from "../template/caits/architecture.mjs";
 import { allowed } from "../template/caits/imports.mjs";
 
@@ -15,6 +15,9 @@ export interface Input { label: Label }
 
 <strong>\${input.label.text}</strong>
 `;
+
+/** A template of a folder of tags at the root of src, which Marko finds from each template of src: it reaches another context, and the backend. */
+const EVIL = 'import usersStore from "#frontend/users/presentation/store/usersStore.js";\nimport "#backend/notes/infra/note-repository/in-memory-note-repository.js";\n\n<p>Evil</p>\n';
 
 /** A folder with these files on the disk, which the tests remove at their end. */
 function folderWith(/** @type {Record<string, string>} */ files) {
@@ -32,7 +35,8 @@ function folderWith(/** @type {Record<string, string>} */ files) {
  */
 const ROOT = folderWith({
   "src/frontend/marko.json": '{ "tags-dir": "./shared/presentation/component" }\n',
-  "src/frontend/shared/presentation/component/badge/index.marko": BADGE
+  "src/frontend/shared/presentation/component/badge/index.marko": BADGE,
+  "src/tags/evil.marko": EVIL
 });
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
@@ -790,6 +794,7 @@ const messages = [
     expected: []
   },
   { rule: "handler-answers-output", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler { execute(): void {} }\n" }, expected: [] },
+  { rule: "handler-answers-output", branch: "a DTO that the handler imports without the extension of its file", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto";\n\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a controller of another name than its file", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class PostNoteController extends Controller {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a class that extends nothing", files: { [controller]: "export class AddNoteHttpController {}\n" }, expected: [
       ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "AddNoteHttpController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
@@ -1056,6 +1061,15 @@ export class AddNoteHttpController extends Controller {
   { rule: "sides-hold-contexts", branch: "a file of the frontend", files: { "src/frontend/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/helpers.ts", undefined, "helpers.ts is in src/frontend but in no context: src/frontend holds only its contexts. Move it into the context that it belongs to, such as src/frontend/notes/ or src/frontend/shared/."]
     ] },
+  { rule: "sides-hold-contexts", branch: "a file of src out of the sides and the routes", files: { "src/lib/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
+      ["src/lib/helpers.ts", undefined, "src/lib/helpers.ts is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/ or src/frontend/notes/ or src/frontend/shared/."]
+    ] },
+  { rule: "sides-hold-contexts", branch: "a file at the root of src", files: { "src/index.ts": "export const start = () => null;\n" }, expected: [
+      ["src/index.ts", undefined, "src/index.ts is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/ or src/frontend/notes/ or src/frontend/shared/."]
+    ] },
+  { rule: "sides-hold-contexts", branch: "a template of src out of the sides and the routes", files: { "src/tags/evil.marko": "<p>Evil</p>\n" }, expected: [
+      ["src/tags/evil.marko", undefined, "src/tags/evil.marko is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. A template that the views of several contexts place is a component of src/frontend/shared/presentation/component/, which they place by its tag; one that only the pages place goes in src/routes/_frontend/component/."]
+    ] },
   { rule: "context-content", branch: "a file in no folder of a backend context", files: { "src/backend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
@@ -1181,6 +1195,15 @@ export class AddNoteHttpController extends Controller {
   { rule: "imports-by-shortcut", branch: "a stylesheet", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.scss": '\n@use "../../../../../routes/_frontend/style/theme";\n' }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/NotesBlock.scss", 2, "This stylesheet loads ../../../../../routes/_frontend/style/theme, which goes up a folder, but a stylesheet loads only the files of its folder: Sass reads # as the start of a fragment. Read the values of the theme as CSS variables instead."]
     ] },
+  { rule: "imports-by-shortcut", branch: "a <style> block of a template", files: { "src/frontend/notes/presentation/view/notes-count/NotesCount.marko": '<style.scss>\n  @use "../../../../../routes/_frontend/style/theme";\n</style>\n<p>Notes</p>\n' }, expected: [
+      ["src/frontend/notes/presentation/view/notes-count/NotesCount.marko", 2, "This stylesheet loads ../../../../../routes/_frontend/style/theme, which goes up a folder, but a stylesheet loads only the files of its folder: Sass reads # as the start of a fragment. Read the values of the theme as CSS variables instead."]
+    ] },
+  { rule: "imports-by-shortcut", branch: "a shortcut that neither CAITS nor the package.json of the project gives", files: { [backendAdapter]: `import "#users/domain/entity/User.js";\n${project[backendAdapter]}` }, expected: [
+      ["src/backend/notes/infra/note-repository/in-memory-note-repository.ts", 1, "This file imports #users/domain/entity/User.js by the shortcut #users/, which neither CAITS nor the imports of package.json give, so no rule knows the file that it imports. Use #context/, #shared/ or #frontend-shared/ in a context, #backend/ or #frontend/ in a route, or give #users/ in the imports of package.json."]
+    ] },
+  { rule: "imports-by-shortcut", branch: "#context/ out of a context", files: { [backendRoute]: 'import "#context/command/add-note/add-note.http.controller.js";\n' }, expected: [
+      ["src/routes/_backend/api/notes/+handler.ts", 1, "This file imports #context/command/add-note/add-note.http.controller.js, but #context/ leads to the context of its file, and this file is in no context, so no rule knows the file that it imports. Use #backend/ or #frontend/ in a route."]
+    ] },
   { rule: "contexts-isolated", branch: "a handler of the backend", files: { [handler]: 'import "#backend/alerts/domain/event/AlertRaised.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The context notes imports src/backend/alerts/domain/event/AlertRaised.js, a file of the context alerts, but a context never imports another context. Publish an event of notes, share it as an event of shared in src/backend/notes/context-map.ts, and turn it into an input of alerts in src/backend/alerts/context-map.ts."]
     ] },
@@ -1282,6 +1305,9 @@ export class AddNoteHttpController extends Controller {
   { rule: "contexts-without-routes", branch: "a stylesheet", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.scss": '@use "values";\n' }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/NotesBlock.scss", 1, "This stylesheet loads src/routes/_frontend/style/_values.scss, a stylesheet of the routes, but the routes use the contexts, never the other way. Read the values of the theme as CSS variables instead."]
     ] },
+  { rule: "contexts-without-routes", branch: "a <style> block of a template", files: { "src/frontend/notes/presentation/view/notes-count/NotesCount.marko": '<style.scss>\n  @use "values";\n</style>\n<p>Notes</p>\n' }, expected: [
+      ["src/frontend/notes/presentation/view/notes-count/NotesCount.marko", 2, "This stylesheet loads src/routes/_frontend/style/_values.scss, a stylesheet of the routes, but the routes use the contexts, never the other way. Read the values of the theme as CSS variables instead."]
+    ] },
 
   { rule: "routes-folders", branch: "an HTTP handler", files: { "src/routes/api/+handler.ts": "export const GET = () => null;\n" }, expected: [
       ["src/routes/api/+handler.ts", undefined, "src/routes/api/+handler.ts is outside _frontend and _backend, so it is on no side. Move it to src/routes/_backend/api/+handler.ts."]
@@ -1380,6 +1406,12 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "exceptions-in-quality", branch: "a test that may fail", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": "test.fails(() => {});\n" }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "`test.fails` lets the test pass when it fails, but every test runs, every time, and passes. Remove .fails, and fix the test or the code."]
+    ] },
+  { rule: "exceptions-in-quality", branch: "a file of code that is not a .ts file", files: { "src/frontend/notes/presentation/view/notes-block/notes.mts": "export const notes = [];\n" }, expected: [
+      ["src/frontend/notes/presentation/view/notes-block/notes.mts", undefined, "notes.mts is a file of code that is not a .ts file, so the coverage and the mutation tests do not read it: they read the .ts files of src. Rename it notes.ts."]
+    ] },
+  { rule: "exceptions-in-quality", branch: "a file of JSX", files: { "src/frontend/notes/presentation/view/notes-block/notes.tsx": "export const notes = [];\n" }, expected: [
+      ["src/frontend/notes/presentation/view/notes-block/notes.tsx", undefined, "notes.tsx is a file of code that is not a .ts file, so the coverage and the mutation tests do not read it: they read the .ts files of src. Rename it notes.ts, and write its markup in a Marko template."]
     ] }
 ];
 
@@ -1434,6 +1466,65 @@ describe("the engine", () => {
       { rule: name, file: "src/a.ts", message: "It is wrong.", line: 2 },
       { rule: name, file: "src/b.ts", message: "It is wrong too." }
     ]);
+  });
+
+  test("an import.meta.glob imports each file of the project that one of its patterns matches, but the files that its call leaves aside", () => {
+    const stores = [
+      { path: "src/frontend/notes/presentation/view/notes-block/stores.ts", text: 'export const stores = import.meta.glob(["/src/frontend/*/presentation/store/*.ts", "!**/alertsStore.ts"]);\n' },
+      { path: "src/frontend/users/presentation/store/usersStore.ts", text: "export default {};\n" },
+      { path: "src/frontend/notes/presentation/store/notesStore.ts", text: "export default {};\n" },
+      { path: "src/frontend/alerts/presentation/store/alertsStore.ts", text: "export default {};\n" }
+    ];
+    /** @type {string[]} */
+    const links = [];
+    /** @type {Rule} */
+    const rule = { name, description, on: "import", check: ({ specifier, internal, target, to, line }) => { links.push(`${specifier} ${internal} ${target} ${to.context} ${line}`); } };
+
+    checkArchitecture(ROOT, stores, [rule]);
+
+    expect(links).toEqual([
+      "/src/frontend/*/presentation/store/*.ts true src/frontend/notes/presentation/store/notesStore.ts notes 1",
+      "/src/frontend/*/presentation/store/*.ts true src/frontend/users/presentation/store/usersStore.ts users 1"
+    ]);
+  });
+
+  test("a pattern of import.meta.glob that breaks a rule for several files breaks it once, for the first of them", () => {
+    const stores = [
+      { path: "src/frontend/notes/presentation/view/notes-block/stores.ts", text: 'export const stores = import.meta.glob("/src/frontend/*/presentation/store/*.ts");\n' },
+      { path: "src/frontend/users/presentation/store/usersStore.ts", text: "export default {};\n" },
+      { path: "src/frontend/alerts/presentation/store/alertsStore.ts", text: "export default {};\n" }
+    ];
+    /** @type {Rule} */
+    const rule = { name, description, on: "import", check: ({ target }) => `It imports ${target}.` };
+
+    expect(checkArchitecture(ROOT, stores, [rule]).violations.map(({ message }) => message)).toEqual(["It imports src/frontend/alerts/presentation/store/alertsStore.ts."]);
+  });
+
+  test("a shortcut that the imports of the package.json of the project give leads to its folder, as those of CAITS do", () => {
+    const root = folderWith({
+      "package.json": JSON.stringify({ imports: { "#backend/*": "./src/backend/*", "#component/*": "./src/routes/_frontend/component/*", "#config": "./src/routes/_frontend/config.ts" } })
+    });
+    const view = [{ path: "src/frontend/notes/presentation/view/notes-block/notes.ts", text: 'import "#component/Logo.marko";\nimport "#config";\nimport "#backend/notes/di.js";\nimport "#other/x.js";\n' }];
+    /** @type {Rule} */
+    const rule = { name, description, on: "import", check: ({ internal, target }) => `${internal} ${target}` };
+
+    try {
+      expect(checkArchitecture(root, view, [rule]).violations.map(({ message }) => message))
+        .toEqual(["true src/routes/_frontend/component/Logo.marko", "true src/routes/_frontend/config.ts", "true src/backend/notes/di.js", "false #other/x.js"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reads the files of src/ and test/ that hold code, a template or a stylesheet: TypeScript and JavaScript of each kind, Marko and SCSS", () => {
+    const kinds = ["a.ts", "b.d.ts", "c.mts", "d.cts", "e.tsx", "f.jsx", "g.js", "h.mjs", "i.cjs", "j.marko", "k.scss"];
+    const root = folderWith(Object.fromEntries([...kinds.map(kind => `src/x/${kind}`), "src/x/l.md", "src/x/package.json", "test/m.ts", "quality/n.ts"].map(path => [path, ""])));
+
+    try {
+      expect(sourcesOf(root).map(({ path }) => path).sort()).toEqual([...kinds.map(kind => `src/x/${kind}`), "test/m.ts"].sort());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test.for(/** @type {[string, unknown, string][]} */ ([
@@ -1545,6 +1636,17 @@ describe("the use cases", () => {
   test("the controller is of the presentation: the handler of its use case does not import it", () => {
     expect(violationsWith({ [handler]: 'import "./add-note.http.controller.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }))
       .toEqual([["application-imports-no-presentation", handler]]);
+  });
+
+  test.for(["./add-note.http.controller.js", "./add-note.http.controller.ts", "./add-note.http.controller"])("the controller is of the presentation, imported as %s", specifier => {
+    expect(violationsWith({ [handler]: `import "${specifier}";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n` }))
+      .toEqual([["application-imports-no-presentation", handler]]);
+  });
+
+  test("the test environment and the context map are what they are, imported without the extension of their file too", () => {
+    const di = "src/backend/notes/di.ts";
+    expect(violationsWith({ [di]: `import "./test.di";\nimport "./context-map";\n${project[di]}` }))
+      .toEqual([["production-imports-no-test-environment", di], ["context-map-read-by-kernel", di]]);
   });
 
   test("a use case imports nothing from a use case of the context shared either", () => {
@@ -1898,4 +2000,59 @@ describe("the context shared of the frontend", () => {
   });
 });
 
+describe("the files out of the sides", () => {
+  const view = "src/frontend/notes/presentation/view/notes-count/NotesCount.marko";
 
+  test("a template of a folder of tags at the root of src, which a view places by its tag, breaks sides-hold-contexts: no other rule reads it", () => {
+    expect(violationsWith({ "src/tags/evil.marko": EVIL, [view]: "<evil/>\n" })).toEqual([["sides-hold-contexts", "src/tags/evil.marko"]]);
+  });
+
+  test("a file of src out of the sides and the routes breaks sides-hold-contexts, a test too", () => {
+    expect(violationsWith({ "src/lib/helpers.test.ts": "test();\n" })).toEqual([["sides-hold-contexts", "src/lib/helpers.test.ts"]]);
+  });
+});
+
+describe("the globs", () => {
+  const view = "src/frontend/notes/presentation/view/notes-block/stores.ts";
+  const alerts = { "src/frontend/alerts/di.ts": "export default [];\n", "src/frontend/alerts/presentation/store/alertsStore.ts": "export default {};\n" };
+
+  test("a view that loads the stores of every context with import.meta.glob imports those of the other contexts: it breaks contexts-isolated", () => {
+    expect(violationsWith({ ...alerts, [view]: 'export const stores = import.meta.glob("/src/frontend/*/presentation/store/*.ts");\n' }))
+      .toEqual([["contexts-isolated", view]]);
+  });
+
+  test("a glob of the files of its own context imports them as an import does", () => {
+    expect(violationsWith({ ...alerts, [view]: 'export const stores = import.meta.glob("/src/frontend/notes/presentation/store/*.ts");\n' })).toEqual([]);
+  });
+
+  test("a glob that goes up a folder breaks imports-by-shortcut, as an import does", () => {
+    expect(violationsWith({ [view]: 'export const styles = import.meta.glob("../notes-block/*.scss");\n' })).toEqual([["imports-by-shortcut", view]]);
+  });
+
+  test("a glob that goes up into the other views imports them: it breaks views-import-no-view too", () => {
+    expect(violationsWith({ [view]: 'export const blocks = import.meta.glob("../*/*.marko");\n' })).toEqual([["imports-by-shortcut", view], ["views-import-no-view", view]]);
+  });
+});
+
+describe("the shortcuts", () => {
+  test("a shortcut that neither CAITS nor the project gives breaks only imports-by-shortcut, also in a layer with a list of packages", () => {
+    expect(violationsWith({ [entity]: 'import "#users/domain/entity/User.js";\n\nexport class Note {}\n' })).toEqual([["imports-by-shortcut", entity]]);
+  });
+
+  test("a shortcut of the project leads to its folder: the rules read the file that it imports", () => {
+    const root = folderWith({
+      "package.json": JSON.stringify({ imports: { "#component/*": "./src/routes/_frontend/component/*" } }),
+      "src/frontend/marko.json": '{ "tags-dir": "./shared/presentation/component" }\n',
+      "src/frontend/shared/presentation/component/badge/index.marko": BADGE
+    });
+    const view = "src/frontend/notes/presentation/view/notes-count/NotesCount.marko";
+    const files = { ...project, "src/routes/_frontend/component/Logo.marko": "<svg/>\n", [view]: 'import Logo from "#component/Logo.marko";\n\n<Logo/>\n' };
+
+    try {
+      expect(checkArchitecture(root, Object.entries(files).map(([path, text]) => ({ path, text })), rules, allowed).violations.map(({ rule, file }) => [rule, file]))
+        .toEqual([["contexts-without-routes", view]]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

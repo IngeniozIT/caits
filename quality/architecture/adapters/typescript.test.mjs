@@ -47,6 +47,12 @@ function c(d: A.B.C): void {}
     expect(facts.imported.map(({ name, original }) => [name, original])).toEqual([["A", "default"], ["C", "B"], ["F", "d-e"], ["N", "*"]]);
   });
 
+  test("gives the module that an export takes its name from, or null for a name of the file", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.dto.ts", 'export { A } from "./a.js";\nexport * from "./b.js";\nexport class C {}\nconst d = 1;\nexport { d };\n');
+
+    expect(facts.exports.map(({ name, kind, from }) => [name, kind, from])).toEqual([["A", "specifier", "./a.js"], ["*", "all", "./b.js"], ["C", "class", null], ["d", "specifier", null]]);
+  });
+
   test("a class that a list exports, or that the file exports by default, is exported", () => {
     const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", "class A {}\nclass B {}\nclass C {}\nexport { A as D };\nexport default B;\n");
 
@@ -57,5 +63,31 @@ function c(d: A.B.C): void {}
     const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", "class A extends Base {}\nclass B extends K.Base {}\nclass C extends mixin(Base) {}\nclass D {}\n");
 
     expect(facts.classes.map(({ name, extends: parent, extendsRoot }) => [name, parent, extendsRoot])).toEqual([["A", "Base", "Base"], ["B", "Base", "K"], ["C", null, "mixin"], ["D", null, null]]);
+  });
+
+  test("gives the properties that each call reads after the name that it starts from, up to the call", () => {
+    const facts = readTypeScript("src/backend/notes/domain/entity/Note.test.ts", 'test.only.each([1])("a", () => {});\ntest.extend({}).skip("b", () => {});\nrun();\n');
+
+    expect(facts.calls.map(({ name, root, properties }) => [name, root, properties])).toEqual([
+      [null, "test", []], ["each", "test", ["only", "each"]], ["skip", "test", ["skip"]], ["extend", "test", ["extend"]], ["run", "run", []]
+    ]);
+  });
+
+  test("an import.meta.glob imports each pattern that it takes, at its line, and leaves aside the files of its patterns that start with !", () => {
+    const facts = readTypeScript("src/frontend/notes/presentation/view/notes-block/notes.ts", 'const a = import.meta.glob("./*.ts");\nconst b = import.meta.glob(["/src/backend/*/infra/**/*.ts", "!**/*.test.ts"], { eager: true });\n');
+
+    expect(facts.imports.map((specifier, index) => [specifier, facts.lines.imports[index]])).toEqual([["./*.ts", 1], ["/src/backend/*/infra/**/*.ts", 2]]);
+    expect(facts.globs).toEqual([{ pattern: "./*.ts", ignore: [] }, { pattern: "/src/backend/*/infra/**/*.ts", ignore: ["**/*.test.ts"] }]);
+  });
+
+  test("the strings of the code leave the paths of the imports aside: those of import(), of the types that import, and of the globs", () => {
+    const facts = readTypeScript("src/backend/notes/infra/clock/adapter.ts", 'import "./a.js";\nconst b = import("./b.js");\ntype C = typeof import("./c.js");\nconst d = import.meta.glob("./d/*.ts");\nconst e = "e";\n');
+
+    expect(facts.strings).toEqual(["e"]);
+  });
+
+  test.for(["notes.mts", "notes.cts", "notes.tsx", "notes.jsx", "notes.js", "notes.mjs"])("reads %s, a file of TypeScript or JavaScript of another kind", file => {
+    expect(readTypeScript(`src/frontend/notes/presentation/view/notes-block/${file}`, 'import "#frontend/users/presentation/store/usersStore.js";\nexport const a = 1;\n').imports)
+      .toEqual(["#frontend/users/presentation/store/usersStore.js"]);
   });
 });

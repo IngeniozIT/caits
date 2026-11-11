@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readMarko } from "./architecture/adapters/marko.mjs";
 import { readScss } from "./architecture/adapters/scss.mjs";
@@ -36,7 +36,7 @@ export function checkArchitecture(root, sources, rules, packages = {}) {
   const paths = new Set(sources.map(({ path }) => path));
   /** @type {(path: string, text: string) => import("./architecture/facts.mjs").Facts} */
   const read = (path, text) => {
-    if (path.endsWith(".marko")) return readMarko(join(root, path), text, root);
+    if (path.endsWith(".marko")) return readMarko(join(root, path), text, root, paths);
     return path.endsWith(".scss") ? readScss(path, text, paths) : readTypeScript(path, text);
   };
   /** @type {File[]} */
@@ -64,19 +64,42 @@ export function checkArchitecture(root, sources, rules, packages = {}) {
   }
 
   const importRules = rules.filter(/** @returns {rule is Extract<Rule, { on: "import" }>} */ rule => rule.on === "import");
+  const sorted = [...paths].sort();
   for (const file of production) {
     const from = locate(file.path);
     file.imports.forEach((specifier, index) => {
       const { internal, target } = resolveImport(file.path, specifier, root);
-      /** @type {Import} */
-      const link = { file, from, to: internal ? locate(target) : { kind: "other" }, specifier, internal, target, line: file.lines.imports[index] };
-      for (const rule of importRules) {
-        for (const located of messagesOf(rule.check(link, project), link.line)) report(rule, file.path, located);
+      const glob = file.globs.find(({ pattern }) => pattern === specifier);
+      // A pattern of import.meta.glob imports each file of the project that it matches, and that its call does not leave aside. A pattern
+      // breaks a rule once, for the first file that breaks it: the fix of the pattern is the same for all.
+      const ignored = (/** @type {string} */ path) => glob?.ignore.some(pattern => posix.matchesGlob(path, patternOf(file.path, pattern, root)));
+      const targets = glob && internal ? sorted.filter(path => posix.matchesGlob(path, target) && !ignored(path)) : [target];
+      /** @type {Set<string>} */
+      const broken = new Set();
+      for (const each of targets) {
+        /** @type {Import} */
+        const link = { file, from, to: internal ? locate(each) : { kind: "other" }, specifier, internal, target: each, line: file.lines.imports[index] };
+        for (const rule of importRules.filter(({ name }) => !broken.has(name))) {
+          const messages = messagesOf(rule.check(link, project), link.line);
+          for (const located of messages) report(rule, file.path, located);
+          if (glob && messages.length > 0) broken.add(rule.name);
+        }
       }
     });
   }
 
   return { production: production.length, tests: files.length - production.length, violations };
+}
+
+/**
+ * A pattern that a call of import.meta.glob leaves aside, from the root of the project: a relative pattern, a path from the root or a
+ * shortcut leads where an import leads, and the others match the paths from the root as they are, as a pattern of a name in any folder.
+ * @param {string} from the file of the call
+ * @param {string} pattern
+ * @param {string} root
+ */
+function patternOf(from, pattern, root) {
+  return /^[./#]/.test(pattern) ? resolveImport(from, pattern, root).target : pattern;
 }
 
 /**
@@ -126,19 +149,32 @@ async function packagesOf(root) {
   return {};
 }
 
-/** `caits architecture`: checks the rules of quality/architecture.mjs on the files of src/ and test/: the code, and the stylesheets (SCSS). */
-export async function run() {
-  const root = process.cwd();
-  if (!existsSync(join(root, RULES_FILE))) throw new Error(`${RULES_FILE} is missing: it gives the rules that \`caits architecture\` checks. Run \`npx caits init .\` to write it.`);
-  const { default: rules } = /** @type {{ default: Rule[] }} */ (await importFile(join(root, RULES_FILE)));
+/** The files that the rules read: the code, of TypeScript and of JavaScript of each kind, the templates (Marko), and the stylesheets (SCSS). */
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|marko|scss)$/;
+
+/**
+ * The files of src/ and test/ of a project that the rules read, each with its path from the root of the project, and its text: the code
+ * of each kind, .js and .mts as .ts, so that no file of code escapes the rules; the templates; and the stylesheets.
+ * @param {string} root
+ * @returns {{ path: string; text: string }[]}
+ */
+export function sourcesOf(root) {
   /** @type {(directory: string) => string[]} */
   const walk = directory => !existsSync(directory) ? [] : readdirSync(directory).flatMap(name => {
     const path = join(directory, name);
     return statSync(path).isDirectory() ? walk(path) : [path];
   });
-  const sources = [...walk(join(root, "src")), ...walk(join(root, "test"))]
-    .filter(path => /\.(ts|marko|scss)$/.test(path))
+  return [...walk(join(root, "src")), ...walk(join(root, "test"))]
+    .filter(path => SOURCE.test(path))
     .map(absolute => ({ path: relative(root, absolute).replaceAll("\\", "/"), text: readFileSync(absolute, "utf8") }));
+}
+
+/** `caits architecture`: checks the rules of quality/architecture.mjs on the files of src/ and test/: the code, the templates, and the stylesheets (SCSS). */
+export async function run() {
+  const root = process.cwd();
+  if (!existsSync(join(root, RULES_FILE))) throw new Error(`${RULES_FILE} is missing: it gives the rules that \`caits architecture\` checks. Run \`npx caits init .\` to write it.`);
+  const { default: rules } = /** @type {{ default: Rule[] }} */ (await importFile(join(root, RULES_FILE)));
+  const sources = sourcesOf(root);
   const packages = /** @type {Packages} */ (await packagesOf(root));
   const { production, tests, violations } = checkArchitecture(root, sources, rules, packages);
 

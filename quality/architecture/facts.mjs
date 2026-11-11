@@ -8,7 +8,11 @@
  * @typedef {any} Node
  */
 /** Each fact that a rule points at has the number of its line in the file, from 1. */
-/** @typedef {{ name: string | null; kind: string; line: number }} Export an exported name, its kind, and its line */
+/**
+ * An exported name, its kind, the module that it comes from when the file exports it from another one (`export { A } from "./a.js"`,
+ * `export * from "./b.js"`), else null, and its line.
+ * @typedef {{ name: string | null; kind: string; from: string | null; line: number }} Export
+ */
 /** @typedef {{ name: string | null; readonly: boolean; value: string | null; asConst: boolean; line: number }} Property a property of a class */
 /** @typedef {{ name: string | null; text: string }} TypeName a type that a signature names: its name when it is a name (`Note`), and its text */
 /**
@@ -36,9 +40,14 @@
  * @typedef {{ name: string; original: string; from: string; line: number }} Imported
  */
 /**
- * A call: the name that it calls, the name that its chain starts from (`test` for `test.skip(…)`), its arguments that are strings, and its
- * line.
- * @typedef {{ name: string | null; root: string | null; args: (string | null)[]; line: number }} Call
+ * A call: the name that it calls, the name that its chain starts from (`test` for `test.skip(…)`), the properties that the call reads after
+ * that name, up to the call (only and each for `test.only.each(…)`), its arguments that are strings, and its line.
+ * @typedef {{ name: string | null; root: string | null; properties: string[]; args: (string | null)[]; line: number }} Call
+ */
+/**
+ * A pattern of `import.meta.glob(…)`, which the imports hold too, and the patterns of the same call that start with !, without the !: the
+ * files that the call leaves aside.
+ * @typedef {{ pattern: string; ignore: string[] }} Glob
  */
 /**
  * The lines of the facts that are strings, in the same order: `lines.imports[2]` is the line of `imports[2]`. A tag that Marko finds
@@ -49,7 +58,8 @@
  * What the rules read in a file: see factsOf.
  * @typedef {{
  *   imports: string[]; imported: Imported[]; exports: Export[]; defaultArray: Item[] | null; classes: Class[]; constructed: (string | null)[];
- *   typeReferences: string[]; calls: Call[]; objectTypes: string[]; strings: string[]; tags: string[]; comments: string[]; lines: Lines
+ *   typeReferences: string[]; calls: Call[]; objectTypes: string[]; strings: string[]; tags: string[]; globs: Glob[];
+ *   stylesheetImports: string[]; comments: string[]; lines: Lines
  * }} Facts
  */
 /** A comment that a parser gives apart from the tree: its text, and where it starts in the file. @typedef {{ value: string; start: number }} LooseComment */
@@ -93,6 +103,19 @@ const rootOf = node => {
   while (node?.type === "MemberExpression" || node?.type === "CallExpression") node = node.type === "MemberExpression" ? node.object : node.callee;
   return node?.type === "Identifier" ? node.name : null;
 };
+/** The properties that a callee reads after the name that it starts from, up to the call: only and each for `test.only.each`. @type {(node: Node) => string[]} */
+const propertiesOf = node => {
+  /** @type {string[]} */
+  const names = [];
+  while (node?.type === "MemberExpression" && !node.computed) {
+    names.unshift(node.property.name);
+    node = node.object;
+  }
+  return names;
+};
+/** Whether a callee is `import.meta.glob`, the import of Vite that loads the files of patterns. @type {(node: Node) => boolean} */
+const isGlob = node => node?.type === "MemberExpression" && !node.computed && node.property?.name === "glob" && node.object?.type === "MetaProperty"
+  && node.object.meta?.name === "import" && node.object.property?.name === "meta";
 /** The name that the module exports for a name that the file imports: its own, default, or * for the whole module. @type {(specifier: Node) => string} */
 const originalOf = specifier => specifier.type === "ImportDefaultSpecifier" ? "default" : specifier.type === "ImportNamespaceSpecifier" ? "*"
   : nameOf(specifier.imported) ?? stringOf(specifier.imported) ?? specifier.local.name;
@@ -135,12 +158,17 @@ function subjectOf(node) {
  */
 function exportsOf(node, lineOf) {
   const line = lineOf(node);
-  if (node.type === "ExportDefaultDeclaration") return [{ name: "default", kind: "default", line }];
-  if (node.type === "ExportAllDeclaration") return [{ name: node.exported ? nameOf(node.exported) ?? stringOf(node.exported) : "*", kind: "all", line }];
+  const from = stringOf(node.source);
+  if (node.type === "ExportDefaultDeclaration") return [{ name: "default", kind: "default", from, line }];
+  if (node.type === "ExportAllDeclaration") return [{ name: node.exported ? nameOf(node.exported) ?? stringOf(node.exported) : "*", kind: "all", from, line }];
   const { declaration } = node;
-  if (!declaration) return node.specifiers.map((/** @type {Node} */ specifier) => ({ name: nameOf(specifier.exported) ?? stringOf(specifier.exported), kind: "specifier", line: lineOf(specifier) }));
-  if (declaration.type === "VariableDeclaration") return declaration.declarations.map((/** @type {Node} */ declarator) => ({ name: declarator.id.name, kind: declaration.kind, line: lineOf(declarator) }));
-  return [{ name: declaration.id?.name, kind: DECLARATION_KINDS[declaration.type] ?? declaration.type, line }];
+  if (!declaration) {
+    return node.specifiers.map((/** @type {Node} */ specifier) => ({ name: nameOf(specifier.exported) ?? stringOf(specifier.exported), kind: "specifier", from, line: lineOf(specifier) }));
+  }
+  if (declaration.type === "VariableDeclaration") {
+    return declaration.declarations.map((/** @type {Node} */ declarator) => ({ name: declarator.id.name, kind: declaration.kind, from, line: lineOf(declarator) }));
+  }
+  return [{ name: declaration.id?.name, kind: DECLARATION_KINDS[declaration.type] ?? declaration.type, from, line }];
 }
 
 /** The types that a return type names: those of a union, and the type of a Promise. @type {(type: Node, text: string) => TypeName[]} */
@@ -175,19 +203,37 @@ const classOf = (node, exported, lineOf, text) => ({
 });
 
 /**
- * - imports: every module the file imports or re-exports, dynamic imports included;
- * - imported: each name that the file imports, with its module;
- * - exports: each exported name, with its kind (class, interface, type, const, function, enum, specifier, default, all);
+ * The text of each <style> block of a Marko template (`<style>`, `<style.scss>`), and the line where its text starts.
+ * @param {Node} node the tree of the template, or a node of it
+ * @returns {{ css: string; line: number }[]}
+ */
+export function stylesOf(node) {
+  if (!node || typeof node !== "object") return [];
+  if (Array.isArray(node)) return node.flatMap(stylesOf);
+  const texts = node.type === "MarkoTag" && node.name?.value === "style" ? (node.body?.body ?? []).filter((/** @type {Node} */ child) => child.type === "MarkoText") : [];
+  const own = texts.length > 0 ? [{ css: texts.map((/** @type {Node} */ child) => child.value).join(""), line: texts[0].loc.start.line }] : [];
+  return [...own, ...Object.entries(node).filter(([key]) => !SKIPPED_KEYS.has(key)).flatMap(([, child]) => stylesOf(child))];
+}
+
+/**
+ * - imports: every module the file imports or re-exports, dynamic imports included, and each pattern of an `import.meta.glob(…)`;
+ * - imported: each name that the file imports, with the name that its module exports, and its module;
+ * - exports: each exported name, with its kind (class, interface, type, const, function, enum, specifier, default, all), and the module that
+ *   it comes from when the file exports it from another one;
  * - defaultArray: the items of `export default [ … ]`, with the calls of each item (`bind(X).to(Y)` calls bind, to), the name that the first
  *   call takes first (X), and the classes that the item builds, or null;
  * - classes: the classes, with what they extend and implement, their properties, and the return types of their methods;
  * - constructed: the class of each `new X(…)`;
  * - typeReferences: the name of each type that the file names (`Note`, `globalThis.Request`), its arguments too (`Map<string, Note>` names Map
  *   and Note);
- * - calls: each call, with the value of its arguments that are strings (null for the others);
+ * - calls: each call, with the properties that it reads after the name that it starts from, and the value of its arguments that are strings
+ *   (null for the others);
  * - objectTypes: the value of each `type: "…"` of an object literal;
- * - strings: every string of the code (comments and import paths aside);
+ * - strings: every string of the code (comments and import paths aside: those of the imports, of `import(…)`, of the types that import, and
+ *   the patterns of `import.meta.glob(…)`);
  * - tags: the name of each Marko tag (Marko only);
+ * - globs: each pattern of an `import.meta.glob(…)`, with the patterns that its call leaves aside (!…);
+ * - stylesheetImports: the imports of the stylesheets of the file, which imports holds too (a stylesheet, and a <style> block of Marko);
  * - comments: the text of each comment: those that the parser gives, those that the tree holds, and the comments of a Marko template;
  * - lines: the line of each import, `new`, type that the file names, `type: "…"`, tag and comment. The facts that are objects have their own line.
  * A node of oxc has its offset in the text (start); a node of Babel has its line too (loc), which counts from the first line of the file.
@@ -203,7 +249,7 @@ export function factsOf(program, text, comments = []) {
   /** @type {Facts} */
   const facts = {
     imports: [], imported: [], exports: [], defaultArray: null, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [],
-    tags: [], comments: comments.map(({ value }) => value),
+    tags: [], globs: [], stylesheetImports: [], comments: comments.map(({ value }) => value),
     lines: { imports: [], constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: comments.map(({ start }) => lineAt(start)) }
   };
   /** @type {(source: string, node: Node) => void} */
@@ -216,6 +262,10 @@ export function factsOf(program, text, comments = []) {
   /** The names that the file exports in a list (`export { A }`), or by default (`export default A`): the classes of these names are exported. @type {Set<string | null>} */
   const listed = new Set();
   const seen = new WeakSet();
+  /** The node of a path that the file imports is no string of its code: the walk does not visit it. @type {(node: Node) => void} */
+  const asPath = node => {
+    for (const part of [node, node?.literal, ...(node?.quasis ?? [])]) if (part && typeof part === "object") seen.add(part);
+  };
   /** @type {{ node: Node; item: Item }[]} */
   const items = [];
 
@@ -231,10 +281,24 @@ export function factsOf(program, text, comments = []) {
     if (node.type === "TSImportType") {
       const source = stringOf(node.source ?? node.argument);
       if (source !== null) addImport(source, node);
+      asPath(node.source ?? node.argument);
     }
     if (node.type === "CallExpression" && node.callee.type === "Import") {
       const source = stringOf(node.arguments[0]);
       if (source !== null) addImport(source, node);
+      asPath(node.arguments[0]);
+    }
+    if (node.type === "CallExpression" && isGlob(node.callee)) {
+      const [first] = node.arguments;
+      /** @type {Node[]} */
+      const parts = first?.type === "ArrayExpression" ? first.elements : [first];
+      const patterns = parts.map(stringOf).filter(/** @returns {pattern is string} */ pattern => pattern !== null);
+      const ignore = patterns.filter(pattern => pattern.startsWith("!")).map(pattern => pattern.slice(1));
+      for (const pattern of patterns.filter(each => !each.startsWith("!"))) {
+        addImport(pattern, node);
+        facts.globs.push({ pattern, ignore });
+      }
+      for (const part of parts) asPath(part);
     }
     if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration" || node.type === "ExportAllDeclaration") {
       facts.exports.push(...exportsOf(node, lineOf));
@@ -265,7 +329,9 @@ export function factsOf(program, text, comments = []) {
       facts.typeReferences.push(typeNameOf(node.typeName));
       facts.lines.typeReferences.push(lineOf(node));
     }
-    if (node.type === "CallExpression") facts.calls.push({ name: nameOf(node.callee), root: rootOf(node.callee), args: node.arguments.map(stringOf), line: lineOf(node) });
+    if (node.type === "CallExpression") {
+      facts.calls.push({ name: nameOf(node.callee), root: rootOf(node.callee), properties: propertiesOf(node.callee), args: node.arguments.map(stringOf), line: lineOf(node) });
+    }
     if (node.type === "ObjectExpression") {
       for (const property of node.properties) {
         const type = stringOf(property.value);
