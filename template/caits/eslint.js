@@ -72,6 +72,15 @@ export default tseslint.config(
       ]
     }
   },
+  // An end-to-end test starts from an empty app, on a server of its own: the `test` of Playwright alone has no server.
+  {
+    files: ["test/e2e/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: [{ name: "@playwright/test", importNames: ["test", "expect"], message: "an end-to-end test imports test and expect from @ingenioz-it/caits/testing/e2e: each test gets a server of the app, which starts it empty" }]
+      }]
+    }
+  },
   {
     files: ["test/**/*.ts", "src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts"],
     rules: { "@typescript-eslint/unbound-method": "off", "@typescript-eslint/no-unsafe-assignment": "off", "@typescript-eslint/no-unsafe-member-access": "off", "@typescript-eslint/no-unsafe-argument": "off", "@typescript-eslint/no-unsafe-call": "off", "@typescript-eslint/require-await": "off", "@typescript-eslint/no-empty-function": "off" }

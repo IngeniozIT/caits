@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { commandOf, painterOf } from "../quality/terminal.mjs";
-import { loadPorts } from "../src/server/ports.js";
+import { loadPorts, portOf } from "../src/server/ports.js";
 import { defaultsVersions, DEFAULTS_FOLDER, EXAMPLE_SOURCE, init, install, missingPackages, missingValues, otherVersions, SOURCE, update, VERSION } from "./init.js";
 
 const USAGE = `Usage: caits <command>
@@ -34,12 +34,17 @@ const USAGE = `Usage: caits <command>
   --help, -h           Shows this help, also after a command (caits init --help).
   --version            Shows the version of CAITS.
 
-The commands that run a tool read the ports of the .env file of the project, when the environment does not give them: PORT, the
-port of the app (3000), HMR_PORT, the port that sends the changes of the code to the browser in \`caits dev\` (24678), and E2E_PORT,
-the port of the app in the end-to-end tests (4310). \`npm start\` reads PORT there too.`;
+The commands read the variables that they use in the .env file of the project, when the environment does not give them: \`caits dev\`
+reads PORT, the port of the app (3000; 0 for any free port), and HMR_PORT, the port that sends the changes of the code to the browser
+(24678);
+\`npm start\` reads PORT. \`caits dev\` reads them when it starts: after a change of .env, start it again.`;
 
-/** The commands that run a tool of quality/: their code is in the folder quality/ of CAITS. */
-const TOOLS = new Set(["dev", "check", "architecture", "e2e", "mutation", "mutation-summary"]);
+/**
+ * The commands that run a tool of quality/, whose code is in the folder quality/ of CAITS, and the ports that each one reads: those of
+ * the others stay as they are, even wrong.
+ * @type {Map<string, readonly import("../src/server/ports.js").PortName[]>}
+ */
+const TOOLS = new Map([["dev", ["PORT", "HMR_PORT"]], ["check", []], ["architecture", []], ["e2e", []], ["mutation", []], ["mutation-summary", []]]);
 
 /** The options of `caits init`. */
 const INIT_OPTIONS = /** @type {const} */ ({ caits: { type: "string" }, example: { type: "boolean" }, "example-source": { type: "string" }, "no-install": { type: "boolean" } });
@@ -90,8 +95,9 @@ async function main(command, args) {
   }
   if (command === "init") return runInit(args);
   if (command === "update") return runUpdate(args);
-  if (TOOLS.has(command)) {
-    loadPorts(process.cwd());
+  const ports = TOOLS.get(command);
+  if (ports) {
+    loadPorts(process.cwd(), ports);
     warnOfOldDefaults(process.cwd());
     // The tools load Vite, Marko and the other packages of the project: only the command that runs imports its code.
     const tool = /** @type {{ run: (args: string[]) => Promise<number | void> }} */ (await importTool(command));
@@ -164,8 +170,19 @@ function runInit(args) {
     return 1;
   }
   console.log(`\n${paint("bold", "Next:")}`);
-  for (const step of [...steps, "npm run dev      starts the app on http://localhost:3000", "npm run check    runs all the checks"]) console.log(`  ${commandOf(step, paint)}`);
+  for (const step of [...steps, `npm run dev      starts the app ${placeOf(root)}`, "npm run check    runs all the checks"]) console.log(`  ${commandOf(step, paint)}`);
   return 0;
+}
+
+/**
+ * Where `npm run dev` serves the app: on the port that the environment gives, or the .env file of the project.
+ * @param {string} root
+ */
+function placeOf(root) {
+  const environment = { ...process.env };
+  loadPorts(root, ["PORT"], environment);
+  const port = portOf("PORT", environment);
+  return port === 0 ? "on a free port, which it gives" : `on http://localhost:${port}`;
 }
 
 /**

@@ -31,6 +31,14 @@
       "types": "./src/vite.types.d.ts",
       "default": "./src/vite.js"
     },
+    "./server/ports": {
+      "types": "./src/server/ports.types.d.ts",
+      "default": "./src/server/ports.js"
+    },
+    "./testing/e2e": {
+      "types": "./src/testing/e2e.types.d.ts",
+      "default": "./src/testing/e2e.js"
+    },
     "./quality/*": "./quality/*.mjs",
     "./*": "./src/*.ts"
   },

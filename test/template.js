@@ -5,7 +5,6 @@
 // The example is the folder of its repository next to this one, ../caits-example, with its changes: clone IngeniozIT/caits-example there.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -23,24 +22,12 @@ const projects = [{ name: "empty", options: [] }, { name: "example", options: ["
 const CHECKS = ["typecheck", "lint:code", "lint:architecture", "test:coverage", "test:mutation", "test:e2e"];
 
 /**
- * The ports of the projects, which their .env file gives: the test runs also while the developer runs a server, or the end-to-end tests,
- * of their own. The commands run without the ports of the environment, which would win over the file: an empty variable counts as none.
+ * The ports of the projects, which their .env file gives: the test runs also while the developer runs a server of their own. The servers
+ * of the end-to-end tests take any free port. The commands run without the ports of the environment, which would win over the file: an
+ * empty variable counts as none.
  */
-const PORTS = { PORT: "4321", HMR_PORT: "24679", E2E_PORT: "4322" };
-const WITHOUT_PORTS = { PORT: "", HMR_PORT: "", E2E_PORT: "" };
-
-/**
- * Holds the default port of the end-to-end tests, 4310, while the checks run: `caits e2e` refuses a port in use, so the tests pass only on
- * the E2E_PORT of the .env file. When another program uses the port, it holds it already. Gives what lets it go.
- */
-async function holdDefaultE2EPort() {
-  const holder = createServer();
-  await new Promise(resolve => {
-    holder.once("error", resolve);
-    holder.listen(4310, "127.0.0.1", () => resolve(undefined));
-  });
-  return () => holder.close(() => {});
-}
+const PORTS = { PORT: "4321", HMR_PORT: "24679" };
+const WITHOUT_PORTS = { PORT: "", HMR_PORT: "" };
 
 /** A line that warns, of npm, Vite, Vitest, Stryker, Node or CAITS, or one where npm reports vulnerabilities of the packages. */
 const WARNING = /\bwarn|deprecat|sourcemap for|[1-9]\d* (\w+ severity )?vulnerabilit/i;
@@ -131,7 +118,6 @@ async function checkDevServer(app) {
   }
 }
 
-const letGo = await holdDefaultE2EPort();
 try {
   run("npm", ["pack", "--pack-destination", folder], caits);
   const tarball = join(folder, readdirSync(folder).find(name => name.endsWith(".tgz")) ?? "");
@@ -147,7 +133,6 @@ try {
   }
   console.log(`\nThe projects that CAITS makes pass all their checks, and warn of nothing.`);
 } finally {
-  letGo();
   if (process.argv.includes("--keep")) console.log(`The projects are in ${folder}`);
   else rmSync(folder, { recursive: true, force: true });
 }

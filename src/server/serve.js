@@ -2,6 +2,7 @@
 // it with Node, which strips no types in node_modules, where a project installs the kernel.
 import { createServer, STATUS_CODES } from "node:http";
 import { finished } from "node:stream";
+import { inspect } from "node:util";
 import { WebSocketServer } from "ws";
 
 /** @import { IncomingMessage, ServerResponse } from "node:http" */
@@ -116,8 +117,9 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
 
 /**
  * Boots the backend, then serves the requests on the port.
- * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes): never two backends at once. A request
- *   that comes meanwhile waits for the new backend. A boot that fails is reported: the server serves on, and the next reboot boots again.
+ * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes, and the end-to-end tests before each
+ *   test): never two backends at once. A request that comes meanwhile waits for the new backend. A boot that fails is reported: the
+ *   server serves on, and the next reboot boots again. The reboot gives the error of the boot, or undefined.
  * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,
  *   and the server pings the client, which answers or is gone. The response of a route that does not accept it is written, and closes
  *   the connection. A request that a request of the web cannot hold (an address without a host, a method that fetch refuses) gets a 400.
@@ -193,18 +195,25 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
   }
   return {
     port: /** @type {AddressInfo} */ (server.address()).port,
-    /** @returns {Promise<void>} */
-    reboot: () => (reboots = reboots.then(async () => {
-      if (closing) return;
-      try {
-        // A reboot lets no request end: no grace.
-        await stop(Promise.resolve(), AbortSignal.abort());
-        stop = NO_STOP;
-        stop = await boot();
-      } catch (error) {
-        reportError(error);
-      }
-    })),
+    /** @returns {Promise<unknown>} */
+    reboot: () => {
+      /** @type {Promise<unknown>} */
+      const rebooted = reboots.then(async () => {
+        if (closing) return undefined;
+        try {
+          // A reboot lets no request end: no grace.
+          await stop(Promise.resolve(), AbortSignal.abort());
+          stop = NO_STOP;
+          stop = await boot();
+          return undefined;
+        } catch (error) {
+          reportError(error);
+          return error;
+        }
+      });
+      reboots = rebooted.then(() => {});
+      return rebooted;
+    },
     /** @returns {Promise<void>} */
     close: () => (closing ??= (async () => {
       await reboots;
@@ -222,7 +231,7 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
 
 /**
  * @typedef {object} StopOptions
- * @property {{ on(event: "SIGTERM" | "SIGINT" | "unhandledRejection" | "uncaughtException", listener: (error: unknown) => void): unknown }} [events]
+ * @property {{ on(event: "SIGTERM" | "SIGINT" | "disconnect" | "unhandledRejection" | "uncaughtException", listener: (error: unknown) => void): unknown }} [events]
  *   Where the signals, and the errors that nothing handled, come: the process by default.
  * @property {(code: number) => void} [exit] Ends the process: process.exit by default.
  * @property {(error: unknown) => void} [reportError] Reports an error that nothing handled, and a close that fails: the console by default.
@@ -239,6 +248,9 @@ const SECOND_SIGNAL_MS = 1000;
  * server the same way; the process then ends with 1. Node would end at once, and cut the requests that run; a server that served on would
  * keep what the error left half done. Docker starts again a container that ends so, when its compose says `restart: unless-stopped`. An
  * error that comes while the server closes is reported too, and the process ends with 1.
+ * A server that a process started with an IPC channel, as each worker of the end-to-end tests starts one, closes the same way as on
+ * SIGTERM when the channel closes: when that process ends, even killed, no server outlives it with its port. A server without the
+ * channel, as that of `npm start` in production, never sees it close.
  * @param {() => Promise<void>} close
  * @param {StopOptions} [options]
  */
@@ -264,6 +276,40 @@ export function stopOnSignalsAndErrors(close, { events = process, exit = code =>
   };
   events.on("SIGTERM", stopOnSignal);
   events.on("SIGINT", stopOnSignal);
+  events.on("disconnect", stopOnSignal);
   events.on("unhandledRejection", stopOnError);
   events.on("uncaughtException", stopOnError);
+}
+
+/**
+ * @typedef {object} TestsChannel The IPC channel of the process that started the server, if one did: `process` by default.
+ * @property {(message: object) => boolean} [send]
+ * @property {boolean} connected
+ * @property {(event: "message", listener: (message: unknown) => void) => unknown} on
+ */
+
+/**
+ * The server that the end-to-end tests start, one for each worker of Playwright, with an IPC channel (`@ingenioz-it/caits/testing/e2e`):
+ * it says on which port it listens, then, before each test, boots the backend again, empty, on the data folder that the test gives, and
+ * says when the backend booted, or why its boot failed. A project that reads DATA_DIR itself reads that folder too. A server without the
+ * channel, as that of `npm start` in production, does nothing of it: no request can reboot it.
+ * @param {{ port: number; reboot: () => Promise<unknown> }} served
+ * @param {(dataDirectory: string) => void} useDataDirectory gives the folder to the next boot of the backend
+ * @param {{ channel?: TestsChannel; env?: Record<string, string | undefined> }} [options]
+ */
+export function answerTheEndToEndTests(served, useDataDirectory, { channel = process, env = process.env } = {}) {
+  const { send } = channel;
+  if (!send) return;
+  /** @param {object} message */
+  const tell = message => { if (channel.connected) send.call(channel, message); };
+  tell({ port: served.port });
+  channel.on("message", message => {
+    const dataDirectory = typeof message === "object" && message !== null && "dataDirectory" in message ? message.dataDirectory : undefined;
+    if (typeof dataDirectory !== "string") return;
+    env.DATA_DIR = dataDirectory;
+    useDataDirectory(dataDirectory);
+    void served.reboot().then(error => {
+      tell(error === undefined ? { rebooted: dataDirectory } : { failed: error instanceof Error ? error.message : inspect(error) });
+    });
+  });
 }

@@ -88,6 +88,16 @@ describe("the command caits", () => {
     expect(stdout).toContain("\nNext:\n  cd 'My App'\n  npm install\n");
   });
 
+  test("init: the next steps give the port of the app, which the .env file of the project or the environment gives", () => {
+    const folder = newFolder();
+    writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true }\n`);
+    writeFileSync(join(folder, ".env"), "PORT=3177\n");
+
+    expect(run(false, folder, ["init", ".", "--no-install"], { PORT: "" }).stdout).toContain("  npm run dev      starts the app on http://localhost:3177\n");
+    expect(run(false, folder, ["init", ".", "--no-install"], { PORT: "0" }).stdout).toContain("  npm run dev      starts the app on a free port, which it gives\n");
+    expect(run(false, newFolder(), ["init", "app", "--no-install"], { PORT: "" }).stdout).toContain("  npm run dev      starts the app on http://localhost:3000\n");
+  });
+
   test("init: a package.json that is not JSON is named, and nothing is written", () => {
     const folder = newFolder();
     writeFileSync(join(folder, "package.json"), "{ not json");
@@ -132,37 +142,51 @@ describe("the command caits", () => {
   });
 
   describe("the ports of the .env file of the project", () => {
-    /** A project whose Stryker is a fake: it says the ports that it gets, and another variable of the .env file. */
+    /**
+     * A project whose Stryker and Playwright are fakes: each says the ports that it gets, and another variable of the .env file. Its
+     * end-to-end tests have no server.
+     */
     function projectWithEnv(env: string) {
       const folder = newFolder();
-      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true }\n`);
+      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true, "scripts": { "build": "true" } }\n`);
       mkdirSync(join(folder, "quality/caits"), { recursive: true });
       writeFileSync(join(folder, "quality/stryker.config.mjs"), "export default {};\n");
+      writeFileSync(join(folder, "quality/playwright.config.ts"), "export default {};\n");
       mkdirSync(join(folder, "node_modules/.bin"), { recursive: true });
-      writeFileSync(join(folder, "node_modules/.bin/stryker"), `#!/bin/sh\necho "ports $PORT $HMR_PORT $E2E_PORT, data \${DATA_DIR:-none}"\nexit 1\n`);
-      chmodSync(join(folder, "node_modules/.bin/stryker"), 0o755);
+      for (const tool of ["stryker", "playwright"]) {
+        writeFileSync(join(folder, `node_modules/.bin/${tool}`), `#!/bin/sh\necho "${tool}: port \${PORT:-none}, hmr \${HMR_PORT:-none}, data \${DATA_DIR:-none}"\nexit 1\n`);
+        chmodSync(join(folder, `node_modules/.bin/${tool}`), 0o755);
+      }
       writeFileSync(join(folder, ".env"), env);
       return folder;
     }
     /** No port in the environment, nor DATA_DIR: an empty variable counts as none. */
-    const none = { PORT: "", HMR_PORT: "", E2E_PORT: "", DATA_DIR: "" };
+    const none = { PORT: "", HMR_PORT: "", DATA_DIR: "" };
 
-    test("a command that runs a tool gives them to the tool, when the environment does not give them, and no other variable of the file", () => {
-      const folder = projectWithEnv("PORT=3177\nHMR_PORT=24777\nE2E_PORT=4311\nDATA_DIR=/data\n");
+    test("a command that reads no port gives its tool none of the variables of the file: the end-to-end tests take any free port", () => {
+      const folder = projectWithEnv("PORT=3177\nHMR_PORT=24777\nDATA_DIR=/data\n");
 
-      const { stdout } = run(false, folder, ["mutation"], { ...none, HMR_PORT: "25000" });
-
-      expect(stdout).toContain("ports 3177 25000 4311, data none\n");
+      expect(run(false, folder, ["e2e"], none).stdout).toContain("playwright: port none, hmr none, data none\n");
+      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr none, data none\n");
     });
 
-    test("a port that is not one stops the command before its tool, and says why", () => {
-      const folder = projectWithEnv("E2E_PORT=43a1\n");
+    test("the end-to-end tests build the app first, then run Playwright with the arguments given; a build that fails runs no test", () => {
+      const folder = projectWithEnv("");
+      writeFileSync(join(folder, "node_modules/.bin/playwright"), '#!/bin/sh\necho "playwright $*"\n');
+      expect(run(false, folder, ["e2e", "--grep", "messages"], none).stdout).toContain("playwright test --config quality/playwright.config.ts --grep messages\n");
+      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true, "scripts": { "build": "exit 3" } }\n`);
+      const failed = run(false, folder, ["e2e"], none);
+      expect([failed.status, failed.stdout.includes("playwright")]).toEqual([3, false]);
+    });
 
-      const { status, stdout, stderr } = run(false, folder, ["mutation"], none);
+    test("a port that is not one stops the command that reads it before its tool, and says why; a command that reads no port runs", () => {
+      const folder = projectWithEnv("HMR_PORT=43a1\n");
 
+      const { status, stdout, stderr } = run(false, folder, ["dev"], none);
       expect(status).toBe(1);
       expect(stdout).toBe("");
-      expect(stderr).toBe('E2E_PORT is "43a1" in .env: a port is a whole number from 1 to 65535.\n');
+      expect(stderr).toBe('HMR_PORT is "43a1" in .env: a port is a whole number from 1 to 65535.\n');
+      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr none, data none\n");
     });
   });
 

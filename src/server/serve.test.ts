@@ -4,7 +4,7 @@ import { Agent, request as httpRequest, type IncomingMessage, type ServerRespons
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
 import { upgradeOf, type Connection, type Socket } from "../messaging/upgrades.js";
-import { serve, stopOnSignalsAndErrors } from "./serve.js";
+import { answerTheEndToEndTests, serve, stopOnSignalsAndErrors } from "./serve.js";
 
 /**
  * What the backend of a test did, in order: each boot and each stop, and when the requests that its stop waited for were done; and the
@@ -209,7 +209,7 @@ describe("serve", () => {
     await served.close();
   });
 
-  test("a reboot whose boot fails reports the error and serves on: the next reboot boots again", async () => {
+  test("a reboot whose boot fails reports the error, gives it, and serves on: the next reboot boots again, and gives nothing", async () => {
     const done: string[] = [];
     const reported: unknown[] = [];
     let boots = 0;
@@ -224,10 +224,10 @@ describe("serve", () => {
       reportError: error => { reported.push(error); }
     });
 
-    await served.reboot();
+    expect(await served.reboot()).toEqual(new SyntaxError("a typo"));
     expect(reported).toEqual([new SyntaxError("a typo")]);
     expect(await (await fetch(url(served.port))).text()).toBe("hello");
-    await served.reboot();
+    expect(await served.reboot()).toBeUndefined();
     await served.close();
 
     expect(done).toEqual(["boot 1", "stop 1", "boot 2", "boot 3", "stop 3"]);
@@ -285,7 +285,7 @@ describe("serve", () => {
 
     expect(served.close()).toBe(served.close());
     await served.close();
-    await served.reboot();
+    expect(await served.reboot()).toBeUndefined();
 
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
   });
@@ -681,8 +681,8 @@ describe("stopOnSignalsAndErrors", () => {
   /** What the server reports of an error that nothing handled. */
   const unhandled = (error: unknown) => new Error("The server stops: nothing handled this error.", { cause: error });
 
-  test("SIGTERM (docker stop) or SIGINT (Ctrl+C) closes the server, then ends the process with 0", async () => {
-    for (const signal of ["SIGTERM", "SIGINT"]) {
+  test("SIGTERM (docker stop), SIGINT (Ctrl+C), or the IPC channel that closes (the worker of the end-to-end tests that ends) closes the server, then ends the process with 0", async () => {
+    for (const signal of ["SIGTERM", "SIGINT", "disconnect"]) {
       let closed = false;
       const { signals, exits } = setUp(async () => { closed = true; });
       signals.emit(signal);
@@ -766,7 +766,7 @@ describe("stopOnSignalsAndErrors", () => {
       await expect.poll(() => exit.mock.calls).toEqual([[1]]);
       expect(error).toHaveBeenCalledWith(new Error("stuck"));
 
-      const events = ["SIGTERM", "SIGINT", "unhandledRejection", "uncaughtException"] as const;
+      const events = ["SIGTERM", "SIGINT", "disconnect", "unhandledRejection", "uncaughtException"] as const;
       const listeners = (event: (typeof events)[number]) => process.listeners(event).length;
       const before = events.map(listeners);
       stopOnSignalsAndErrors(async () => {});
@@ -776,5 +776,65 @@ describe("stopOnSignalsAndErrors", () => {
       exit.mockRestore();
       error.mockRestore();
     }
+  });
+});
+
+describe("answerTheEndToEndTests", () => {
+  /** The IPC channel of the process that started the server: what the server sent on it. */
+  const testChannel = (connected = true) => {
+    const channel = Object.assign(new EventEmitter(), { connected, sent: [] as unknown[], send: (message: unknown) => { channel.sent.push(message); return true; } });
+    return channel;
+  };
+  /** A server whose reboots the test reads, and whose boot gives what the test says. */
+  const testServed = (booted: unknown = undefined) => {
+    const done: string[] = [];
+    return { done, served: { port: 4321, reboot: async () => { done.push("reboot"); return booted; } } };
+  };
+
+  test("tells the port; then, for each folder that comes, gives it to the next boot and to DATA_DIR, boots the backend again, and says that it booted", async () => {
+    const channel = testChannel();
+    const { done, served } = testServed();
+    const env: Record<string, string | undefined> = {};
+    answerTheEndToEndTests(served, folder => { done.push(`use ${folder}`); }, { channel, env });
+    expect(channel.sent).toEqual([{ port: 4321 }]);
+
+    channel.emit("message", { dataDirectory: "/tmp/test-1" });
+    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { rebooted: "/tmp/test-1" }]);
+    expect(done).toEqual(["use /tmp/test-1", "reboot"]);
+    expect(env.DATA_DIR).toBe("/tmp/test-1");
+  });
+
+  test.for([[new SyntaxError("a typo"), "a typo"], ["lost", "'lost'"]])("a boot that fails says why: %s", async ([error, why]) => {
+    const channel = testChannel();
+    answerTheEndToEndTests(testServed(error).served, () => {}, { channel, env: {} });
+    channel.emit("message", { dataDirectory: "/tmp/test-1" });
+    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { failed: why }]);
+  });
+
+  test("a message without a folder boots nothing", async () => {
+    const channel = testChannel();
+    const { done, served } = testServed();
+    const env: Record<string, string | undefined> = {};
+    answerTheEndToEndTests(served, folder => { done.push(`use ${folder}`); }, { channel, env });
+    for (const message of [{ dataDirectory: 7 }, "a text", null]) channel.emit("message", message);
+    await new Promise(resolve => { setImmediate(resolve); });
+    expect([done, channel.sent, env]).toEqual([[], [{ port: 4321 }], {}]);
+  });
+
+  test("once the channel closed, the server says nothing more", async () => {
+    const channel = testChannel(false);
+    const { done, served } = testServed();
+    answerTheEndToEndTests(served, () => {}, { channel, env: {} });
+    channel.emit("message", { dataDirectory: "/tmp/test-1" });
+    await expect.poll(() => done).toEqual(["reboot"]);
+    await new Promise(resolve => { setImmediate(resolve); });
+    expect(channel.sent).toEqual([]);
+  });
+
+  test("a server without an IPC channel, as that of npm start in production, listens to nothing and boots nothing", () => {
+    const channel = Object.assign(new EventEmitter(), { connected: false, send: undefined });
+    const { done, served } = testServed();
+    answerTheEndToEndTests(served, () => {}, { channel, env: {} });
+    expect([channel.listenerCount("message"), done]).toEqual([0, []]);
   });
 });

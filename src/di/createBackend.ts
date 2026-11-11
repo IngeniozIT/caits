@@ -11,6 +11,7 @@ import { ReportError, reportToConsole } from "../messaging/ReportError.js";
 import { RequestEvents } from "../messaging/RequestEvents.js";
 import { TimerController } from "../messaging/TimerController.js";
 import { bind, Container, type Binding, type Concrete } from "./Container.js";
+import { DataDirectory } from "./DataDirectory.js";
 import type { BackendModules, Class, UseCase } from "./discover.js";
 import { RequestContext } from "./RequestContext.js";
 
@@ -21,6 +22,11 @@ export type BackendOptions = {
   nextEventId?: () => string;
   /** The clock of the timer controllers: setInterval when not given. */
   schedule?: Schedule;
+  /**
+   * The folder of the data of every context, in place of the DataDirectory that shared or a context binds: the end-to-end tests give
+   * each test a folder of its own.
+   */
+  dataDirectory?: string;
 };
 
 /** Runs a turn every `every` milliseconds, until the function that it gives is called. */
@@ -90,7 +96,8 @@ const SHARED = "shared";
  */
 export function createBackend(modules: BackendModules, options: BackendOptions = {}) {
   const reportError = options.reportError ?? reportToConsole;
-  const shared = new Container([bind(ReportError).toValue(reportError), ...modules.shared, ...(options.replace?.shared ?? [])]);
+  const dataDirectory = options.dataDirectory === undefined ? [] : [bind(DataDirectory).toValue(options.dataDirectory)];
+  const shared = new Container([bind(ReportError).toValue(reportError), ...modules.shared, ...(options.replace?.shared ?? []), ...dataDirectory]);
   const contexts = new Map<string, Context>();
   const owners = new Map<unknown, Context>();
   const listeners = new Set<Listener>();
@@ -227,7 +234,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     const own = new BackendEventBus({ map: { inputsFor: (event, envelope) => ownInputs(name, contextMap.reactionsFor(event, envelope)) }, send: carry, nextEventId, reportError });
     buses.push(own);
     const reacts = (event: DomainEvent, request: Correlation) => { if (contextMap.reactsTo(event)) own.publish(event, request); };
-    const context = { container: shared.child([...bindings, ...(options.replace?.[name] ?? [])]), useCases, timers: controllers.filter(isTimer), shares, reacts, listeners: new Set<Listener>() };
+    const context = { container: shared.child([...bindings, ...(options.replace?.[name] ?? []), ...dataDirectory]), useCases, timers: controllers.filter(isTimer), shares, reacts, listeners: new Set<Listener>() };
     if (!context.container.has(ContextEvents)) context.container.use(ContextEvents, { ...subscriberOf(context.listeners), signal: stopping.signal });
     for (const { input } of useCases) owners.set(input, context);
     for (const controller of controllers) owners.set(controller, context);
