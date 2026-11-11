@@ -313,7 +313,7 @@ const cases = [
   { rule: "event-type-names-context", breaks: "the type of an event is not its name", files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.load" as const; }\n' } },
 
   { rule: "frontend-presentation-shape", breaks: "the presentation holds a helper out of a view", files: { "src/frontend/notes/presentation/helpers.ts": "export const trim = (text: string) => text.trim();\n" } },
-  { rule: "zod-in-presentation", breaks: "an adapter of the backend imports zod", files: { [backendAdapter]: `import { z } from "zod";\n${project[backendAdapter]}` } },
+  { rule: "zod-where-data-comes-in", breaks: "the di.ts of the backend imports zod", files: { "src/backend/notes/di.ts": `import { z } from "zod";\n${project["src/backend/notes/di.ts"]}` } },
   { rule: "marko-in-frontend-presentation", breaks: "an adapter of the frontend imports Marko", files: { [frontendAdapter]: `import "marko";\n${project[frontendAdapter]}` } },
   {
     rule: "dtos-sent-by-store", breaks: "a file of a view imports an input DTO",
@@ -947,14 +947,15 @@ export class AddNoteHttpController extends Controller {
   { rule: "frontend-presentation-shape", branch: "in another folder", files: { "src/frontend/notes/presentation/page/Home.marko": "<p>Notes</p>\n" }, expected: [
       ["src/frontend/notes/presentation/page/Home.marko", undefined, "page/Home.marko is in presentation/page/, but the presentation holds only view/, component/, store/ and NotesFrontend.ts, and the pages live in src/routes/_frontend/. Move a page to src/routes/_frontend/, and the rest into a view or a component."]
     ] },
-  { rule: "zod-in-presentation", branch: "in the backend", files: { [backendAdapter]: `import { z } from "zod";\n${project[backendAdapter]}` }, expected: [
-      ["src/backend/notes/infra/note-repository/in-memory-note-repository.ts", 1, "The infra imports zod, but in the backend only the controllers check data with zod. Check the data in the controller that receives it, and give the infra typed values."]
+  { rule: "zod-where-data-comes-in", branch: "in the backend", files: { "src/backend/notes/di.ts": `import { z } from "zod";\n${project["src/backend/notes/di.ts"]}` }, expected: [
+      ["src/backend/notes/di.ts", 1, "This di.ts imports zod, but only the presentation and the infra check data with zod: the data comes in there, through a request, a file, a database or another program. Check the data where it comes in, and give di.ts typed values."]
     ] },
-  { rule: "zod-in-presentation", branch: "in the frontend", files: { "src/frontend/notes/di.ts": `import "zod";\n${project["src/frontend/notes/di.ts"]}` }, expected: [
-      ["src/frontend/notes/di.ts", 1, "This di.ts imports zod, but in the frontend only the presentation and the adapters of the infra check data with zod. Check the data where it comes in, and give di.ts typed values."]
+  { rule: "zod-where-data-comes-in", branch: "in the frontend", files: { "src/frontend/notes/di.ts": `import "zod";\n${project["src/frontend/notes/di.ts"]}` }, expected: [
+      ["src/frontend/notes/di.ts", 1, "This di.ts imports zod, but only the presentation and the infra check data with zod: the data comes in there, through a request, a file, a database or another program. Check the data where it comes in, and give di.ts typed values."]
     ] },
-  { rule: "zod-in-presentation", branch: "in the infra of the frontend", files: { [frontendAdapter]: `import "zod";\n${project[frontendAdapter]}` }, expected: [] },
-  { rule: "zod-in-presentation", branch: "in a layer with a list", packages: { ...allowed, infra: ["zod"] }, files: { [backendAdapter]: `import "zod";\n${project[backendAdapter]}` }, expected: [] },
+  { rule: "zod-where-data-comes-in", branch: "in the infra of the backend", files: { [backendAdapter]: `import { z } from "zod";\n${project[backendAdapter]}` }, expected: [] },
+  { rule: "zod-where-data-comes-in", branch: "in the infra of the frontend", files: { [frontendAdapter]: `import "zod";\n${project[frontendAdapter]}` }, expected: [] },
+  { rule: "zod-where-data-comes-in", branch: "in a layer with a list", packages: { ...allowed, di: ["zod"] }, files: { "src/backend/notes/di.ts": `import "zod";\n${project["src/backend/notes/di.ts"]}` }, expected: [] },
   { rule: "marko-in-frontend-presentation", branch: "in the frontend", files: { [frontendAdapter]: `import "marko";\n${project[frontendAdapter]}` }, expected: [
       ["src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts", 1, "The infra imports marko, but only the presentation of the frontend and the routes use Marko. Move the template into a view of src/frontend/notes/presentation/view/, and give the view its data as input."]
     ] },

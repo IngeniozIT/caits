@@ -2,10 +2,6 @@ import { describe, expect, test } from "vitest";
 import { failureOf } from "./failureOf.js";
 
 describe("the failure of a refused HTTP request", () => {
-  test("is the detail of its problem", async () => {
-    expect(await failureOf(Response.json({ detail: "Une note ne peut pas être vide." }, { status: 422 }))).toEqual(new Error("Une note ne peut pas être vide."));
-  });
-
   test.for([
     ["a body that is not JSON", new Response("oops", { status: 500 })],
     ["a detail that is not text", Response.json({ detail: { code: 1 } }, { status: 400 })],

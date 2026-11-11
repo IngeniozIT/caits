@@ -3,6 +3,9 @@ import { join } from "node:path";
 import tseslint from "typescript-eslint";
 import { writeRouteTypes } from "@ingenioz-it/caits/quality/route-types";
 
+/** Why z.object is refused, and what reads instead. */
+const ZOD_OBJECT = "z.object drops the keys that it does not know, without an error: use z.strictObject for what a person or the app writes, which refuses them, and z.looseObject for what another program writes, which keeps them";
+
 /** This file is in quality/caits/: the root of the project is two folders up. */
 const root = join(import.meta.dirname, "../..");
 
@@ -26,6 +29,21 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/no-explicit-any": "error",
       "no-empty-pattern": ["error", { allowObjectPatternsAsParameters: true }]
+    }
+  },
+  // The code of the app gives no type to a value with `as`: `as` checks nothing, and a value that comes from out of the app (a body, a
+  // file, the answer of another program) may hold anything. Zod reads it, checks it, and gives its type. z.object drops the keys that it
+  // does not know without an error, as a key with a typo: z.strictObject refuses them, z.looseObject keeps them, for what another program
+  // writes, which adds keys from one version to the next. The tests give types with `as` as they need.
+  {
+    files: ["src/**/*.ts"],
+    ignores: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts"],
+    rules: {
+      "@typescript-eslint/no-unsafe-type-assertion": "error",
+      "no-restricted-imports": ["error", {
+        paths: ["zod", "zod/mini", "zod/v4", "zod/v4-mini"].map(name => ({ name, importNames: ["object"], message: ZOD_OBJECT }))
+      }],
+      "no-restricted-syntax": ["error", { selector: "CallExpression[callee.object.name=/^(z|zod)$/][callee.property.name='object']", message: ZOD_OBJECT }]
     }
   },
   // A context map translates an event into others: what the new events hold comes from the event that it reads (and, in the backend,

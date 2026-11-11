@@ -640,14 +640,12 @@ export const rules = [
     }
   },
   {
-    name: "zod-in-presentation",
-    description: "In a layer without a list in quality/imports.mjs, only the presentation (the controllers of the use cases, and the presentation of the frontend) and the infra of the frontend import zod. zod checks the data that comes in; the other layers get typed values. In a layer with a list, the list says it.",
+    name: "zod-where-data-comes-in",
+    description: "In a layer without a list in quality/imports.mjs, only the presentation (the controllers of the use cases, and the presentation of the frontend) and the infra (the adapters) import zod: the data comes in there, through a request, a file, a database or another program. zod checks it; the other layers get typed values. In a layer with a list, the list says it.",
     on: "import",
     check: ({ from, specifier }, { packages }) => {
-      if (!isPackage(specifier, "zod") || from.kind !== "layer" || packages[LISTS[from.layer]] || from.layer === "presentation" || (from.side === "frontend" && from.layer === "infra")) return;
-      return from.side === "backend"
-        ? `${subjectOf(from.layer)} imports zod, but in the backend only the controllers check data with zod. Check the data in the controller that receives it, and give ${objectOf(from.layer)} typed values.`
-        : `${subjectOf(from.layer)} imports zod, but in the frontend only the presentation and the adapters of the infra check data with zod. Check the data where it comes in, and give ${objectOf(from.layer)} typed values.`;
+      if (!isPackage(specifier, "zod") || from.kind !== "layer" || packages[LISTS[from.layer]] || from.layer === "presentation" || from.layer === "infra") return;
+      return `${subjectOf(from.layer)} imports zod, but only the presentation and the infra check data with zod: the data comes in there, through a request, a file, a database or another program. Check the data where it comes in, and give ${objectOf(from.layer)} typed values.`;
     }
   },
   {

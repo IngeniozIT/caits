@@ -19,7 +19,7 @@ export class FrontendEventBus<E> implements EventPublisher<E>, EventSubscriber<E
     if (this.delivering) return;
     this.delivering = true;
     try {
-      while (this.waiting.length > 0) this.deliver(this.waiting.shift() as E);
+      for (let next = this.waiting.shift(); next !== undefined; next = this.waiting.shift()) this.deliver(next);
     } finally {
       this.delivering = false;
     }

@@ -4,7 +4,7 @@ type EventClass<E> = abstract new (...args: never[]) => E;
  * One line of the context map of a frontend context: an event of the context shared that it hears, which becomes events of the context,
  * or an event of the context that it shares, which becomes events of the context shared.
  */
-export type Line = { readonly shares: boolean; readonly event: EventClass<object>; readonly events: (event: never) => object[] };
+export type Line = { readonly shares: boolean; readonly event: EventClass<object>; readonly events: (event: unknown) => object[] };
 
 /**
  * A line that hears the context shared, in the context map of a frontend context (its context-map.ts): when this event of shared comes
@@ -12,7 +12,8 @@ export type Line = { readonly shares: boolean; readonly event: EventClass<object
  * its own context and the context shared: two contexts never name each other.
  */
 export function when<E extends object>(event: EventClass<E>, events: (event: E) => object[]): Line {
-  return { shares: false, event, events };
+  // The line reads only its event: another event gives none.
+  return { shares: false, event, events: (heard: unknown) => heard instanceof event ? events(heard) : [] };
 }
 
 /**
@@ -21,13 +22,13 @@ export function when<E extends object>(event: EventClass<E>, events: (event: E) 
  * into events of its own. The event of the context holds what the events of shared need.
  */
 export function share<E extends object>(event: EventClass<E>, events: (event: E) => object[]): Line {
-  return { shares: true, event, events };
+  return { shares: true, event, events: (told: unknown) => told instanceof event ? events(told) : [] };
 }
 
 /**
  * The events that a map gives for an event, line by line, none when no line reads it: for an event of shared that it hears, events of
  * the context; for an event of the context that it shares, events of shared.
  */
-export function eventsFor(map: readonly Line[], event: object): object[] {
-  return map.filter(line => event instanceof line.event).flatMap(line => line.events(event as never));
+export function eventsFor(map: readonly Line[], event: unknown): object[] {
+  return map.flatMap(line => line.events(event));
 }

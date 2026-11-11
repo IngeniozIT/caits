@@ -34,7 +34,6 @@ export type Upgrade = { accept(connection: Connection): Socket | undefined };
 /** Where a request of the web holds the upgrade that the server offers: serve.js names the same symbol. */
 const UPGRADE = Symbol.for("caits.upgrade");
 
-type Offering = { [UPGRADE]?: Upgrade };
 
 /** Offers an upgrade with a request of the web, as the server does: the presentation tests of a socket controller do it too. */
 export function offerUpgrade(request: Request, upgrade: Upgrade): void {
@@ -43,5 +42,9 @@ export function offerUpgrade(request: Request, upgrade: Upgrade): void {
 
 /** The upgrade that the server offers with a request of the web, if it asks for one. */
 export function upgradeOf(request: Request): Upgrade | undefined {
-  return (request as Offering)[UPGRADE];
+  const offered: unknown = Reflect.get(request, UPGRADE);
+  return isUpgrade(offered) ? offered : undefined;
 }
+
+/** Whether a value is the upgrade that the server offers: an object that accepts it. */
+const isUpgrade = (value: unknown): value is Upgrade => typeof value === "object" && value !== null && "accept" in value && typeof value.accept === "function";

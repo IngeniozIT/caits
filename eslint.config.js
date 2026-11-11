@@ -34,6 +34,24 @@ export default tseslint.config(
     rules: { "no-control-regex": "off" }
   },
   {
+    // The code of CAITS gives no type with `as`, as the code of a project: a value that comes from out of the kernel is checked before it
+    // is read. The tests and the tools of the tests give types as they need.
+    files: ["src/**/*.ts"],
+    ignores: ["src/**/*.test.ts", "src/testing/**"],
+    rules: { "@typescript-eslint/no-unsafe-type-assertion": "error" }
+  },
+  {
+    // The erasure of types in the kernel, which TypeScript cannot check, and which comes from the kernel itself, never from out of the
+    // app: the container gives back the instance of a key, which it keeps without its type; the plugin of the kernel writes on a class
+    // its dependencies and its input DTO, which come back without a type, as the modules that it discovers; the registry of a $global
+    // keeps the frontends by name; the message bus gives back what the handler of a DTO answers, which its controller reads as its output.
+    files: [
+      "src/di/Container.ts", "src/di/createBackend.ts", "src/di/createFrontend.ts", "src/di/discover.ts", "src/di/frontend.ts", "src/messaging/Controller.ts",
+      "src/messaging/StreamController.ts", "src/messaging/SocketController.ts"
+    ],
+    rules: { "@typescript-eslint/no-unsafe-type-assertion": "off" }
+  },
+  {
     // Frontends starts empty: each context adds its frontend to it, by declaration merging.
     files: ["src/di/frontend.ts"],
     rules: { "@typescript-eslint/no-empty-object-type": "off" }

@@ -126,10 +126,11 @@ const PACKAGE = {
 
 /**
  * The packages that a project needs. CAITS suggests the versions that it uses itself: those of its own dependencies. The server of the
- * app needs ws for its WebSockets: a project installs CAITS as a development dependency, which an image of production leaves out.
+ * app needs ws for its WebSockets: a project installs CAITS as a development dependency, which an image of production leaves out. The
+ * code of the app reads with zod what comes from out of it: a body, a file, the answer of another program.
  */
 const TOOLS = {
-  dependencies: ["@marko/run", "marko", "ws"],
+  dependencies: ["@marko/run", "marko", "ws", "zod"],
   devDependencies: [
     "@eslint/js", "@marko/compiler", "@marko/type-check", "@playwright/test", "@stryker-mutator/core", "@stryker-mutator/typescript-checker",
     "@stryker-mutator/vitest-runner", "@types/node", "@vitest/coverage-v8", "eslint", "happy-dom", "sass", "typescript", "typescript-eslint",

@@ -101,12 +101,12 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   const reactionsEnd = new AbortController();
 
   /** The context of an input DTO, or of a controller: the error of an input is that of the message bus, which names the fix. */
-  const ownerOf = (owned: Class, refusal: () => Error): Context => {
+  const ownerOf = (owned: unknown, refusal: () => Error): Context => {
     const context = owners.get(owned);
     if (!context) throw refusal();
     return context;
   };
-  const ownerOfInput = (input: object): Context => ownerOf(input.constructor as Class, () => new UnknownInputError(input.constructor.name));
+  const ownerOfInput = (input: object): Context => ownerOf(input.constructor, () => new UnknownInputError(input.constructor.name));
 
   /**
    * The container of a request, and its message bus: each input DTO gets a new handler, in a container of its own, with the

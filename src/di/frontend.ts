@@ -40,8 +40,8 @@ function frontendNamed($global: object, name: string): unknown {
     if (!context) throw new Error(`No frontend context is named ${name}`);
     const frontend = createFrontend(context, ($global as Global).fetch ?? ((input, init) => fetch(input, init)));
     frontends.set(name, frontend);
-    if (name === SHARED) frontend.events.subscribe(event => { hear($global, event as object); });
-    frontend.events.subscribe(event => { tell($global, context.map, event as object); });
+    if (name === SHARED) frontend.events.subscribe(event => { hear($global, event); });
+    frontend.events.subscribe(event => { tell($global, context.map, event); });
   }
   return frontends.get(name);
 }
@@ -53,7 +53,7 @@ const lines = (map: readonly Line[], shares: boolean) => map.filter(line => line
  * An event of a context, on its bus: the events of shared that the lines of its map that share give go to the shared bus of the $global.
  * The frontend of shared is built when a context first shares an event.
  */
-function tell($global: object, map: readonly Line[], event: object): void {
+function tell($global: object, map: readonly Line[], event: unknown): void {
   const told = eventsFor(lines(map, true), event);
   if (told.length === 0) return;
   const { events: shared } = frontendNamed($global, SHARED) as { events: EventPublisher<object> };
@@ -65,7 +65,7 @@ function tell($global: object, map: readonly Line[], event: object): void {
  * the lines that hear it give on its own bus, its frontend built if no view asked for it yet. A context that does not hear it is not
  * built.
  */
-function hear($global: object, event: object): void {
+function hear($global: object, event: unknown): void {
   for (const [name, context] of Object.entries(discoveredFrontends)) {
     const events = eventsFor(lines(context.map, false), event);
     if (events.length === 0) continue;

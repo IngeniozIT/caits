@@ -68,6 +68,14 @@ describe("init", () => {
     expect(packageOf(root).dependencies.ws).toBe(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies.ws);
   });
 
+  test("gives the code of the app zod, at the version that CAITS uses: it reads what comes from out of the app", () => {
+    const root = newFolder();
+
+    init(root, "caits");
+
+    expect(packageOf(root).dependencies.zod).toBe(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).devDependencies.zod);
+  });
+
   test("overrides the versions that the tools ask for and that have an advisory, and denies the install scripts that the tools work without", () => {
     const root = newFolder();
 
@@ -197,7 +205,7 @@ describe("init", () => {
     ]);
     const written = packageOf(root);
     expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev" } });
-    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws });
+    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws, zod: SUGGESTED.dependencies.zod });
     expect(written.devDependencies.marko).toBe("^5.0.0");
   });
 

@@ -26,6 +26,7 @@ A CAITS project (Clean Architecture In TypeScript): a Marko app with a backend a
 - Write the test first. The coverage and the mutation score stay at 100%.
 - A test reads only its own context and shared: no test crosses contexts.
 - A check that fails names the file and the rule: fix the code, not the rule.
+- The code of the app gives no type with `as`. What comes from out of the app (a body, a file, a row of a database, the answer of another program) is read with zod, in the controller or the adapter that gets it: `z.strictObject` for what a person or the app writes, `z.looseObject` for what another program writes, never `z.object`. A type guard narrows a value; `messageOf` and `codeOf` (`@ingenioz-it/caits/messageOf`, `@ingenioz-it/caits/codeOf`) read what a `catch` gets.
 - No comment turns off a check (`eslint-disable`, `@ts-ignore`, `v8 ignore`, `Stryker disable`), and no test is skipped. An exception lives in `quality/`, as narrow as it can be.
 - Do not change `quality/` (the rules, the thresholds, the configuration of the tools) without asking.
 
