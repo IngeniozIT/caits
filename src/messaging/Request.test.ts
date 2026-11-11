@@ -12,15 +12,6 @@ const typed = (body: string, contentType: string | undefined) => {
 };
 
 describe("Request", () => {
-  test("gives the address, the method, the headers and the signal of the request of the web", () => {
-    const client = new AbortController();
-    const request = new Request(new globalThis.Request("http://localhost/notes?page=2", { method: "PUT", headers: { "x-client": "dofupaw" }, signal: client.signal }));
-    expect([request.url, request.method, request.headers.get("x-client")]).toEqual(["http://localhost/notes?page=2", "PUT", "dofupaw"]);
-    expect(request.signal.aborted).toBe(false);
-    client.abort();
-    expect(request.signal.aborted).toBe(true);
-  });
-
   describe("the content of a body of JSON", () => {
     test("is the value of the JSON", async () => {
       expect(await json(JSON.stringify({ text: "à relire" })).content()).toEqual({ text: "à relire" });

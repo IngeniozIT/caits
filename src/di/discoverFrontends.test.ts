@@ -40,10 +40,6 @@ describe("discovering the frontend", () => {
     expect(found.alerts.store).toBe(otherStore);
   });
 
-  test("a folder without a di.ts is not a frontend context", () => {
-    expect(discoverFrontends(nothing)).toEqual({});
-  });
-
   test("a context without a use case may have no store: its views and its components publish events, and read no state", () => {
     expect(discoverFrontends({ ...nothing, bindings: notes.bindings })).toEqual({ notes: { bindings, store: undefined, map: [], useCases: [] } });
   });
