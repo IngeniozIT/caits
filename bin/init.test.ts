@@ -54,7 +54,7 @@ describe("init", () => {
       name: "my-app",
       private: true,
       type: "module",
-      scripts: { check: "caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e" },
+      scripts: { check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation" },
       dependencies: { marko: SUGGESTED.dependencies.marko },
       devDependencies: { "@ingenioz-it/caits": "github:owner/caits#v9", sass: SUGGESTED.devDependencies.sass, typescript: SUGGESTED.devDependencies.typescript }
     });

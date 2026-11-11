@@ -23,6 +23,7 @@ const USAGE = `Usage: caits <command>
   update               Writes the defaults of the installed CAITS in ${DEFAULTS_FOLDER}/. Run it after you install another version.
   dev                  Starts the development server.
   check <script>…      Runs the npm scripts of the checks at once. Shows the output of the checks that fail, and only theirs.
+                       --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.
   e2e                  Runs the end-to-end tests on the production build.
   mutation             Runs the mutation tests (Stryker), runs again with more time the mutants that the clock stopped, then gives

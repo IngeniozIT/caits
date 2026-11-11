@@ -106,7 +106,7 @@ const PACKAGE = {
     "test:coverage": "vitest run --config quality/vite.config.ts --coverage --reporter=default --reporter=@ingenioz-it/caits/quality/test-docs/vitest-reporter",
     "test:mutation": "caits mutation",
     tdd: "vitest --config quality/vite.config.ts",
-    check: "caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"
+    check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
   },
   // The versions that the tools ask for have advisories, which their later versions fix: ESLint, typescript-eslint, Stryker and glob ask
   // for minimatch 10, @marko/run for glob 13, and Stryker, through typed-rest-client, for qs 6.15.1. npm installs the fixed versions in
