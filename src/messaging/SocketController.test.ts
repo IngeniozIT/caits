@@ -5,7 +5,7 @@ import type { ContextEvents } from "./ContextEvents.js";
 import { InvalidInputError } from "./Controller.js";
 import type { MessageBus } from "./MessageBus.js";
 import type { Request } from "./Request.js";
-import { SocketController } from "./SocketController.js";
+import { SocketController, type SocketMessage } from "./SocketController.js";
 import { offerUpgrade, type Connection } from "./upgrades.js";
 import { flushPromises } from "../testing/shared/time.js";
 
@@ -26,24 +26,24 @@ class TalkSocketController extends SocketController<Ask, number> {
     return new Ask(question);
   }
 
-  protected toMessage(event: DomainEvent): string | undefined {
+  protected toMessage(event: DomainEvent): SocketMessage | undefined {
     if (event instanceof Thought && event.idea === "broken") throw new Error("cannot write");
-    return event instanceof Said ? `said ${event.word}` : undefined;
+    return event instanceof Said ? { event: "said", data: event.word } : undefined;
   }
 
-  protected toOutputMessage(output: number): string | undefined {
+  protected toOutputMessage(output: number): SocketMessage | undefined {
     if (output < 0) throw new Error("cannot count");
-    return output === 0 ? undefined : `${output} words`;
+    return output === 0 ? undefined : { event: "count", data: output };
   }
 
-  protected override toMessageDto(text: string): object {
-    const { word } = this.contentOf(text) as { word?: unknown };
+  protected override toMessageDto(message: unknown): object {
+    const { word } = message as { word?: unknown };
     if (typeof word !== "string") throw new InvalidInputError("no word", [{ path: ["word"] }]);
     return new Tell(word);
   }
 
-  protected override toAnswer(output: unknown, text: string): string | undefined {
-    return output === undefined ? undefined : `${text} gives ${JSON.stringify(output)}`;
+  protected override toAnswer(output: unknown, message: unknown): SocketMessage | undefined {
+    return output === undefined ? undefined : { event: "answer", data: { message, output } };
   }
 
   protected override toErrorResponse(error: unknown, request: Request): Response | Promise<Response> {
@@ -68,7 +68,7 @@ class HoldingFeedSocketController extends FeedSocketController {
 
 /** A socket that cannot write an error. */
 class MuteErrorSocketController extends TalkSocketController {
-  protected override toErrorMessage(): Promise<string> {
+  protected override toErrorMessage(): Promise<SocketMessage> {
     return Promise.reject(new Error("cannot explain"));
   }
 }
@@ -76,8 +76,8 @@ class MuteErrorSocketController extends TalkSocketController {
 /** A socket with the defaults: it writes the words, nothing for the output, and takes no message. */
 class PlainSocketController extends SocketController<Ask, number> {
   protected toDto(): Ask { return new Ask("plain"); }
-  protected toMessage(event: DomainEvent): string | undefined { return event instanceof Said ? `said ${event.word}` : undefined; }
-  protected toOutputMessage(): string | undefined { return undefined; }
+  protected toMessage(event: DomainEvent): SocketMessage | undefined { return event instanceof Said ? { event: "said", data: event.word } : undefined; }
+  protected toOutputMessage(): SocketMessage | undefined { return undefined; }
 }
 
 /** The events of the tests: the handlers and the test publish them, and the test ends them, as the backend stops. */
@@ -146,6 +146,10 @@ function client(question?: string, { signal, refused = false, headers = {} }: { 
 
 const problemOf = (status: number, slug: string, title: string, detail?: string, extensions: object = {}) =>
   JSON.stringify({ event: "problem", data: { type: `urn:caits:problem:${slug}`, title, status, detail, ...extensions } });
+/** The text of a message that the socket writes. */
+const said = (word: string) => JSON.stringify({ event: "said", data: word });
+const count = (words: number) => JSON.stringify({ event: "count", data: words });
+const answer = (message: unknown, output: unknown) => JSON.stringify({ event: "answer", data: { message, output } });
 const internal = JSON.stringify({ event: "problem", data: { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 } });
 
 describe("SocketController", () => {
@@ -224,9 +228,9 @@ describe("SocketController", () => {
 
     const response = await controller.handle(talking.request);
 
-    expect([response.status, talking.received]).toEqual([200, ["said Hello"]]);
+    expect([response.status, talking.received]).toEqual([200, [said("Hello")]]);
     expect(talking.connection).toMatchObject({ pingMs: 50, maxSize: 1000 });
-    await expect.poll(() => talking.received).toEqual(["said Hello", "said world", "2 words"]);
+    await expect.poll(() => talking.received).toEqual([said("Hello"), said("world"), count(2)]);
     expect(sent).toEqual([new Ask("greet")]);
     expect(talking.closed).toBeUndefined();
     expect(request.listening()).toBe(1);
@@ -347,7 +351,7 @@ describe("SocketController", () => {
     context.publish(new Said("later"));
     context.publish(new Thought("ignored"));
 
-    expect(following.received).toEqual(["3 words", "said later"]);
+    expect(following.received).toEqual([count(3), said("later")]);
     expect(context.listening()).toBe(1);
   });
 
@@ -374,7 +378,7 @@ describe("SocketController", () => {
     await controller.handle(following.request);
     context.publish(new Said("word 2"));
 
-    expect(following.received).toEqual(["2 words", "said word 3", "said word 2"]);
+    expect(following.received).toEqual([count(2), said("word 3"), said("word 2")]);
   });
 
   test("by default, a state holds no event: each event that came before it is written after it", async () => {
@@ -386,7 +390,7 @@ describe("SocketController", () => {
 
     await controller.handle(following.request);
 
-    expect(following.received).toEqual(["2 words", "said word 2"]);
+    expect(following.received).toEqual([count(2), said("word 2")]);
   });
 
   test("each message of the client goes to the message bus, as the DTO that toMessageDto gives, with the signal of the connection; its answer is a message", async () => {
@@ -398,7 +402,7 @@ describe("SocketController", () => {
     talking.send('{"word":"nothing"}');
 
     await expect.poll(() => sent).toEqual([new Ask("greet"), new Tell("hello"), new Tell("nothing")]);
-    await expect.poll(() => talking.received).toEqual(['{"word":"hello"} gives 5']);
+    await expect.poll(() => talking.received).toEqual([answer({ word: "hello" }, 5)]);
     expect(signals[1]).toBe(signals[0]);
     expect(signals[2]).toBe(signals[0]);
   });
@@ -417,7 +421,7 @@ describe("SocketController", () => {
     await expect.poll(() => talking.received).toEqual([
       problemOf(400, "invalid-request-body", "Invalid request body", "The message is not JSON"),
       problemOf(422, "invalid-request-body", "Invalid request body", "no word", { issues: [{ path: ["word"] }] }),
-      '{"word":"hi"} gives "hi"'
+      answer({ word: "hi" }, "hi")
     ]);
     expect(sent).toEqual([new Ask("greet"), new Tell("hi")]);
     expect([talking.closed, reported]).toEqual([undefined, []]);
@@ -439,6 +443,22 @@ describe("SocketController", () => {
     expect([talking.closed, reported]).toEqual([undefined, [new Error("disk full")]]);
   });
 
+  test("the error of a message gets the value of its JSON, and none for a message that is not JSON", async () => {
+    const { controller } = setUp(async () => 0, class extends TalkSocketController {
+      protected override toErrorMessage(_error: unknown, _request: Request, message?: unknown): Promise<SocketMessage> {
+        return Promise.resolve({ event: "problem", data: { message: message ?? "none" } });
+      }
+    });
+    const talking = client("greet");
+    await controller.handle(talking.request);
+
+    talking.send("{}");
+    await expect.poll(() => talking.received).toHaveLength(1);
+    talking.send("not json");
+
+    await expect.poll(() => talking.received).toEqual([JSON.stringify({ event: "problem", data: { message: {} } }), JSON.stringify({ event: "problem", data: { message: "none" } })]);
+  });
+
   test("a socket takes no message by default: each one gets a problem", async () => {
     const { controller, sent } = setUp(async () => 0, PlainSocketController);
     const talking = client("greet");
@@ -452,12 +472,12 @@ describe("SocketController", () => {
 
   test("by default, the answer of a message writes nothing", async () => {
     const { controller, sent } = setUp(async () => 1, class extends PlainSocketController {
-      protected override toMessageDto(text: string): object { return new Tell(text); }
+      protected override toMessageDto(message: unknown): object { return new Tell(String(message)); }
     });
     const talking = client("greet");
     await controller.handle(talking.request);
 
-    talking.send("hello");
+    talking.send('"hello"');
 
     await expect.poll(() => sent).toEqual([new Ask("plain"), new Tell("hello")]);
     await flushPromises();
@@ -466,7 +486,7 @@ describe("SocketController", () => {
 
   test("an answer that it cannot write is an error of its message", async () => {
     const { controller, reported } = setUp(async dto => dto instanceof Tell ? -1 : 0, class extends TalkSocketController {
-      protected override toAnswer(): string | undefined { throw new Error("cannot answer"); }
+      protected override toAnswer(): SocketMessage | undefined { throw new Error("cannot answer"); }
     });
     const talking = client("greet");
     await controller.handle(talking.request);
@@ -489,7 +509,7 @@ describe("SocketController", () => {
     talking.send('{"word":"hello"}');
 
     await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual(["said Hello"]);
+    expect(talking.received).toEqual([said("Hello")]);
     expect(reported).toEqual([new Error("disk full"), new Error("cannot explain")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
   });
@@ -504,7 +524,7 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual(["said Hello", internal]);
+    expect(talking.received).toEqual([said("Hello"), internal]);
     expect(reported).toEqual([new Error("model crashed")]);
     expect(request.listening()).toBe(0);
   });
@@ -520,7 +540,7 @@ describe("SocketController", () => {
     const talking = client("greet");
     await breaking.controller.handle(talking.request);
     await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual(["said Hello", internal]);
+    expect(talking.received).toEqual([said("Hello"), internal]);
     expect(breaking.reported).toEqual([new Error("cannot write")]);
     expect(breaking.signals.map(signal => signal?.aborted)).toEqual([true]);
 
@@ -545,7 +565,7 @@ describe("SocketController", () => {
     await controller.handle(following.request);
 
     await expect.poll(() => following.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(following.received).toEqual(["2 words", internal]);
+    expect(following.received).toEqual([count(2), internal]);
     expect(reported).toEqual([new Error("cannot tell")]);
   });
 
@@ -559,7 +579,7 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual(["said Hello"]);
+    expect(talking.received).toEqual([said("Hello")]);
     expect(reported).toEqual([new Error("model crashed"), new Error("cannot explain")]);
   });
 
@@ -583,7 +603,7 @@ describe("SocketController", () => {
     await flushPromises();
 
     expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
-    expect(talking.received).toEqual(["said Hello"]);
+    expect(talking.received).toEqual([said("Hello")]);
     expect([talking.closed, request.listening()]).toEqual([undefined, 0]);
     // It no longer waits for the backend to stop.
     expect(getEventListeners(context.signal, "abort")).toEqual([]);
@@ -601,7 +621,7 @@ describe("SocketController", () => {
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
     expect(context.listening()).toBe(0);
     context.publish(new Said("too late"));
-    expect(following.received).toEqual(["1 words"]);
+    expect(following.received).toEqual([count(1)]);
 
     // A message that comes while the close ends goes nowhere.
     following.send('{"word":"late"}');
@@ -610,7 +630,7 @@ describe("SocketController", () => {
 
     const late = client("follow");
     await controller.handle(late.request);
-    expect([late.received, late.closed]).toEqual([["1 words"], { code: 1001, reason: "The server stops" }]);
+    expect([late.received, late.closed]).toEqual([[count(1)], { code: 1001, reason: "The server stops" }]);
   });
 
   test("a socket of the connection closes too when the backend stops", async () => {

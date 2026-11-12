@@ -5,7 +5,7 @@ import type { MessageBus } from "./MessageBus.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
 import { Request } from "./Request.js";
 import type { RequestEvents } from "./RequestEvents.js";
-import { SSE_HEADERS, sseComment, sseEvent } from "./sse.js";
+import { SSE_HEADERS, sseComment, sseEventOf, type ServerSentEvent } from "./sse.js";
 import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
 
 /**
@@ -13,6 +13,9 @@ import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
  * request, which came before the stream started.
  */
 type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { readonly error: unknown } | { readonly text: string };
+
+/** The text of a server-sent event in the stream, or none. */
+const textOf = (event: ServerSentEvent | undefined) => event === undefined ? undefined : sseEventOf(event);
 
 /**
  * Turns a request into an input DTO, sends it to the message bus, and streams the answer as server-sent events: what the handler
@@ -24,6 +27,8 @@ type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { r
  *   stream of a request goes on, as any request that the server lets end.
  * - An EventSource, in a browser, connects again to a stream that ends, with the same GET: a feed gives its state again. It would run the
  *   use case of a stream of a request again and again: its client closes it at the last event, or the API takes POST.
+ * - `toChunk` and `toOutputChunk` give the server-sent event of an event and of the output, `{ event, data }`, and CAITS writes its data
+ *   in JSON: a client of the browser reads it with `JSON.parse(event.data)`.
  * - Until the first event that it writes, or the output, an error is a response, as a Controller gives it (`toErrorResponse`): an event
  *   that it does not write, as one for another context, decides nothing, since the client reads nothing of it. An event that it cannot
  *   write is then an error too. Once the stream started, an error goes in the stream (`toErrorChunk`), which ends: an error of the
@@ -53,11 +58,11 @@ export abstract class StreamController<Dto extends object, Output> {
 
   protected abstract toDto(request: Request): Dto | Promise<Dto>;
 
-  /** The text of an event in the stream: nothing writes nothing. */
-  protected abstract toChunk(event: DomainEvent): string | undefined;
+  /** The server-sent event of an event, `{ event, data }`, whose data CAITS writes in JSON: nothing writes nothing. */
+  protected abstract toChunk(event: DomainEvent): ServerSentEvent | undefined;
 
-  /** The text of the output in the stream: the end of the answer of a request, or the state at the start of a feed. */
-  protected abstract toOutputChunk(output: Output): string | undefined;
+  /** The server-sent event of the output: the end of the answer of a request, or the state at the start of a feed. Nothing writes nothing. */
+  protected abstract toOutputChunk(output: Output): ServerSentEvent | undefined;
 
   /** The response to an error before the stream starts: as a Controller gives it. A controller answers its own errors first. */
   protected toErrorResponse(error: unknown, _request: Request): Response | Promise<Response> {
@@ -65,12 +70,12 @@ export abstract class StreamController<Dto extends object, Output> {
   }
 
   /**
-   * The text of an error once the stream started: the error is reported, and the event tells nothing of it. The event is a "problem",
-   * as CAITS names its errors: an EventSource, in a browser, gives the name "error" to a connection that fails or ends.
+   * The server-sent event of an error once the stream started: the error is reported, and the event tells nothing of it. The event is a
+   * "problem", as CAITS names its errors: an EventSource, in a browser, gives the name "error" to a connection that fails or ends.
    */
-  protected toErrorChunk(error: unknown): string {
+  protected toErrorChunk(error: unknown): ServerSentEvent {
     this.reportError(error);
-    return sseEvent(JSON.stringify({ title: "Internal server error" }), { event: "problem" });
+    return { event: "problem", data: { title: "Internal server error" } };
   }
 
   /**
@@ -95,8 +100,9 @@ export abstract class StreamController<Dto extends object, Output> {
     return SSE_HEADERS;
   }
 
+  /** The text of the comment that keeps a silent stream alive: a client of the browser ignores it. */
   protected toKeepAlive(): string {
-    return sseComment("keep-alive");
+    return "keep-alive";
   }
 
   /** Answers a request of the web: the methods of the controller read it through the Request of CAITS. */
@@ -127,7 +133,7 @@ export abstract class StreamController<Dto extends object, Output> {
       let kept = item;
       if (this.follows === "request" && "event" in item) {
         try {
-          const text = this.toChunk(item.event);
+          const text = textOf(this.toChunk(item.event));
           if (text === undefined) return;
           kept = { text };
         } catch (error) {
@@ -197,7 +203,7 @@ export abstract class StreamController<Dto extends object, Output> {
           void this.scheduler.wait(this.keepAliveMs, signal).then(() => {
             if (signal.aborted) return;
             try {
-              write(this.toKeepAlive());
+              write(sseComment(this.toKeepAlive()));
             } catch (error) {
               failToWrite(error);
             }
@@ -211,7 +217,7 @@ export abstract class StreamController<Dto extends object, Output> {
         // An error ends the stream with its event; when the controller cannot write the event, it reports both errors.
         const fail = (error: unknown) => {
           try {
-            write(this.toErrorChunk(error));
+            write(textOf(this.toErrorChunk(error)));
           } catch (failure) {
             this.reportError(error);
             this.reportError(failure);
@@ -229,11 +235,11 @@ export abstract class StreamController<Dto extends object, Output> {
             if ("text" in item) {
               write(item.text);
             } else if ("event" in item) {
-              if (!(early.has(item) && this.stateHolds((first as { readonly output: Output }).output, item.event))) write(this.toChunk(item.event));
+              if (!(early.has(item) && this.stateHolds((first as { readonly output: Output }).output, item.event))) write(textOf(this.toChunk(item.event)));
             } else if ("error" in item) {
               fail(item.error);
             } else {
-              write(this.toOutputChunk(item.output as Output));
+              write(textOf(this.toOutputChunk(item.output as Output)));
               if (this.follows === "request") close();
             }
           } catch (error) {

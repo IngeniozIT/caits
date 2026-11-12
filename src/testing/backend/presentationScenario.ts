@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import type { TimerController } from "../../messaging/TimerController.js";
+import type { ServerSentEvent } from "../../messaging/sse.js";
 import { offerUpgrade, type Connection } from "../../messaging/upgrades.js";
 import { flushPromises } from "../shared/time.js";
 import type { startPresentationApplication } from "./presentationApplication.js";
@@ -23,6 +24,50 @@ const SOCKET_TURNS = 100;
 /** The headers of a request that asks for a WebSocket, as a browser sends them. */
 const HANDSHAKE: Readonly<Record<string, string>> = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
 
+
+/** A message of the client: a string is its text as it is (`"not json"`), any other value its JSON. */
+const textOf = (message: unknown) => typeof message === "string" ? message : JSON.stringify(message);
+
+/** The value of the JSON of a text, or the text itself when it is not JSON. */
+function valueOf(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+/** The messages that the socket wrote, as the test expects them: a string as the text as it is, any other value as the value of its JSON. */
+const asExpected = (received: readonly string[], expected: readonly unknown[]) =>
+  received.map((text, index) => typeof expected[index] === "string" ? text : valueOf(text));
+
+/** Where a client of server-sent events ends a line. */
+const LINE_BREAK = /\r\n|\r|\n/;
+
+/**
+ * The server-sent events of the text of a stream, as a browser reads them: the `event` and the `id` that each event writes, and the value
+ * of the JSON of its `data`, its lines joined by line breaks. A comment, and an event without data, count for nothing. The text after the
+ * last blank line is an event that has not ended: it is left out.
+ */
+function eventsOf(text: string): ServerSentEvent[] {
+  const events: ServerSentEvent[] = [];
+  let fields: { event?: string; id?: string } = {};
+  let data: string[] = [];
+  for (const line of text.split(LINE_BREAK)) {
+    if (line === "") {
+      if (data.length > 0) events.push({ ...fields, data: valueOf(data.join("\n")) });
+      fields = {};
+      data = [];
+    }
+    // A field is its name, a colon and its value, after one space. A line without a colon is a field without a value; a comment, which
+    // starts with a colon, and a blank line have no name.
+    const [name, ...colons] = line.split(":");
+    const value = colons.join(":").replace(/^ /, "");
+    if (name === "event" || name === "id") fields[name] = value;
+    if (name === "data") data.push(value);
+  }
+  return events;
+}
 
 /** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
 type SocketClient = {
@@ -75,24 +120,28 @@ export class PresentationScenario {
     return this;
   }
 
-  /** The messages that the client of the socket sends once it opens, one after the other. */
-  givenTheClientSends(...texts: string[]): this {
+  /**
+   * The messages that the client of the socket sends once it opens, one after the other: a string is the text of the message as it is
+   * (`"not json"`), any other value its JSON.
+   */
+  givenTheClientSends(...messages: unknown[]): this {
     if (this.socket === undefined) throw new Error("PresentationScenario: call givenTheSocket(...) before givenTheClientSends(...).");
-    this.socket.sends.push(...texts);
+    this.socket.sends.push(...messages.map(textOf));
     return this;
   }
 
   /**
    * Opens the socket, sends the messages of the client, then reads what the socket writes, as many messages as the test expects, and no
-   * more: then the client leaves. The socket stays open until then, and the controller reports no error, but those of
-   * `expectItToReport`. The signal that went with each DTO aborts when the client leaves: the handlers see it leave.
+   * more: then the client leaves. A message is the value of its JSON, `{ event, data }`; a string is the text of a message as it is. The
+   * socket stays open until then, and the controller reports no error, but those of `expectItToReport`. The signal that went with each
+   * DTO aborts when the client leaves: the handlers see it leave.
    */
-  async expectTheSocketToReceive(...messages: string[]): Promise<void> {
+  async expectTheSocketToReceive(...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToReceive");
     for (let turns = 0; turns < SOCKET_TURNS && client.received.length < messages.length && client.closed === undefined; turns++) await flushPromises();
     // A message more than the test expects comes now, or never.
     await flushPromises();
-    expect(client.received).toEqual(messages);
+    expect(asExpected(client.received, messages)).toEqual(messages);
     expect(client.closed, "the server closed the socket").toBeUndefined();
     expect(this.app.reportedErrors, "the errors that the controller reported").toEqual(this.reported);
     await this.leave(connection);
@@ -100,13 +149,13 @@ export class PresentationScenario {
 
   /**
    * Opens the socket, sends the messages of the client, then reads what the socket writes until the server closes it: these messages,
-   * then the code of the close, 1011 when the controller fails. The signal that went with each DTO aborts then. The errors that the
-   * controller reported are in `app.reportedErrors`.
+   * then the code of the close, 1011 when the controller fails. A message is the value of its JSON, a string the text of a message as it
+   * is. The signal that went with each DTO aborts then. The errors that the controller reported are in `app.reportedErrors`.
    */
-  async expectTheSocketToClose(code: number, ...messages: string[]): Promise<void> {
+  async expectTheSocketToClose(code: number, ...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToClose");
     for (let turns = 0; turns < SOCKET_TURNS && client.closed === undefined; turns++) await flushPromises();
-    expect(client.received).toEqual(messages);
+    expect(asExpected(client.received, messages)).toEqual(messages);
     expect(client.closed?.code, "the code of the close").toBe(code);
     await this.leave(connection);
   }
@@ -180,27 +229,36 @@ export class PresentationScenario {
     this.app.messageBus.verify();
   }
 
-  /** Reads the whole stream of the response: its status, its headers (null for a header that it does not have), and its text. */
-  async expectTheStreamToBe(status: number, text: string, headers: Record<string, string | null> = {}): Promise<void> {
-    const response = await this.stream(status, headers);
-    expect(await response.text()).toBe(text);
+  /**
+   * Reads the whole stream of the response: its status, its headers (null for a header that it does not have), and its events, as a
+   * browser reads them, `{ event, id, data }`, with the value of the JSON of their data. A string is the text of the stream as it is, with
+   * its comments.
+   */
+  async expectTheStreamToBe(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
+    const text = await (await this.stream(status, headers)).text();
+    if (typeof events === "string") expect(text).toBe(events);
+    else expect(eventsOf(text)).toEqual(events);
     this.app.messageBus.verify();
   }
 
   /**
-   * Reads the start of the stream of the response, as long as the text, then the client leaves: the test of a feed, or of a client that
-   * leaves. The signal that went with each DTO aborts then: the handler sees the client leave.
+   * Reads the start of the stream of the response, as many events as the test expects, or as long as the text, then the client leaves:
+   * the test of a feed, or of a client that leaves. An event is `{ event, id, data }`, with the value of the JSON of its data; a string is
+   * the text of the start of the stream as it is, with its comments. The signal that went with each DTO aborts then: the handler sees the
+   * client leave.
    */
-  async expectTheStreamToStartWith(status: number, text: string, headers: Record<string, string | null> = {}): Promise<void> {
+  async expectTheStreamToStartWith(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
     const reader = (await this.stream(status, headers)).body!.getReader();
     const decoder = new TextDecoder();
+    const enough = (read: string) => typeof events === "string" ? read.length >= events.length : eventsOf(read).length >= events.length;
     let read = "";
-    while (read.length < text.length) {
+    while (!enough(read)) {
       const chunk = await reader.read();
       if (chunk.done) break;
       read += decoder.decode(chunk.value, { stream: true });
     }
-    expect(read.slice(0, text.length)).toBe(text);
+    if (typeof events === "string") expect(read.slice(0, events.length)).toBe(events);
+    else expect(eventsOf(read).slice(0, events.length)).toEqual(events);
     this.client.abort();
     await reader.cancel();
     await flushPromises();

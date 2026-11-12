@@ -4,7 +4,7 @@ import { DomainEvent } from "../DomainEvent.js";
 import { InvalidInputError } from "./Controller.js";
 import type { ContextEvents } from "./ContextEvents.js";
 import type { MessageBus } from "./MessageBus.js";
-import { sseComment, sseEvent } from "./sse.js";
+import { sseComment, sseEvent, type ServerSentEvent } from "./sse.js";
 import { StreamController } from "./StreamController.js";
 import type { Request } from "./Request.js";
 import { flushPromises } from "../testing/shared/time.js";
@@ -31,13 +31,13 @@ class AnswerStreamController extends StreamController<Ask, number> {
     return new Ask(question);
   }
 
-  protected toChunk(event: DomainEvent): string | undefined {
+  protected toChunk(event: DomainEvent): ServerSentEvent | undefined {
     if (event instanceof Thought && event.idea === "broken") throw new Error("cannot write");
-    return event instanceof Said ? sseEvent(event.word) : undefined;
+    return event instanceof Said ? { data: event.word } : undefined;
   }
 
-  protected toOutputChunk(output: number): string | undefined {
-    return output === 0 ? undefined : sseEvent(`${output} words`, { event: "end" });
+  protected toOutputChunk(output: number): ServerSentEvent | undefined {
+    return output === 0 ? undefined : { event: "end", data: `${output} words` };
   }
 
   /** A question that starts with "whole" asks for the whole answer at once. */
@@ -85,7 +85,7 @@ class BrokenKeepAliveStreamController extends AnswerStreamController {
 
 /** A controller that cannot write an error in the stream. */
 class MuteErrorStreamController extends AnswerStreamController {
-  protected override toErrorChunk(): string {
+  protected override toErrorChunk(): ServerSentEvent {
     throw new Error("cannot explain");
   }
 }
@@ -93,8 +93,8 @@ class MuteErrorStreamController extends AnswerStreamController {
 /** A controller with the defaults: it writes the words, and nothing for the output. */
 class PlainStreamController extends StreamController<Ask, number> {
   protected toDto(): Ask { return new Ask("plain"); }
-  protected toChunk(event: DomainEvent): string | undefined { return event instanceof Said ? sseEvent(event.word) : undefined; }
-  protected toOutputChunk(): string | undefined { return undefined; }
+  protected toChunk(event: DomainEvent): ServerSentEvent | undefined { return event instanceof Said ? { data: event.word } : undefined; }
+  protected toOutputChunk(): ServerSentEvent | undefined { return undefined; }
 }
 
 /** A controller with the defaults, for a request that asks for no stream: the output in JSON. */
@@ -135,7 +135,9 @@ function setUp(handle: (dto: Ask, events: ReturnType<typeof hub>) => Promise<num
 }
 
 /** The event of an error in the stream, by default. */
-const failure = sseEvent('{"title":"Internal server error"}', { event: "problem" });
+/** The text of a server-sent event, whose data the controller writes in JSON. */
+const chunk = (data: unknown, options?: { event?: string; id?: string }) => sseEvent(JSON.stringify(data), options);
+const failure = chunk({ title: "Internal server error" }, { event: "problem" });
 const ask = (question?: string, signal?: AbortSignal) => new globalThis.Request(`http://localhost/answer${question === undefined ? "" : `?q=${question}`}`, { signal });
 const text = (response: Response) => response.text();
 
@@ -155,7 +157,7 @@ describe("StreamController", () => {
     expect(response.headers.get("cache-control")).toBe("no-cache, no-transform");
     const chunks: string[] = [];
     for await (const chunk of response.body!) chunks.push(new TextDecoder().decode(chunk));
-    expect(chunks).toEqual([sseEvent("Hello"), sseEvent("world"), sseEvent("2 words", { event: "end" })]);
+    expect(chunks).toEqual([chunk("Hello"), chunk("world"), chunk("2 words", { event: "end" })]);
   });
 
   test("an output with no text ends the stream without a word, and it listens no more", async () => {
@@ -163,7 +165,7 @@ describe("StreamController", () => {
       events.publish(new Said("Hi"));
       return 0;
     });
-    expect(await text(await controller.handle(ask("greet")))).toBe(sseEvent("Hi"));
+    expect(await text(await controller.handle(ask("greet")))).toBe(chunk("Hi"));
     expect(request.listening()).toBe(0);
   });
 
@@ -196,7 +198,7 @@ describe("StreamController", () => {
       return Promise.reject(new RangeError("refused"));
     });
     const started = await answering.controller.handle(ask("greet"));
-    expect([started.status, await started.text()]).toEqual([200, `${sseEvent("Hello")}${failure}`]);
+    expect([started.status, await started.text()]).toEqual([200, `${chunk("Hello")}${failure}`]);
   });
 
   test("an event that it cannot write before the stream starts is a response, as an error before the stream; the signal of the DTO aborts: the handler stops", async () => {
@@ -218,7 +220,7 @@ describe("StreamController", () => {
       events.publish(new Thought("broken"));
       return new Promise(() => {});
     });
-    expect(await text(await controller.handle(ask("greet")))).toBe(`${sseEvent("Hello")}${failure}`);
+    expect(await text(await controller.handle(ask("greet")))).toBe(`${chunk("Hello")}${failure}`);
     expect(reported).toEqual([new Error("cannot write")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
   });
@@ -235,7 +237,7 @@ describe("StreamController", () => {
       events.publish(new Said("Hello"));
       return Promise.reject(new Error("model crashed"));
     });
-    expect(await text(await controller.handle(ask("greet")))).toBe(`${sseEvent("Hello")}${failure}`);
+    expect(await text(await controller.handle(ask("greet")))).toBe(`${chunk("Hello")}${failure}`);
     expect(reported).toEqual([new Error("model crashed")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([false]);
   });
@@ -247,7 +249,7 @@ describe("StreamController", () => {
       events.publish(new Said("never"));
       return new Promise(() => {});
     });
-    expect(await text(await controller.handle(ask("greet")))).toBe(`${sseEvent("Hello")}${failure}`);
+    expect(await text(await controller.handle(ask("greet")))).toBe(`${chunk("Hello")}${failure}`);
     expect(reported).toEqual([new Error("cannot write")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
     expect(request.listening()).toBe(0);
@@ -258,7 +260,7 @@ describe("StreamController", () => {
       events.publish(new Said("Hello"));
       return Promise.reject(new Error("model crashed"));
     }, MuteErrorStreamController);
-    expect(await text(await crashing.controller.handle(ask("greet")))).toBe(sseEvent("Hello"));
+    expect(await text(await crashing.controller.handle(ask("greet")))).toBe(chunk("Hello"));
     expect(crashing.reported).toEqual([new Error("model crashed"), new Error("cannot explain")]);
 
     const breaking = setUp((_dto, events) => {
@@ -266,9 +268,23 @@ describe("StreamController", () => {
       events.publish(new Thought("broken"));
       return new Promise(() => {});
     }, MuteErrorStreamController);
-    expect(await text(await breaking.controller.handle(ask("greet")))).toBe(sseEvent("Hello"));
+    expect(await text(await breaking.controller.handle(ask("greet")))).toBe(chunk("Hello"));
     expect(breaking.reported).toEqual([new Error("cannot write"), new Error("cannot explain")]);
     expect(breaking.signals.map(signal => signal?.aborted)).toEqual([true]);
+  });
+
+  test("an event whose data JSON cannot write is an error of the controller, as an event that it cannot write", async () => {
+    const { controller, reported } = setUp((_dto, events) => {
+      events.publish(new Said("Hello"));
+      events.publish(new Thought("a function"));
+      return new Promise(() => {});
+    }, class extends AnswerStreamController {
+      protected override toChunk(event: DomainEvent): ServerSentEvent | undefined {
+        return event instanceof Thought ? { data: () => event.idea } : super.toChunk(event);
+      }
+    });
+    expect(await text(await controller.handle(ask("greet")))).toBe(`${chunk("Hello")}${failure}`);
+    expect(reported).toEqual([new TypeError("The data of a server-sent event is a value of JSON, not function")]);
   });
 
   test("a stream that says nothing for a while writes a comment, which keeps the connection alive", async () => {
@@ -282,7 +298,7 @@ describe("StreamController", () => {
     expect(time.pending).toBe(1);
     await time.advance(1);
     answer(1);
-    expect(await text(response)).toBe(`${sseEvent("Hmm")}${sseComment("keep-alive")}${sseEvent("1 words", { event: "end" })}`);
+    expect(await text(response)).toBe(`${chunk("Hmm")}${sseComment("keep-alive")}${chunk("1 words", { event: "end" })}`);
   });
 
   test("an event that it does not write keeps nothing alive: the comment comes all the same", async () => {
@@ -297,7 +313,7 @@ describe("StreamController", () => {
       request.publish(new Thought("unwritten"));
     }
     answer(1);
-    expect(await text(response)).toBe(`${sseEvent("Hmm")}${sseComment("keep-alive").repeat(3)}${sseEvent("1 words", { event: "end" })}`);
+    expect(await text(response)).toBe(`${chunk("Hmm")}${sseComment("keep-alive").repeat(3)}${chunk("1 words", { event: "end" })}`);
   });
 
   test("a feed whose start writes nothing keeps its connection alive from its start", async () => {
@@ -315,7 +331,7 @@ describe("StreamController", () => {
     }, BrokenKeepAliveStreamController);
     const reading = text(await controller.handle(ask("think")));
     await time.advance(30);
-    expect(await reading).toBe(`${sseEvent("Hmm")}${failure}`);
+    expect(await reading).toBe(`${chunk("Hmm")}${failure}`);
     expect(reported).toEqual([new Error("cannot keep alive")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
   });
@@ -328,7 +344,7 @@ describe("StreamController", () => {
     const leaving = new AbortController();
     const response = await controller.handle(ask("long", leaving.signal));
     const reader = response.body!.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe(sseEvent("Hello"));
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(chunk("Hello"));
     expect(signals.map(signal => signal?.aborted)).toEqual([false]);
     leaving.abort();
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
@@ -409,7 +425,7 @@ describe("StreamController", () => {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let read = "";
-    const expected = `${sseEvent("5 words", { event: "end" })}${sseEvent("before the state")}${sseEvent("later")}`;
+    const expected = `${chunk("5 words", { event: "end" })}${chunk("before the state")}${chunk("later")}`;
     context.publish(new Said("later"));
     while (read.length < expected.length) read += decoder.decode((await reader.read()).value);
     expect(read).toBe(expected);
@@ -429,7 +445,7 @@ describe("StreamController", () => {
     const reader = (await controller.handle(ask("follow", leaving.signal))).body!.getReader();
     const decoder = new TextDecoder();
     let read = "";
-    const expected = `${sseEvent("5 words", { event: "end" })}${sseEvent("word 6")}${sseEvent("word 5")}`;
+    const expected = `${chunk("5 words", { event: "end" })}${chunk("word 6")}${chunk("word 5")}`;
     context.publish(new Said("word 5"));
     while (read.length < expected.length) read += decoder.decode((await reader.read()).value);
     expect(read).toBe(expected);
@@ -442,7 +458,7 @@ describe("StreamController", () => {
       events.publish(new Thought("unclear"));
       return 5;
     }, HoldingFeedStreamController);
-    expect(await text(await controller.handle(ask("follow")))).toBe(`${sseEvent("5 words", { event: "end" })}${failure}`);
+    expect(await text(await controller.handle(ask("follow")))).toBe(`${chunk("5 words", { event: "end" })}${failure}`);
     expect(reported).toEqual([new Error("cannot tell")]);
     expect(context.listening()).toBe(0);
   });
@@ -452,13 +468,13 @@ describe("StreamController", () => {
       events.publish(new Said("Hello"));
       return 1;
     }, HoldingAnswerStreamController);
-    expect(await text(await controller.handle(ask("greet")))).toBe(`${sseEvent("Hello")}${sseEvent("1 words", { event: "end" })}`);
+    expect(await text(await controller.handle(ask("greet")))).toBe(`${chunk("Hello")}${chunk("1 words", { event: "end" })}`);
   });
 
   test("a feed ends when the events of its context end, as the backend stops: its client comes back to the next backend", async () => {
     const { controller, context } = setUp(() => Promise.resolve(5), FeedStreamController);
     const reader = (await controller.handle(ask("follow"))).body!.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe(sseEvent("5 words", { event: "end" }));
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(chunk("5 words", { event: "end" }));
 
     context.end();
 
@@ -472,7 +488,7 @@ describe("StreamController", () => {
       return 5;
     }, FeedStreamController);
     context.end();
-    expect(await text(await controller.handle(ask("follow")))).toBe(`${sseEvent("5 words", { event: "end" })}${sseEvent("before the state")}`);
+    expect(await text(await controller.handle(ask("follow")))).toBe(`${chunk("5 words", { event: "end" })}${chunk("before the state")}`);
     expect(context.listening()).toBe(0);
   });
 
@@ -489,7 +505,7 @@ describe("StreamController", () => {
     }, HoldingFeedStreamController);
     failing.context.end();
     const response = await failing.controller.handle(ask("follow"));
-    expect([response.status, await text(response)]).toEqual([200, `${sseEvent("5 words", { event: "end" })}${failure}`]);
+    expect([response.status, await text(response)]).toEqual([200, `${chunk("5 words", { event: "end" })}${failure}`]);
     expect(failing.reported).toEqual([new Error("cannot tell")]);
   });
 
@@ -502,7 +518,7 @@ describe("StreamController", () => {
     const response = await controller.handle(ask("long"));
     context.end();
     answer(1);
-    expect(await text(response)).toBe(`${sseEvent("Hello")}${sseEvent("1 words", { event: "end" })}`);
+    expect(await text(response)).toBe(`${chunk("Hello")}${chunk("1 words", { event: "end" })}`);
   });
 
   test("a stream that ends leaves no wait behind, and a feed no listener on the events of its context", async () => {

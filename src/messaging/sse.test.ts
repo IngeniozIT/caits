@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { SSE_HEADERS, sseComment, sseEvent } from "./sse.js";
+import { SSE_HEADERS, sseComment, sseEvent, sseEventOf } from "./sse.js";
 
 describe("server-sent events", () => {
   test("an event is its data, line by line, and ends with an empty line", () => {
@@ -20,6 +20,12 @@ describe("server-sent events", () => {
   test("a name or an id on more than one line is refused: its next line would be a field of its own", () => {
     expect(() => sseEvent("x", { event: "model\nretry: 1" })).toThrow('The event of a server-sent event holds no line break: "model\\nretry: 1"');
     expect(() => sseEvent("x", { id: "7\rdata: injected" })).toThrow('The id of a server-sent event holds no line break: "7\\rdata: injected"');
+  });
+
+  test("the event that a controller gives has its data in JSON, on one line: a value that JSON cannot write is refused", () => {
+    expect(sseEventOf({ event: "added", id: "7", data: { text: "Hello" } })).toBe('event: added\nid: 7\ndata: {"text":"Hello"}\n\n');
+    expect(sseEventOf({ data: "one\ntwo" })).toBe('data: "one\\ntwo"\n\n');
+    expect(() => sseEventOf({ data: undefined })).toThrow(new TypeError("The data of a server-sent event is a value of JSON, not undefined"));
   });
 
   test("a comment starts each line with a colon, which the clients ignore", () => {

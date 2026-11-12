@@ -19,6 +19,21 @@ const GOING_AWAY = 1001;
 const INTERNAL_ERROR = 1011;
 
 /**
+ * A message that the server writes in a socket: the name of an event and its data, which CAITS writes in JSON, `{ "event": …, "data": … }`,
+ * as a server-sent event names it.
+ */
+export type SocketMessage = { readonly event: string; readonly data: unknown };
+
+/** The value of the JSON of a message of the client: a text that is not JSON is a MalformedBodyError, a 400, as a body that is not JSON. */
+function contentOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new MalformedBodyError("The message is not JSON");
+  }
+}
+
+/**
  * What comes before the socket opens: an event that a handler published, the output of the opening, or its error; or the text of an
  * event of the connection, which came before the socket opened.
  */
@@ -37,9 +52,11 @@ type Item = { readonly event: DomainEvent } | { readonly output: unknown } | { r
  * - The socket opens at the first event that it writes, or at the output of the opening (`toOutputMessage`); a socket of the context opens
  *   at the output, the state, which it writes first. Until then, an error is a response, as a Controller gives it (`toErrorResponse`): the
  *   request of a client that may not open a socket is refused with its problem. A request that asks for no WebSocket gets a 426.
- * - Each message of the client, a text, gives an input DTO (`toMessageDto`): that of a use case of its context, as the opening is that of
- *   its own. The answer of its handler is a message (`toAnswer`), and its error too (`toErrorMessage`): the socket stays open. By default,
- *   a socket takes no message: each one gets a problem.
+ * - Each message that the server writes is `{ event, data }` (`SocketMessage`), which CAITS writes in JSON.
+ * - Each message of the client is JSON, which CAITS reads: its value gives an input DTO (`toMessageDto`), that of a use case of its
+ *   context, as the opening is that of its own. A message that is not JSON gets a problem of 400. The answer of its handler is a message
+ *   (`toAnswer`), and its error too (`toErrorMessage`): the socket stays open. By default, a socket takes no message: each one gets a
+ *   problem.
  * - Once the socket opened, an error of the opening, or of the controller as it writes an event (`toMessage`, `toOutputMessage`,
  *   `stateHolds`), goes in the socket (`toErrorMessage`), which closes (1011). An error that `toErrorMessage` cannot write is reported,
  *   with the error of `toErrorMessage`, and the socket closes. A message that comes once the socket closes goes nowhere.
@@ -70,30 +87,33 @@ export abstract class SocketController<Dto extends object, Output> {
   /** The input DTO of the opening, from the request that asks for the socket. */
   protected abstract toDto(request: Request): Dto | Promise<Dto>;
 
-  /** The text of an event in the socket: nothing writes nothing. */
-  protected abstract toMessage(event: DomainEvent): string | undefined;
+  /** The message of an event in the socket, `{ event, data }`: nothing writes nothing. */
+  protected abstract toMessage(event: DomainEvent): SocketMessage | undefined;
 
-  /** The text of the output of the opening: the state at the start of a socket of the context. */
-  protected abstract toOutputMessage(output: Output): string | undefined;
+  /** The message of the output of the opening: the state at the start of a socket of the context. Nothing writes nothing. */
+  protected abstract toOutputMessage(output: Output): SocketMessage | undefined;
 
-  /** The input DTO of a message of the client: that of a use case of its context. A socket takes no message by default. */
-  protected toMessageDto(_text: string): object | Promise<object> {
+  /**
+   * The input DTO of a message of the client, the value of its JSON: that of a use case of its context. A socket takes no message by
+   * default.
+   */
+  protected toMessageDto(_message: unknown): object | Promise<object> {
     throw new InvalidInputError("This socket takes no message");
   }
 
-  /** The text of the answer of the handler to a message: nothing by default. */
-  protected toAnswer(_output: unknown, _text: string): string | undefined {
+  /** The message of the answer of the handler to a message of the client (the value of its JSON): nothing by default. */
+  protected toAnswer(_output: unknown, _message: unknown): SocketMessage | undefined {
     return undefined;
   }
 
   /**
-   * The text of an error in the socket, of a message (its text) or of the opening: the problem that `toErrorResponse` gives, in an event
-   * "problem" in JSON, `{ "event": "problem", "data": … }`, as a server-sent event names it.
+   * The message of an error in the socket, of a message of the client (the value of its JSON, none when it is not JSON) or of the opening:
+   * the problem that `toErrorResponse` gives, in an event "problem", `{ "event": "problem", "data": … }`, as a server-sent event names it.
    */
-  protected async toErrorMessage(error: unknown, request: Request, _text?: string): Promise<string> {
+  protected async toErrorMessage(error: unknown, request: Request, _message?: unknown): Promise<SocketMessage> {
     const response = await this.toErrorResponse(error, request);
     const data: unknown = await response.json();
-    return JSON.stringify({ event: "problem", data });
+    return { event: "problem", data };
   }
 
   /** The response to an error before the socket opens: as a Controller gives it. A controller answers its own errors first. */
@@ -107,15 +127,6 @@ export abstract class SocketController<Dto extends object, Output> {
    */
   protected stateHolds(_state: Output, _event: DomainEvent): boolean {
     return false;
-  }
-
-  /** The value of the JSON of a message: a text that is not JSON is a MalformedBodyError, a 400, as a body that is not JSON. */
-  protected contentOf(text: string): unknown {
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new MalformedBodyError("The message is not JSON");
-    }
   }
 
   /** Answers a request of the web: the methods of the controller read it through the Request of CAITS. */
@@ -158,9 +169,9 @@ export abstract class SocketController<Dto extends object, Output> {
       let kept = item;
       if (this.follows === "connection" && "event" in item) {
         try {
-          const text = this.toMessage(item.event);
-          if (text === undefined) return;
-          kept = { text };
+          const message = this.toMessage(item.event);
+          if (message === undefined) return;
+          kept = { text: JSON.stringify(message) };
         } catch (error) {
           // No one reads what the handler does next: it stops.
           closed.abort();
@@ -214,24 +225,26 @@ export abstract class SocketController<Dto extends object, Output> {
     const fail = async (error: unknown) => {
       end();
       try {
-        socket.send(await this.toErrorMessage(error, request));
+        socket.send(JSON.stringify(await this.toErrorMessage(error, request)));
       } catch (failure) {
         this.reportError(error);
         this.reportError(failure);
       }
       socket.close(INTERNAL_ERROR, "Internal error");
     };
-    const write = (text: string | undefined) => {
-      if (text !== undefined) socket.send(text);
+    const write = (message: SocketMessage | undefined) => {
+      if (message !== undefined) socket.send(JSON.stringify(message));
     };
     // A message gets the answer of its handler, or its error: the socket stays open, unless the controller cannot write the error.
     const receive = async (text: string) => {
-      let answer: string | undefined;
+      let answer: SocketMessage | undefined;
+      let message: unknown;
       try {
-        answer = this.toAnswer(await this.bus.send(await this.toMessageDto(text), { signal }), text);
+        message = contentOf(text);
+        answer = this.toAnswer(await this.bus.send(await this.toMessageDto(message), { signal }), message);
       } catch (error) {
         try {
-          answer = await this.toErrorMessage(error, request, text);
+          answer = await this.toErrorMessage(error, request, message);
         } catch (failure) {
           this.reportError(error);
           this.reportError(failure);
@@ -244,7 +257,7 @@ export abstract class SocketController<Dto extends object, Output> {
       if (!open) return;
       try {
         if ("text" in item) {
-          write(item.text);
+          socket.send(item.text);
         } else if ("event" in item) {
           if (!(early.has(item) && this.stateHolds((first as { readonly output: Output }).output, item.event))) write(this.toMessage(item.event));
         } else if ("error" in item) {

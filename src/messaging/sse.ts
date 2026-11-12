@@ -10,6 +10,19 @@ function oneLine(field: "event" | "id", value: string): string {
   return value;
 }
 
+/**
+ * A server-sent event that a controller writes: its name and its id, when it has them, and its data, a value that CAITS writes in JSON.
+ * A client of the browser reads it with `JSON.parse(event.data)`.
+ */
+export type ServerSentEvent = { readonly event?: string; readonly id?: string; readonly data: unknown };
+
+/** The text of a server-sent event whose data is written in JSON: a value that JSON cannot write, as a function, is refused. */
+export function sseEventOf({ event, id, data }: ServerSentEvent): string {
+  const json = JSON.stringify(data) as string | undefined;
+  if (json === undefined) throw new TypeError(`The data of a server-sent event is a value of JSON, not ${typeof data}`);
+  return sseEvent(json, { event, id });
+}
+
 /** A server-sent event: its name and its id when it has them, then its data, line by line. */
 export function sseEvent(data: string, { event, id }: { readonly event?: string; readonly id?: string } = {}): string {
   const name = event === undefined ? "" : `event: ${oneLine("event", event)}\n`;
