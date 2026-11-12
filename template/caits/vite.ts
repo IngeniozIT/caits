@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import marko from "@marko/run/vite";
 import { defineConfig } from "vitest/config";
-import { adapter, kernel, wholeRouteTypes } from "@ingenioz-it/caits/vite";
+import { adapter, kernel, testProjects, wholeRouteTypes } from "@ingenioz-it/caits/vite";
 
 /**
  * The folder of the stylesheets of the app. Sass looks in it after the folder of a stylesheet: each stylesheet of the routes loads the
@@ -27,7 +27,9 @@ export default defineConfig({
   build: { outDir: OUT_DIR, rolldownOptions: { output: { keepNames: true } } },
   css: { preprocessorOptions: { scss: { loadPaths: [STYLE_FOLDER] } } },
   test: {
-    include: ["src/**/*.test.ts", "test/**/*.test.ts", "quality/**/*.test.mjs"],
+    // One project of Vitest per kind of test, which the name of each test says, as back:domain or front:presentation: each npm script
+    // test:<kind> runs one (`npm run test:back:infra`), and `npm test -- --project 'front:*'` those of a side.
+    projects: testProjects(),
     // A new project has no test yet. The coverage asks for the tests of the code as soon as there is code.
     passWithNoTests: true,
     coverage: {

@@ -1274,6 +1274,9 @@ export class AddNoteHttpController extends Controller {
       ["src/frontend/notes/presentation/component/note-label/noteLabel.unit.test.ts", undefined, "noteLabel.unit.test.ts is a test of the presentation, in presentation/, but its name does not say the layer that it tests. Rename it noteLabel.unit.presentation.test.ts."]
     ] },
   { rule: "test-names-its-layer", branch: "a test of a use case, which the rules of the use cases name", files: { "src/backend/notes/command/add-note/add-note.test.ts": "test();\n" }, expected: [] },
+  { rule: "test-names-its-layer", branch: "a test in test/, which no command runs", files: { "test/helpers/notes.test.ts": "test();\n", "test/e2e/notes.spec.ts": "test();\n" }, expected: [
+      ["test/helpers/notes.test.ts", undefined, "notes.test.ts is a test in test/, but no command runs it: test/ holds the end-to-end tests, test/e2e/{name}.spec.ts, and the fakes that they run. Move it into the context that it tests, with the name of its layer, as {name}.domain.test.ts."]
+    ] },
   { rule: "tests-in-one-context", branch: "a test of a context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => new RaiseCommand());\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "This test of backend/notes reads backend/alerts, but a test reads only its context and shared: each context is tested alone. Split it: test in backend/notes what its context map shares, and in backend/alerts what its context map does with that event of shared."]
     ] },

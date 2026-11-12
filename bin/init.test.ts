@@ -87,13 +87,15 @@ describe("init", () => {
     });
   });
 
-  test("gives the scripts of the project: tdd runs the unit tests, then at each save the tests that the saved file changes", () => {
+  test("gives the scripts of the project: one per kind of test, and tdd, which runs the tests, then at each save the tests that the saved file changes", () => {
     const root = newFolder();
 
     init(root, "caits");
 
     expect(Object.keys(packageOf(root).scripts)).toEqual([
-      "dev", "build", "start", "typecheck", "lint", "lint:code", "lint:architecture", "test", "test:unit", "test:contracts", "test:integration",
+      "dev", "build", "start", "typecheck", "lint", "lint:code", "lint:architecture", "test",
+      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map", "test:back",
+      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:quality",
       "test:e2e", "test:coverage", "test:mutation", "tdd", "check"
     ]);
     // Plain watch mode: `--changed` ran no test when no file differed from the last commit, or out of a git repository.

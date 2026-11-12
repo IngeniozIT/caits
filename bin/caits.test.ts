@@ -258,7 +258,7 @@ describe("the command caits", () => {
     });
   });
 
-  test("update: the command that it gives adds the values that package.json lacks, the scripts with their quotes too", () => {
+  test("update: the command that it gives adds the values that package.json lacks, the scripts with their spaces too", () => {
     const folder = newFolder();
     writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "app", devDependencies: { vitest: "^1.0.0" } }));
     const command = /^ {2}(npm pkg set .*)$/m.exec(caits(folder, "update").stdout)?.[1] ?? "";
@@ -266,7 +266,7 @@ describe("the command caits", () => {
     expect(spawnSync("sh", ["-c", command], { cwd: folder }).status).toBe(0);
 
     const written = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string>; allowScripts: Record<string, boolean> };
-    expect(written.scripts["test:unit"]).toBe("vitest run --config quality/vite.config.ts --exclude '**/*.infra.test.ts' --exclude '**/*.integration.test.ts'");
+    expect(written.scripts["test:back:infra"]).toBe("vitest run --config quality/vite.config.ts --project back:infra");
     expect(written.allowScripts).toEqual({ "@parcel/watcher": false, esbuild: false });
     expect(caits(folder, "update").stdout).not.toContain("needs values");
   });

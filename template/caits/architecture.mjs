@@ -1142,11 +1142,14 @@ export const rules = [
   },
   {
     name: "test-names-its-layer",
-    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: test:unit leaves out the tests of the infra, which meet the disk, the network or another program.",
+    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: each kind has its npm script, test:back:domain to test:front:infra, besides test:back:context-map, test:front:context-map, test:back and test:quality. test/ holds the end-to-end tests, test/e2e/{name}.spec.ts: a test of another name there runs in no command.",
     on: "file",
     layers: { domain: "the domain", application: "the application", presentation: "the presentation", infra: "the infra" },
     /** @this {{ layers: Record<string, string> }} */
     check({ path }) {
+      if (/^test\/.+\.test\.[cm]?[jt]s$/.test(path)) {
+        return `${fileName(path)} is a test in test/, but no command runs it: test/ holds the end-to-end tests, test/e2e/{name}.spec.ts, and the fakes that they run. Move it into the context that it tests, with the name of its layer, as {name}.domain.test.ts.`;
+      }
       const [, layer] = /^src\/(?:backend|frontend)\/[^/]+\/(domain|infra|presentation)\/.+\.test\.ts$/.exec(path) ?? [];
       if (!layer || path.endsWith(`.${layer}.test.ts`)) return;
       const name = fileName(path);

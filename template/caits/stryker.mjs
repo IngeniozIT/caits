@@ -8,7 +8,7 @@ const MUTATE = ["src/**/*.ts", "!src/**/*.test.ts", "!src/**/*.contract.ts", "!s
   .filter(pattern => globSync(pattern.replace(/^!/, "")).length > 0);
 
 /**
- * The mutation tests. Stryker runs the unit tests in Vitest, which stays started from one mutant to the next: for each mutant, the tests
+ * The mutation tests. Stryker runs the tests in Vitest, which stays started from one mutant to the next: for each mutant, the tests
  * that run its code. A counter stops the code of a mutant that loops without end.
  */
 export default {

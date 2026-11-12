@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { painterOf } from "../quality/terminal.mjs";
+import { testScripts } from "../src/testKinds.js";
 
 /** @typedef {{ [key: string]: unknown }} PackageJson */
 /** @typedef {{ [name: string]: string }} Section */
@@ -99,9 +100,8 @@ const PACKAGE = {
     "lint:code": "eslint --config quality/eslint.config.js .",
     "lint:architecture": "caits architecture",
     test: "vitest run --config quality/vite.config.ts",
-    "test:unit": "vitest run --config quality/vite.config.ts --exclude '**/*.infra.test.ts' --exclude '**/*.integration.test.ts'",
-    "test:contracts": "vitest run --config quality/vite.config.ts .infra.test.ts",
-    "test:integration": "vitest run --config quality/vite.config.ts .integration.test.ts",
+    // A script per kind of test, test:back:domain to test:quality, which runs its project of Vitest (src/testKinds.js).
+    ...testScripts("quality/vite.config.ts"),
     "test:e2e": "caits e2e",
     "test:coverage": "vitest run --config quality/vite.config.ts --coverage --reporter=default --reporter=@ingenioz-it/caits/quality/test-docs/vitest-reporter",
     "test:mutation": "caits mutation",

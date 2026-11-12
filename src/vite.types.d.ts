@@ -19,3 +19,10 @@ export declare function wholeRouteTypes(): Plugin;
  * boot the backend, start its timers, and stop it on SIGTERM or SIGINT; `caits dev` boots it again when its code changes.
  */
 export declare function adapter(): Adapter;
+
+/**
+ * The projects of Vitest of a project, one per kind of test, which the name of each test says: `back:domain`, `back:application`,
+ * `back:presentation`, `back:infra`, `back:context-map`, `back` (the whole backend), the same for `front:` but the whole frontend, and `quality`. Each
+ * takes the configuration of the project, and runs the tests of its kind: `vitest run --project back:infra`, `--project 'front:*'`.
+ */
+export declare function testProjects(): { extends: true; test: { name: string; include: string[] } }[];
