@@ -16,14 +16,13 @@ function bodyOf(body: unknown): RequestInit {
 }
 
 /**
- * How many times a test lets the promises of a socket run, until the socket wrote the messages that it expects, or closed. The controller,
- * the fake message bus and the handlers answer in promises: what a socket writes without a timer, it has written then.
+ * The turns that a test lets the promises of a socket run, one after the other: the controller, the fake message bus and the handlers
+ * answer in promises, so what a socket writes without a timer, it has written then. A turn is one `flushPromises()`.
  */
-const SOCKET_TURNS = 100;
+const SOCKET_TURNS = Array.from({ length: 100 });
 
 /** The headers of a request that asks for a WebSocket, as a browser sends them. */
 const HANDSHAKE: Readonly<Record<string, string>> = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-
 
 /** A message of the client: a string is its text as it is (`"not json"`), any other value its JSON. */
 const textOf = (message: unknown) => typeof message === "string" ? message : JSON.stringify(message);
@@ -111,7 +110,8 @@ export class PresentationScenario {
       accept: connection => {
         client.connection = connection;
         return {
-          send: text => { client.received.push(text); },
+          // As a socket of the server: once the connection closes, it sends nothing.
+          send: text => { if (client.closed === undefined) client.received.push(text); },
           close: (code, reason) => { client.closed = { code, reason }; }
         };
       }
@@ -134,11 +134,14 @@ export class PresentationScenario {
    * Opens the socket, sends the messages of the client, then reads what the socket writes, as many messages as the test expects, and no
    * more: then the client leaves. A message is the value of its JSON, `{ event, data }`; a string is the text of a message as it is. The
    * socket stays open until then, and the controller reports no error, but those of `expectItToReport`. The signal that went with each
-   * DTO aborts when the client leaves: the handlers see it leave.
+   * DTO aborts when the client leaves: the handlers see it leave. A socket that writes on, as a feed, passes with its first messages.
    */
   async expectTheSocketToReceive(...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToReceive");
-    for (let turns = 0; turns < SOCKET_TURNS && client.received.length < messages.length && client.closed === undefined; turns++) await flushPromises();
+    for (const _turn of SOCKET_TURNS) {
+      if (client.received.length >= messages.length) break;
+      await flushPromises();
+    }
     // A message more than the test expects comes now, or never.
     await flushPromises();
     expect(asExpected(client.received, messages)).toEqual(messages);
@@ -148,13 +151,13 @@ export class PresentationScenario {
   }
 
   /**
-   * Opens the socket, sends the messages of the client, then reads what the socket writes until the server closes it: these messages,
-   * then the code of the close, 1011 when the controller fails. A message is the value of its JSON, a string the text of a message as it
-   * is. The signal that went with each DTO aborts then. The errors that the controller reported are in `app.reportedErrors`.
+   * Opens the socket, sends the messages of the client, then lets the socket run, all its turns: the server writes these messages, then
+   * closes the socket with this code, 1011 when the controller fails. A message is the value of its JSON, a string the text of a message
+   * as it is. The signal that went with each DTO aborts then. The errors that the controller reported are in `app.reportedErrors`.
    */
   async expectTheSocketToClose(code: number, ...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToClose");
-    for (let turns = 0; turns < SOCKET_TURNS && client.closed === undefined; turns++) await flushPromises();
+    for (const _turn of SOCKET_TURNS) await flushPromises();
     expect(asExpected(client.received, messages)).toEqual(messages);
     expect(client.closed?.code, "the code of the close").toBe(code);
     await this.leave(connection);
