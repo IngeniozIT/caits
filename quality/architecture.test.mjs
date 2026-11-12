@@ -1277,9 +1277,6 @@ export class AddNoteHttpController extends Controller {
   { rule: "tests-in-one-context", branch: "a test of a context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => new RaiseCommand());\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "This test of backend/notes reads backend/alerts, but a test reads only its context and shared: each context is tested alone. Split it: test in backend/notes what its context map shares, and in backend/alerts what its context map does with that event of shared."]
     ] },
-  { rule: "tests-in-one-context", branch: "a test of a view that builds another frontend", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts": '\ntest(() => testPresentation("alerts"));\n' }, expected: [
-      ["src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts", 2, "This test of frontend/notes reads frontend/alerts, but a test reads only its context and shared: each context is tested alone. Split it: test in frontend/notes what its context map shares, and in frontend/alerts what its context map does with that event of shared."]
-    ] },
   {
     rule: "tests-in-one-context", branch: "an integration test of two contexts",
     files: { "src/backend/backend.integration.test.ts": 'import { AddNoteCommand } from "./notes/command/add-note/add-note.dto.js";\nimport { RaiseCommand } from "./alerts/command/raise/raise.dto.js";\n\ntest(() => [AddNoteCommand, RaiseCommand]);\n' },
@@ -1666,9 +1663,8 @@ describe("the tests", () => {
     expect(violationsWith({ [applicationTest]: 'import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n\ntest(() => new LabelChosen());\n' })).toEqual([["tests-in-one-context", applicationTest]]);
   });
 
-  test("a test of a view that builds the frontend of another context breaks tests-in-one-context", () => {
-    expect(violationsWith({ [viewTest]: 'test(() => testPresentation("alerts"));\n' })).toEqual([["tests-in-one-context", viewTest]]);
-    expect(violationsWith({ [viewTest]: 'test(() => testPresentation("notes"));\n' })).toEqual([]);
+  test("a test of a view builds the frontend of its context: testPresentation and mountView take no context", () => {
+    expect(violationsWith({ [viewTest]: 'test(() => [testPresentation(), mountView(NotesBlock)]);\n' })).toEqual([]);
   });
 
   test("an integration test reads one context at most: two contexts break tests-in-one-context", () => {

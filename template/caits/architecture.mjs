@@ -1158,20 +1158,17 @@ export const rules = [
   },
   {
     name: "tests-in-one-context",
-    description: "A test reads one context, and the context shared of its side: a test in a context reads only its context, and a test out of the contexts (src/backend/*.integration.test.ts, test/) one context at most. No test crosses contexts: each context is tested alone, and its context map on its own lines, what it shares and what it does with an event of shared. A test of the frontend builds only the frontend of its context, with testPresentation.",
+    description: "A test reads one context, and the context shared of its side: a test in a context reads only its context, and a test out of the contexts (src/backend/*.integration.test.ts, test/) one context at most. No test crosses contexts: each context is tested alone, and its context map on its own lines, what it shares and what it does with an event of shared. A test of the frontend builds the frontend of its own context: testPresentation and mountView read it from the path of the test.",
     on: "file",
     check: (file, { root }) => {
       if (!isTestCode(file.path)) return;
       const [source, side, context, ...rest] = file.path.split("/");
       const own = source === "src" && (side === "backend" || side === "frontend") && rest.length > 0 ? `${side}/${context}` : undefined;
-      /** Each context that the test reads, at the line of the import, or of testPresentation. @type {{ context: string; line: number }[]} */
-      const reads = [
-        ...file.imports.flatMap((specifier, index) => {
-          const { internal, target } = resolveImport(file.path, specifier, root);
-          return internal && /^src\/(backend|frontend)\/[^/]+\/./.test(target) ? [{ context: target.split("/").slice(1, 3).join("/"), line: file.lines.imports[index] }] : [];
-        }),
-        ...file.calls.flatMap(({ name, args: [built], line }) => name === "testPresentation" && typeof built === "string" ? [{ context: `frontend/${built}`, line }] : [])
-      ].sort((first, second) => first.line - second.line);
+      /** Each context that the test reads, at the line of the import. @type {{ context: string; line: number }[]} */
+      const reads = file.imports.flatMap((specifier, index) => {
+        const { internal, target } = resolveImport(file.path, specifier, root);
+        return internal && /^src\/(backend|frontend)\/[^/]+\/./.test(target) ? [{ context: target.split("/").slice(1, 3).join("/"), line: file.lines.imports[index] }] : [];
+      });
       const read = [...new Set(reads.map(({ context: name }) => name))];
       if (own) {
         const others = read.filter(name => name !== own && name !== `${side}/shared`);
