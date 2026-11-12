@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { describe, expect, test } from "vitest";
 import { FakeScheduler } from "./FakeScheduler.js";
 
@@ -38,21 +39,38 @@ describe("the time of a test", () => {
     expect(scheduler.pending).toBe(0);
     await scheduler.wait(1000, AbortSignal.abort());
     expect(scheduler.pending).toBe(0);
-    // A wait that the time ended lets go of its signal: an abort after it changes nothing.
-    const later = new AbortController();
-    const ending = scheduler.wait(5, later.signal);
-    await scheduler.advance(5);
-    await ending;
-    later.abort();
-    expect(scheduler.pending).toBe(0);
   });
 
-  test("a deadline aborts with a TimeoutError once the time reaches it", async () => {
+  test("a signal that aborts ends its own wait only: the other waits run until their time", async () => {
+    const scheduler = new FakeScheduler();
+    const leave = new AbortController();
+    const done: string[] = [];
+    void scheduler.wait(10, leave.signal).then(() => { done.push("left"); });
+    void scheduler.wait(20).then(() => { done.push("20"); });
+    leave.abort();
+    await scheduler.advance(19);
+    expect([done, scheduler.pending]).toEqual([["left"], 1]);
+    await scheduler.advance(1);
+    expect([done, scheduler.pending]).toEqual([["left", "20"], 0]);
+  });
+
+  test("a wait that the time ended lets go of its signal, which a request may keep for many waits", async () => {
+    const scheduler = new FakeScheduler();
+    const request = new AbortController();
+    const waiting = scheduler.wait(5, request.signal);
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(1);
+    await scheduler.advance(5);
+    await waiting;
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(0);
+  });
+
+  test("a deadline aborts once the time reaches it, with the TimeoutError that AbortSignal.timeout gives", async () => {
     const scheduler = new FakeScheduler();
     const deadline = scheduler.timeout(50);
     await scheduler.advance(49);
     expect(deadline.aborted).toBe(false);
     await scheduler.advance(1);
-    expect([deadline.aborted, (deadline.reason as DOMException).name]).toEqual([true, "TimeoutError"]);
+    const reason = deadline.reason as DOMException;
+    expect([deadline.aborted, reason.name, reason.message]).toEqual([true, "TimeoutError", "The operation was aborted due to timeout"]);
   });
 });

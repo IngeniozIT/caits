@@ -6,7 +6,10 @@ import type { ReportError } from "../../messaging/ReportError.js";
 import { SocketController, type SocketMessage } from "../../messaging/SocketController.js";
 import type { ServerSentEvent } from "../../messaging/sse.js";
 import { StreamController } from "../../messaging/StreamController.js";
+import { TimerController } from "../../messaging/TimerController.js";
+import { type Socket, upgradeOf } from "../../messaging/upgrades.js";
 import { FakeMessageBus } from "../shared/FakeMessageBus.js";
+import { flushPromises } from "../shared/time.js";
 import { presentationScenario } from "./presentationScenario.js";
 
 class Ask { constructor(readonly question: string) {} }
@@ -53,6 +56,35 @@ function application(build: (bus: MessageBus, events: ContextEvents, report: Rep
   const controller = build(messageBus, events, error => { reportedErrors.push(error); });
   return { messageBus, reportedErrors, tick: () => Promise.resolve(0), fetch: (request: Request) => controller.handle(request) };
 }
+
+/** A route that answers each request with what `answer` gives: a controller that the test writes by hand. */
+const route = (answer: (request: Request, bus: MessageBus) => Response | Promise<Response>) =>
+  application(bus => ({ handle: async request => answer(request, bus) }));
+
+/**
+ * A route that accepts the socket of each request, then runs `open` with it, and with what the connection hears: a socket that the test
+ * writes by hand. It answers 200 once the socket opens.
+ */
+const socketRoute = (open: (socket: Socket, heard: { closed: boolean }, bus: MessageBus, request: Request) => void) => route((request, bus) => {
+  const heard = { closed: false };
+  const socket = upgradeOf(request)?.accept({ pingMs: 30_000, maxSize: 65_536, onMessage: () => undefined, onClose: () => { heard.closed = true; } });
+  if (socket) open(socket, heard, bus, request);
+  return new Response(null, { status: socket ? 200 : 400 });
+});
+
+/** Writes a tick every two turns, `{ event: "tick", data: n }`, until the client leaves, or until the tick `last`, which closes the socket. */
+function ticks(socket: Socket, heard: { closed: boolean }, last = Infinity): void {
+  void (async () => {
+    for (let tick = 1; !heard.closed; tick++) {
+      await flushPromises();
+      await flushPromises();
+      socket.send(JSON.stringify({ event: "tick", data: tick }));
+      if (tick === last) socket.close(1000, "done");
+    }
+  })();
+}
+
+const tick = (data: number) => ({ event: "tick", data });
 
 const internal = { event: "problem", data: { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 } };
 const answer = (data: string) => ({ event: "answer", data });
@@ -144,6 +176,53 @@ describe("the presentation test of a socket controller", () => {
   });
 });
 
+describe("the socket of a presentation test", () => {
+  test("asks for the socket as a browser does: the headers of its handshake, then those of the test", async () => {
+    let headers: Record<string, string> = {};
+    const app = socketRoute((socket, _heard, _bus, request) => {
+      headers = Object.fromEntries(request.headers);
+      socket.close(1000, "done");
+    });
+    await presentationScenario(app).givenTheSocket("/ask", { cookie: "session=s1" }).expectTheSocketToClose(1000);
+
+    expect(headers).toEqual({ connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", cookie: "session=s1" });
+  });
+
+  test("reads as many messages as the test expects, however many turns they take: a socket that writes on, as a feed, passes with its first ones", async () => {
+    await presentationScenario(socketRoute((socket, heard) => { ticks(socket, heard); })).givenTheSocket("/ticks").expectTheSocketToReceive(tick(1), tick(2));
+  });
+
+  test("lets the socket run until it closes, however many turns that takes", async () => {
+    await presentationScenario(socketRoute((socket, heard) => { ticks(socket, heard, 2); })).givenTheSocket("/ticks").expectTheSocketToClose(1000, tick(1), tick(2));
+  });
+
+  test("a socket that the server closed sends nothing more, as a socket of the server", async () => {
+    const app = socketRoute(socket => {
+      socket.close(1000, "done");
+      socket.send(JSON.stringify(tick(1)));
+    });
+    await presentationScenario(app).givenTheSocket("/ticks").expectTheSocketToClose(1000);
+  });
+
+  test("checks, once the client left, that the application sent what the test expects", async () => {
+    const scenario = presentationScenario(socketRoute(() => undefined)).givenTheSocket("/ask").expectItToSend(new Ask("hello")).givenTheApplicationReplies("hi");
+    await expect(scenario.expectTheSocketToReceive()).rejects.toThrow('messages the application was expected to send: [{"question":"hello"}]');
+  });
+
+  test("checks, once the client left, that the signal of each DTO aborted: a handler sees its client leave", async () => {
+    const app = socketRoute((_socket, _heard, bus) => { bus.send(new Ask("hello"), { signal: new AbortController().signal }).catch(() => undefined); });
+    const scenario = presentationScenario(app).givenTheSocket("/ask").expectItToSend(new Ask("hello")).givenTheApplicationReplies("hi");
+    await expect(scenario.expectTheSocketToReceive()).rejects.toThrow('the signal that went with Ask {"question":"hello"} did not abort when the client left');
+  });
+
+  test("a step of the socket needs the socket first", async () => {
+    const scenario = () => presentationScenario(application()).givenTheRequest("GET", "/ask");
+    expect(() => scenario().givenTheClientSends("hi")).toThrow("PresentationScenario: call givenTheSocket(...) before givenTheClientSends(...).");
+    await expect(scenario().expectTheSocketToReceive()).rejects.toThrow("PresentationScenario: call givenTheSocket(...) before expectTheSocketToReceive(...).");
+    await expect(scenario().expectTheSocketToClose(1000)).rejects.toThrow("PresentationScenario: call givenTheSocket(...) before expectTheSocketToClose(...).");
+  });
+});
+
 describe("the presentation test of a stream controller", () => {
   const streaming = () => application((bus, events, report) => new AskStreamController(bus, events, events, report));
 
@@ -227,5 +306,149 @@ describe("the events of a stream, as a browser reads them", () => {
 
   test("the start of a stream leaves out the events after those that the test expects, which came in the same chunk", async () => {
     await presentationScenario(written("data: 1\n\ndata: 2\n\n")).givenTheRequest("GET", "/ask").expectTheStreamToStartWith(200, [{ data: 1 }]);
+  });
+});
+
+describe("the stream of a presentation test", () => {
+  const encoder = new TextEncoder();
+  /** A stream that writes this text, then stays open, as a feed: its route sends the DTO with the signal of the request. */
+  const feed = (signal: (request: Request) => AbortSignal = request => request.signal) => route((request, bus) => {
+    // The test checks what the bus got: a send that fails is no error of the route.
+    bus.send(new Ask("feed"), { signal: signal(request) }).catch(() => undefined);
+    return new Response(new ReadableStream<Uint8Array>({ start(stream) { stream.enqueue(encoder.encode("data: 1\n\n")); } }));
+  });
+
+  test("the client leaves once it read the start of the stream: the request aborts, and so does the signal that went with each DTO", async () => {
+    await presentationScenario(feed()).givenTheRequest("GET", "/feed").expectItToSend(new Ask("feed")).givenTheApplicationKeepsRunning()
+      .expectTheStreamToStartWith(200, [{ data: 1 }]);
+  });
+
+  test("a DTO whose signal does not abort when the client leaves fails the test of the start of a stream: its handler would run on", async () => {
+    const scenario = presentationScenario(feed(() => new AbortController().signal)).givenTheRequest("GET", "/feed").expectItToSend(new Ask("feed")).givenTheApplicationKeepsRunning();
+    await expect(scenario.expectTheStreamToStartWith(200, [{ data: 1 }])).rejects.toThrow('the signal that went with Ask {"question":"feed"} did not abort when the client left');
+  });
+
+  test("an application that keeps running never answers: the route writes on, and no answer comes between its events", async () => {
+    const app = route((request, bus) => new Response(new ReadableStream<Uint8Array>({
+      start(stream) {
+        const write = (data: unknown) => { stream.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`)); };
+        bus.send(new Ask("feed"), { signal: request.signal }).then(() => { write("answered"); }, () => { write("failed"); });
+        void (async () => {
+          for (const step of [1, 2]) {
+            await flushPromises();
+            write(step);
+          }
+        })();
+      }
+    })));
+    await presentationScenario(app).givenTheRequest("GET", "/feed").expectItToSend(new Ask("feed")).givenTheApplicationKeepsRunning()
+      .expectTheStreamToStartWith(200, [{ data: 1 }, { data: 2 }]);
+  });
+
+  test("a stream whose application keeps running writes what the application published", async () => {
+    const app = application((bus, events, report) => new AskStreamController(bus, events, events, report));
+    await presentationScenario(app).givenTheRequest("GET", "/ask").expectItToSend(new Ask("hello")).givenTheApplicationPublishes(new Said("first")).givenTheApplicationKeepsRunning()
+      .expectTheStreamToStartWith(200, [{ event: "said", id: "first", data: { word: "first" } }]);
+  });
+
+  test("a stream that does not send what the test expects fails it, whole or by its start", async () => {
+    const scenario = () => presentationScenario(route(() => new Response("data: 1\n\n"))).givenTheRequest("GET", "/feed").expectItToSend(new Ask("feed"));
+    await expect(scenario().expectTheStreamToBe(200, [{ data: 1 }])).rejects.toThrow('messages the application was expected to send: [{"question":"feed"}]');
+    await expect(scenario().expectTheStreamToStartWith(200, [{ data: 1 }])).rejects.toThrow('messages the application was expected to send: [{"question":"feed"}]');
+  });
+
+  test("a stream of another status, or with other headers, fails the test", async () => {
+    const scenario = () => presentationScenario(route(() => new Response("data: 1\n\n", { headers: { "content-type": "text/event-stream" } }))).givenTheRequest("GET", "/feed");
+    await expect(scenario().expectTheStreamToBe(201, [{ data: 1 }])).rejects.toThrow("expected 200 to be 201");
+    await expect(scenario().expectTheStreamToBe(200, [{ data: 1 }], { "content-type": "text/plain" })).rejects.toThrow("header content-type");
+    await expect(scenario().expectTheStreamToBe(200, [{ data: 1 }], { "cache-control": "no-cache" })).rejects.toThrow("header cache-control");
+  });
+
+  test("a stream needs its request first", async () => {
+    await expect(presentationScenario(application()).expectTheStreamToBe(200, [])).rejects.toThrow("PresentationScenario: call givenTheRequest(...) before reading its stream.");
+  });
+});
+
+describe("the request of a presentation test", () => {
+  /** A route that answers what it got: the method, the type and the text of the body, and the header x-trace. */
+  const echo = () => route(async request => Response.json({ method: request.method, type: request.headers.get("content-type"), text: await request.text(), trace: request.headers.get("x-trace") }));
+  const got = (type: unknown, text: string, trace: string | null = null) => ({ method: "POST", type, text, trace });
+
+  test("a request without a body sends none, and no type", async () => {
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo").expectTheResponseToBe(200, got(null, ""));
+  });
+
+  test("a body is sent as JSON; a string is the text of the body as it is", async () => {
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo", { text: "Hi" }).expectTheResponseToBe(200, got("application/json", '{"text":"Hi"}'));
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo", "{not json").expectTheResponseToBe(200, got("application/json", "{not json"));
+  });
+
+  test("a FormData is sent as a form with its files, URLSearchParams as a form of URL encoding", async () => {
+    const form = new FormData();
+    form.append("text", "Hi");
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo", form).expectTheResponseToBe(200, got(expect.stringMatching(/^multipart\/form-data; boundary=/), expect.stringContaining('name="text"\r\n\r\nHi')));
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo", new URLSearchParams({ text: "Hi" })).expectTheResponseToBe(200, got("application/x-www-form-urlencoded;charset=UTF-8", "text=Hi"));
+  });
+
+  test("the headers of the test go with the request, over the type that its body gives", async () => {
+    await presentationScenario(echo()).givenTheRequest("POST", "/echo", "Hi", { "content-type": "text/plain", "x-trace": "t1" }).expectTheResponseToBe(200, got("text/plain", "Hi", "t1"));
+  });
+
+  test("reads the status, the body and the headers of the response, null for a header that it does not have", async () => {
+    const app = route(() => Response.json({ id: "n1" }, { status: 201, headers: { location: "/notes/n1" } }));
+    await presentationScenario(app).givenTheRequest("GET", "/notes").expectTheResponseToBe(201, { id: "n1" }, { location: "/notes/n1", "retry-after": null });
+  });
+
+  test("a response of another status, body or headers fails the test", async () => {
+    const scenario = () => presentationScenario(route(() => Response.json({ id: "n1" }, { status: 201 }))).givenTheRequest("GET", "/notes");
+    await expect(scenario().expectTheResponseToBe(200, { id: "n1" })).rejects.toThrow("expected 201 to be 200");
+    await expect(scenario().expectTheResponseToBe(201, { id: "n2" })).rejects.toThrow("expected");
+    await expect(scenario().expectTheResponseToBe(201, { id: "n1" }, { location: "/notes/n1" })).rejects.toThrow("header location");
+  });
+
+  test("a response without a body passes only a test that expects none", async () => {
+    await presentationScenario(route(() => new Response(null, { status: 204 }))).givenTheRequest("DELETE", "/notes/n1").expectTheResponseToBe(204);
+    await expect(presentationScenario(route(() => Response.json({ id: "n1" }))).givenTheRequest("GET", "/notes").expectTheResponseToBe(200)).rejects.toThrow("expected");
+  });
+
+  test("a response checks that the application sent what the test expects", async () => {
+    const scenario = presentationScenario(route(() => new Response(null, { status: 204 }))).givenTheRequest("DELETE", "/notes/n1").expectItToSend(new Ask("delete"));
+    await expect(scenario.expectTheResponseToBe(204)).rejects.toThrow('messages the application was expected to send: [{"question":"delete"}]');
+  });
+
+  test("a response needs its request first", async () => {
+    await expect(presentationScenario(application()).expectTheResponseToBe(200)).rejects.toThrow("PresentationScenario: call givenTheRequest(...) before expectTheResponseToBe(...).");
+  });
+});
+
+describe("the timer of a presentation test", () => {
+  /** Asks its question every minute. */
+  class AskEveryMinute extends TimerController<Ask> {
+    readonly every = 60_000;
+    protected toDto(): Ask { return new Ask("time"); }
+  }
+
+  /** A presentation application whose turn of a timer runs AskEveryMinute, as startPresentationApplication runs the timer of the test. */
+  function timed() {
+    const app = application();
+    return { ...app, tick: async () => {
+      const turn = new AskEveryMinute(app.messageBus, error => { app.reportedErrors.push(error); });
+      await turn.tick();
+      return turn.every;
+    } };
+  }
+
+  test("runs one turn of the timer: it runs every so many milliseconds, sends what the test expects, and reports no error", async () => {
+    await presentationScenario(timed()).givenTheTimer(AskEveryMinute).expectItToSend(new Ask("time")).givenTheApplicationReplies(undefined).expectTheTurnToRunEvery(60_000);
+  });
+
+  test("a timer of another rhythm, a turn that reports an error, or one that does not send what the test expects, fails the test", async () => {
+    await expect(presentationScenario(timed()).givenTheTimer(AskEveryMinute).expectItToSend(new Ask("time")).givenTheApplicationReplies(undefined).expectTheTurnToRunEvery(30_000)).rejects.toThrow("expected 60000 to be 30000");
+    await expect(presentationScenario(timed()).givenTheTimer(AskEveryMinute).expectItToSend(new Ask("time")).givenTheApplicationFails(new Error("boom")).expectTheTurnToRunEvery(60_000)).rejects.toThrow("expected [ Error: boom ] to deeply equal []");
+    await expect(presentationScenario(timed()).givenTheTimer(AskEveryMinute).expectItToSend(new Ask("time")).givenTheApplicationReplies(undefined).expectItToSend(new Ask("other")).expectTheTurnToRunEvery(60_000)).rejects.toThrow('messages the application was expected to send: [{"question":"other"}]');
+  });
+
+  test("a turn needs its timer first", async () => {
+    await expect(presentationScenario(timed()).expectTheTurnToRunEvery(60_000)).rejects.toThrow("PresentationScenario: call givenTheTimer(...) before expectTheTurnToRunEvery(...).");
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { FakeMessageBus } from "./FakeMessageBus.js";
+import { flushPromises } from "./time.js";
 
 class Ask { constructor(readonly value: number) {} }
 class Nested { constructor(readonly content: { tags: string[]; at: Date }) {} }
@@ -70,10 +71,43 @@ describe("a fake message bus", () => {
     expect(() => bus.verify()).not.toThrow();
   });
 
+  test("publishes the events of a message to its listener when the message comes, before it answers it", async () => {
+    const heard: unknown[] = [];
+    const bus = new FakeMessageBus(event => { heard.push(event); });
+    bus.expect(new Ask(1));
+    bus.publishTheLast([new Ask(10), new Ask(11)]);
+    bus.replyToTheLast("one");
+
+    const answer = bus.send(new Ask(1));
+    expect(heard).toStrictEqual([new Ask(10), new Ask(11)]);
+    await expect(answer).resolves.toBe("one");
+  });
+
+  test("without a listener, the events of a message go nowhere: the message is answered all the same", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.publishTheLast([new Ask(10)]);
+    bus.replyToTheLast("one");
+    await expect(bus.send(new Ask(1))).resolves.toBe("one");
+  });
+
   test("an answer needs a message expected before it", () => {
     const bus = new FakeMessageBus();
     expect(() => bus.replyToTheLast("one")).toThrow("Say which message is expected before saying how the application replies.");
     expect(() => bus.failTheLast(new Error("x"))).toThrow("before saying how the application fails.");
+    expect(() => bus.publishTheLast([])).toThrow("before saying how the application publishes.");
+    expect(() => bus.keepTheLastRunning()).toThrow("before saying how the application keeps running.");
+  });
+
+  test("the application may never be answered: its handler keeps running", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.keepTheLastRunning();
+    let answered = false;
+    void bus.send(new Ask(1)).then(() => { answered = true; }, () => { answered = true; });
+    await flushPromises();
+    expect(answered).toBe(false);
+    expect(() => bus.verify()).not.toThrow();
   });
 
   test("a field of the expected message may be a matcher of Vitest, which the field of the message that comes must match", async () => {
@@ -115,6 +149,14 @@ describe("a fake message bus", () => {
     await expect(sent(new Map([["ada", { points: 3 }]]), new Set([{ name: "x" }, 1]))).resolves.toBe("one");
   });
 
+  test("a Map is compared entry by entry: a single entry that differs among others makes another message", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Sparse({ scores: new Map([["ada", 3], ["bob", 5]]) }));
+    bus.replyToTheLast("one");
+    await expect(bus.send(new Sparse({ scores: new Map([["ada", 3], ["bob", 6]]) }))).rejects.toThrow("nobody expected");
+    await expect(bus.send(new Sparse({ scores: new Map([["ada", 3], ["bob", 5]]) }))).resolves.toBe("one");
+  });
+
   test("a message with more fields than the expected one is not the expected one", async () => {
     const bus = new FakeMessageBus();
     bus.expect(new Sparse({ a: 1 }));
@@ -143,6 +185,47 @@ describe("a fake message bus", () => {
     expect(() => bus.verify()).toThrow(
       'messages the application sent although nobody expected them: [{"value":2}]\n' +
       'messages the application was expected to send: [{"value":1}]'
+    );
+  });
+
+  test("once the client left, passes when each message that came had the signal of its request, which aborted; a message that never came does not count", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.replyToTheLast("one");
+    bus.expect(new Ask(2));
+    const request = new AbortController();
+    await bus.send(new Ask(1), { signal: request.signal });
+    request.abort();
+    expect(() => bus.verifyLeft()).not.toThrow();
+  });
+
+  test("once the client left, reports a message whose signal did not abort, by its class and its content", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.replyToTheLast("one");
+    await bus.send(new Ask(1), { signal: new AbortController().signal });
+    expect(() => bus.verifyLeft()).toThrow('the signal that went with Ask {"value":1} did not abort when the client left');
+  });
+
+  test("once the client left, reports a message that came without the signal of its request", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.replyToTheLast("one");
+    await bus.send(new Ask(1));
+    expect(() => bus.verifyLeft()).toThrow('the application sent Ask {"value":1} without the signal of its request: its handler cannot see the client leave');
+  });
+
+  test("once the client left, reports each message on a line of its own", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Ask(1));
+    bus.replyToTheLast("one");
+    bus.expect(new Ask(2));
+    bus.replyToTheLast("two");
+    await bus.send(new Ask(1));
+    await bus.send(new Ask(2), { signal: new AbortController().signal });
+    expect(() => bus.verifyLeft()).toThrow(
+      'the application sent Ask {"value":1} without the signal of its request: its handler cannot see the client leave\n' +
+      'the signal that went with Ask {"value":2} did not abort when the client left'
     );
   });
 });

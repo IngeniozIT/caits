@@ -15,7 +15,7 @@
     "src/**/*.js",
     "!src/**/*.test.ts",
     "!src/**/*.d.ts",
-    "!src/testing/**",
+    "!src/testing/e2e.js",
     "!src/vite.js",
     "!src/adapter.js",
     "!src/server/entry.ts",

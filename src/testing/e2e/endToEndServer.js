@@ -37,7 +37,9 @@ function answerOf(child, isIt) {
   return new Promise(resolve => {
     /** @param {unknown} message */
     const heard = message => {
-      const answer = typeof message === "object" && message !== null ? { ...message } : {};
+      // A message that is not an object has none of the fields that the tool reads.
+      /** @type {Record<string, unknown>} */
+      const answer = Object.assign({}, message);
       if (!isIt(answer)) return;
       child.off("message", heard);
       resolve(answer);
@@ -87,12 +89,12 @@ export async function startEndToEndServer({ root, env = {}, outDir = process.env
   const ended = doing => exited.then(code => { throw new Error(`The server of the app ended ${doing}, with ${String(code)}:\n${printed}`); });
 
   /**
-   * Removes the folder of a step that failed, then throws its error: no folder of the tests stays in tmp.
+   * Removes the folder of a step that failed, which the step made, then throws its error: no folder of the tests stays in tmp.
    * @param {string} failed
    * @returns {(error: unknown) => Promise<never>}
    */
   const removing = failed => async error => {
-    await rm(failed, { recursive: true, force: true });
+    await rm(failed, { recursive: true });
     throw error;
   };
 

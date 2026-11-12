@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { useTempDirectories } from "../shared/tempDirectories.js";
+import { flushPromises } from "../shared/time.js";
 import { startEndToEndServer, type EndToEndServer } from "./endToEndServer.js";
 
 const newDirectory = useTempDirectories();
@@ -87,6 +88,21 @@ describe("the server of the app of a worker of the end-to-end tests", () => {
       await expect(server.reboot({ [path]: "" })).rejects.toThrow(`The file ${path} of the test is out of its data folder: give a path in it, as profiles/qwen.yaml.`);
     }
     expect(await foldersOf(root)).toHaveLength(1);
+  });
+
+  test("waits for each answer of the server once: a worker that runs many tests keeps no listener of the answers before", async () => {
+    const warnings: Error[] = [];
+    const warned = (warning: Error) => { warnings.push(warning); };
+    process.on("warning", warned);
+    try {
+      const server = await started({ root: await projectWith(APP) });
+      for (const _test of Array.from({ length: 12 })) await server.reboot();
+      await flushPromises();
+    } finally {
+      process.off("warning", warned);
+    }
+
+    expect(warnings.map(warning => warning.name)).not.toContain("MaxListenersExceededWarning");
   });
 
   test("a test may remove its data folder: the next reboot and stop go on", async () => {

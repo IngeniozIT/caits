@@ -18,7 +18,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,js}"],
-      exclude: ["src/**/*.test.ts", "src/**/*.d.ts", "src/testing/**", "src/vite.js", "src/adapter.js", "src/server/entry.ts"],
+      // The glue that only Vite or Playwright loads stays out: the projects that test:template makes run it.
+      exclude: ["src/**/*.test.ts", "src/**/*.d.ts", "src/testing/e2e.js", "src/vite.js", "src/adapter.js", "src/server/entry.ts"],
       reporter: ["text-summary", "text", "html"],
       reportsDirectory: "reports/coverage",
       thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 }
