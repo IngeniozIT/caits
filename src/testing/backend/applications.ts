@@ -42,8 +42,9 @@ export function createTestBackendApplication() {
  */
 export function createTestApplication() {
   const published: DomainEvent[] = [];
+  const reportedErrors: unknown[] = [];
   const alone = Object.fromEntries(Object.entries(discovered.contexts).map(([name, context]) => [name, { ...context, map: [] }]));
-  const backend = createBackend({ ...discovered, contexts: alone }, { replace: testBindings, reportError: () => undefined });
+  const backend = createBackend({ ...discovered, contexts: alone }, { replace: testBindings, reportError: error => { reportedErrors.push(error); } });
   backend.subscribeToContexts(event => { published.push(event); });
 
   return {
@@ -58,7 +59,9 @@ export function createTestApplication() {
     use: backend.use,
     /** Every event the handlers published, in the order they published them. */
     published,
-    publishedOf: <E extends DomainEvent>(type: EventType<E>): E[] => published.flatMap(event => event instanceof type ? [event] : [])
+    publishedOf: <E extends DomainEvent>(type: EventType<E>): E[] => published.flatMap(event => event instanceof type ? [event] : []),
+    /** The errors that the backend reported, as a handler reports one through ReportError, in their order. */
+    reportedErrors
   };
 }
 
