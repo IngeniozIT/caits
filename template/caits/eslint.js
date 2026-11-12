@@ -98,8 +98,8 @@ export default tseslint.config(
   // an integration test, meet another program, the disk or the network: they wait for an event of it.
   { files: ["src/**/*.test.ts", "src/**/*.contract.ts"], rules: NO_TIME_RULES },
   {
-    files: ["src/**/infra/**/*.test.ts", "src/**/*.integration.test.ts"],
-    ignores: ["src/**/infra/**/in-memory-*.test.ts"],
+    files: ["src/**/*.infra.test.ts", "src/**/*.integration.test.ts"],
+    ignores: ["src/**/in-memory-*.infra.test.ts"],
     rules: Object.fromEntries(Object.keys(NO_TIME_RULES).map(rule => [rule, "off"]))
   },
   {

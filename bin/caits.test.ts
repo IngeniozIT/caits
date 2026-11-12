@@ -266,7 +266,7 @@ describe("the command caits", () => {
     expect(spawnSync("sh", ["-c", command], { cwd: folder }).status).toBe(0);
 
     const written = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string>; allowScripts: Record<string, boolean> };
-    expect(written.scripts["test:unit"]).toBe("vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'");
+    expect(written.scripts["test:unit"]).toBe("vitest run --config quality/vite.config.ts --exclude '**/*.infra.test.ts' --exclude '**/*.integration.test.ts'");
     expect(written.allowScripts).toEqual({ "@parcel/watcher": false, esbuild: false });
     expect(caits(folder, "update").stdout).not.toContain("needs values");
   });

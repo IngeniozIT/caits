@@ -253,7 +253,7 @@ export const rules = [
     /** @this {{ kinds: Record<string, string> }} */
     check({ path }) {
       if (!/^src\/(backend|frontend)\/[^/]+\/domain\//.test(path)
-        || /^src\/(backend|frontend)\/[^/]+\/domain\/((entity|value-object)\/[A-Z]\w*(\.test)?|error\/[A-Z]\w*|event\/[A-Z]\w*|port\/[a-z0-9-]+\/[A-Z]\w*?(\.contract)?)\.ts$/.test(path)) return;
+        || /^src\/(backend|frontend)\/[^/]+\/domain\/((entity|value-object)\/[A-Z]\w*(\.([a-z-]+\.)?test)?|error\/[A-Z]\w*|event\/[A-Z]\w*|port\/[a-z0-9-]+\/[A-Z]\w*?(\.contract)?)\.ts$/.test(path)) return;
       const [, context, rest] = /^(src\/(?:backend|frontend)\/[^/]+)\/domain\/(.+)$/.exec(path) ?? [];
       const name = fileName(path);
       const parts = rest.split("/");
@@ -264,14 +264,14 @@ export const rules = [
       const test = name.endsWith(".test.ts");
       const contract = name.endsWith(".contract.ts");
       // A port is named after its folder, when the folder has the name of a port.
-      const base = kind === "port" && parts.length === 3 && /^[a-z0-9-]+$/.test(parts[1]) ? pascal(parts[1]) : pascal(name.replace(/(\.test|\.contract)?\.[^.]+$/, ""));
+      const base = kind === "port" && parts.length === 3 && /^[a-z0-9-]+$/.test(parts[1]) ? pascal(parts[1]) : pascal(name.replace(/(\.[a-z-]+)?\.test\.ts$|(\.contract)?\.[^.]+$/, ""));
       if (kind === "port" && parts.length === 2) {
         return `${name} is in port/, but a port lives in a folder of its own, port/{port}/{Port}.ts. Move it to ${context}/domain/port/${kebab(base)}/${name}.`;
       }
       if (test && kind !== "entity" && kind !== "value-object") {
         return `${name} is a test in ${kind}/, but in the domain only the entities and the value objects have a test. Test it through the application test of a use case${kind === "port" ? ", or through the contract of the port" : ""}.`;
       }
-      const suggested = `${base}${test ? ".test" : contract ? ".contract" : ""}.ts`;
+      const suggested = `${base}${test ? ".domain.test" : contract ? ".contract" : ""}.ts`;
       const folder = kind === "port" ? `port/${kebab(base)}` : kind;
       if (parts.slice(0, -1).join("/") !== folder) return `${name} is in ${parts.slice(0, -1).join("/")}/, but its place is ${folder}/. Move it to ${context}/domain/${folder}/${suggested}.`;
       return `${name} is in ${folder}/, but ${this.kinds[kind]}. Rename it ${suggested}.`;
@@ -748,13 +748,13 @@ export const rules = [
     on: "file",
     check: (file, { root }) => {
       const [, context, rest] = /^(src\/backend\/[^/]+)\/infra\/(.+)$/.exec(file.path) ?? [];
-      if (!rest || /^([a-z0-9-]+)\/[a-z0-9-]+-\1(\.test)?\.ts$/.test(rest)) return;
+      if (!rest || /^([a-z0-9-]+)\/[a-z0-9-]+-\1(\.([a-z-]+\.)?test)?\.ts$/.test(rest)) return;
       const parts = rest.split("/");
       const name = fileName(file.path);
       if (parts.length === 2 && /^[a-z0-9-]+$/.test(parts[0])) {
         const [folder] = parts;
-        const test = name.endsWith(".test.ts") ? ".test" : "";
-        const implementation = kebab(name.replace(/(\.test)?\.[^.]+$/, "")).replace(/[^a-z0-9-]+/g, "-").replace(new RegExp(`-?${folder}$`), "") || "{implementation}";
+        const test = name.endsWith(".test.ts") ? ".infra.test" : "";
+        const implementation = kebab(name.replace(/(\.[a-z-]+)?\.test\.ts$|\.[^.]+$/, "")).replace(/[^a-z0-9-]+/g, "-").replace(new RegExp(`-?${folder}$`), "") || "{implementation}";
         return `${name} is in infra/${folder}/, but an adapter is named after its implementation and its port: {implementation}-${folder}.ts. Rename it ${implementation}-${folder}${test}.ts.`;
       }
       const port = implementedPortOf(file, root);
@@ -801,7 +801,7 @@ export const rules = [
       const adapter = adapterOf(file.path, paths);
       if (!adapter?.test || !adapter.portModule || importedModules(file, root).includes(`${adapter.portModule}.contract`)) return;
       const port = portNameOf(adapter.portModule, files);
-      const testedPath = file.path.replace(/\.test\.ts$/, ".ts");
+      const testedPath = file.path.replace(/(\.infra)?\.test\.ts$/, ".ts");
       const tested = files.find(other => other.path === testedPath)?.classes.find(({ exported }) => exported)?.name;
       const name = tested ?? fileName(testedPath);
       const describe = files.find(other => other.path === `${adapter.portModule}.contract.ts`)?.exports.find(({ kind }) => kind === "function")?.name;
@@ -1138,6 +1138,22 @@ export const rules = [
       const head = `The context ${from.context} imports ${target}, a file of the context ${to.context}, but a context never imports another context.`;
       if (from.context === "shared") return `${head} Publish an event of shared: the context map of ${to.context} turns it into ${reaction} of its own.`;
       return `${head} Publish an event of ${from.context}, share it as an event of shared in ${contextFolderOf(file.path)}/context-map.ts, and turn it into ${reaction} of ${to.context} in src/${to.side}/${to.context}/context-map.ts.`;
+    }
+  },
+  {
+    name: "test-names-its-layer",
+    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: test:unit leaves out the tests of the infra, which meet the disk, the network or another program.",
+    on: "file",
+    layers: { domain: "the domain", application: "the application", presentation: "the presentation", infra: "the infra" },
+    /** @this {{ layers: Record<string, string> }} */
+    check({ path }) {
+      const [, layer] = /^src\/(?:backend|frontend)\/[^/]+\/(domain|infra|presentation)\/.+\.test\.ts$/.exec(path) ?? [];
+      if (!layer || path.endsWith(`.${layer}.test.ts`)) return;
+      const name = fileName(path);
+      const [, base, said] = /^(.+?)(?:\.([a-z-]+))?\.test\.ts$/.exec(name) ?? [];
+      const says = said !== undefined && said in this.layers ? `says that it tests ${this.layers[said]}` : "does not say the layer that it tests";
+      const kept = said !== undefined && !(said in this.layers) ? `${base}.${said}` : base;
+      return `${name} is a test of ${this.layers[layer]}, in ${layer}/, but its name ${says}. Rename it ${kept}.${layer}.test.ts.`;
     }
   },
   {

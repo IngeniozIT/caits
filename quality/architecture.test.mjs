@@ -72,7 +72,7 @@ export class InMemoryNoteRepository implements NoteRepository {
   async add(): Promise<void> {}
 }
 `,
-  "src/backend/notes/infra/note-repository/in-memory-note-repository.test.ts": `import { describeNoteRepositoryContract } from "#context/domain/port/note-repository/NoteRepository.contract.js";
+  "src/backend/notes/infra/note-repository/in-memory-note-repository.infra.test.ts": `import { describeNoteRepositoryContract } from "#context/domain/port/note-repository/NoteRepository.contract.js";
 
 describeNoteRepositoryContract();
 `,
@@ -124,7 +124,7 @@ export class HttpNotesGateway implements NotesGateway {
   async list(): Promise<string[]> { return []; }
 }
 `,
-  "src/frontend/notes/infra/notes-gateway/http-notes-gateway.test.ts": `import { describeNotesGatewayContract } from "#context/domain/port/notes-gateway/NotesGateway.contract.js";
+  "src/frontend/notes/infra/notes-gateway/http-notes-gateway.infra.test.ts": `import { describeNotesGatewayContract } from "#context/domain/port/notes-gateway/NotesGateway.contract.js";
 
 describeNotesGatewayContract();
 `,
@@ -176,7 +176,7 @@ import { NotesRequested } from "#context/event/NotesRequested.js";
 export default [when(LabelChosen, () => [new NotesRequested()]), share(NoteLabelChosen, () => [new LabelChosen()])];
 `,
   "src/frontend/shared/domain/value-object/Label.ts": "export class Label {\n  constructor(readonly text: string) {}\n}\n",
-  "src/frontend/shared/domain/value-object/Label.test.ts": 'import { Label } from "./Label.js";\n\ntest(() => new Label("a"));\n',
+  "src/frontend/shared/domain/value-object/Label.domain.test.ts": 'import { Label } from "./Label.js";\n\ntest(() => new Label("a"));\n',
   "src/frontend/shared/domain/error/EmptyLabelError.ts": "export class EmptyLabelError extends Error {}\n",
   "src/frontend/shared/presentation/component/badge/index.marko": BADGE,
   "src/frontend/notes/presentation/view/notes-feed/notesFeed.ts": 'export const notesFeed = () => new Response("<rss/>", { headers: { "content-type": "application/rss+xml" } });\n',
@@ -250,7 +250,7 @@ const cases = [
     files: {
       "src/backend/notes/domain/port/time/Clock.ts": "export interface Clock { now(): Date }\n",
       "src/backend/notes/domain/port/time/Clock.contract.ts": "export function describeClockContract(): void {}\n",
-      "src/backend/notes/infra/time/system-time.test.ts": 'import { describeClockContract } from "#context/domain/port/time/Clock.contract.js";\n'
+      "src/backend/notes/infra/time/system-time.infra.test.ts": 'import { describeClockContract } from "#context/domain/port/time/Clock.contract.js";\n'
     },
     expected: [
       ["port-folder-named-after-port", "src/backend/notes/domain/port/time/Clock.ts"],
@@ -336,7 +336,7 @@ const cases = [
   { rule: "backend-infra-shape", breaks: "an adapter is not named after its port", files: { "src/backend/notes/infra/note-repository/memory.ts": 'import type { NoteRepository } from "#context/domain/port/note-repository/NoteRepository.js";\n\nexport class Memory implements NoteRepository {}\n' } },
   { rule: "infra-folder-implements-port", breaks: "a folder of the infra has no port", files: { "src/backend/notes/infra/clock/system-clock.ts": "export class SystemClock implements Clock {}\n" } },
   { rule: "adapter-implements-port", breaks: "an adapter does not implement its port", files: { "src/backend/notes/infra/note-repository/file-note-repository.ts": "export class FileNoteRepository {}\n" } },
-  { rule: "adapter-test-runs-contract", breaks: "the test of an adapter does not run the contract", files: { "src/backend/notes/infra/note-repository/file-note-repository.test.ts": "test();\n" } },
+  { rule: "adapter-test-runs-contract", breaks: "the test of an adapter does not run the contract", files: { "src/backend/notes/infra/note-repository/file-note-repository.infra.test.ts": "test();\n" } },
 
   { rule: "di-holds-bindings", breaks: "a di.ts builds its dependency", files: { "src/backend/notes/di.ts": "export default [new InMemoryNoteRepository()];\n" } },
   { rule: "di-read-by-kernel", breaks: "a handler imports the di.ts", files: { [handler]: 'import "#context/di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
@@ -380,6 +380,7 @@ const cases = [
   },
   { rule: "imports-by-shortcut", breaks: "a handler imports by going up folders", files: { [handler]: 'import "../../domain/entity/Note.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
   { rule: "contexts-isolated", breaks: "a context imports another context", files: { [handler]: 'import "#backend/alerts/domain/event/AlertRaised.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
+  { rule: "test-names-its-layer", breaks: "the test of a view does not say its layer", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts": "test();\n" } },
   { rule: "tests-in-one-context", breaks: "the test of a use case imports another context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => new RaiseCommand());\n' } },
   { rule: "sides-apart", breaks: "the frontend imports the backend", files: { [store]: 'import { AddNoteCommand } from "#backend/notes/command/add-note/add-note.dto.js";\n\nexport default { send: () => new AddNoteCommand() };\n' } },
   { rule: "domain-imports-no-application", breaks: "the domain imports an input DTO", files: { [entity]: 'import { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class Note { command?: AddNoteCommand; }\n' } },
@@ -468,11 +469,11 @@ const messages = [
   { rule: "domain-shape", branch: "a port without its folder", files: { "src/backend/notes/domain/port/Clock.ts": "export interface Clock { now(): Date }\n" }, expected: [
       ["src/backend/notes/domain/port/Clock.ts", undefined, "Clock.ts is in port/, but a port lives in a folder of its own, port/{port}/{Port}.ts. Move it to src/backend/notes/domain/port/clock/Clock.ts."]
     ] },
-  { rule: "domain-shape", branch: "a test of an error", files: { "src/backend/notes/domain/error/InvalidNoteError.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes/domain/error/InvalidNoteError.test.ts", undefined, "InvalidNoteError.test.ts is a test in error/, but in the domain only the entities and the value objects have a test. Test it through the application test of a use case."]
+  { rule: "domain-shape", branch: "a test of an error", files: { "src/backend/notes/domain/error/InvalidNoteError.domain.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/domain/error/InvalidNoteError.domain.test.ts", undefined, "InvalidNoteError.domain.test.ts is a test in error/, but in the domain only the entities and the value objects have a test. Test it through the application test of a use case."]
     ] },
-  { rule: "domain-shape", branch: "a test of a port", files: { "src/backend/notes/domain/port/note-repository/NoteRepository.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes/domain/port/note-repository/NoteRepository.test.ts", undefined, "NoteRepository.test.ts is a test in port/, but in the domain only the entities and the value objects have a test. Test it through the application test of a use case, or through the contract of the port."]
+  { rule: "domain-shape", branch: "a test of a port", files: { "src/backend/notes/domain/port/note-repository/NoteRepository.domain.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/domain/port/note-repository/NoteRepository.domain.test.ts", undefined, "NoteRepository.domain.test.ts is a test in port/, but in the domain only the entities and the value objects have a test. Test it through the application test of a use case, or through the contract of the port."]
     ] },
   { rule: "domain-shape", branch: "an error in a file of another name than its class", files: { "src/backend/notes/domain/error/EmptyNote.ts": "export class EmptyNoteError extends Error {}\n" }, expected: [] },
   { rule: "domain-shape", branch: "an entity whose name is not in PascalCase", files: { "src/backend/notes/domain/entity/note-item.ts": "export class NoteItem {}\n" }, expected: [
@@ -524,7 +525,7 @@ const messages = [
     files: {
       "src/backend/notes/domain/port/time/Clock.ts": "export interface Clock { now(): Date }\n",
       "src/backend/notes/domain/port/time/Clock.contract.ts": "export function describeClockContract(): void {}\n",
-      "src/backend/notes/infra/time/system-time.test.ts": 'import { describeClockContract } from "#context/domain/port/time/Clock.contract.js";\n'
+      "src/backend/notes/infra/time/system-time.infra.test.ts": 'import { describeClockContract } from "#context/domain/port/time/Clock.contract.js";\n'
     },
     expected: [
       ["src/backend/notes/domain/port/time/Clock.ts", undefined, "The port Clock is in port/time/, but the folder of a port is its name in kebab-case, port/clock/. Move it to src/backend/notes/domain/port/clock/Clock.ts, and its adapters from src/backend/notes/infra/time/ to src/backend/notes/infra/clock/."],
@@ -544,10 +545,10 @@ const messages = [
     files: {
       "src/backend/notes/domain/port/clock/Clock.ts": "export interface Clock { now(): Date }\n",
       "src/backend/notes/infra/clock/system-clock.ts": "export class SystemClock implements Clock { now() { return new Date(); } }\n",
-      "src/backend/notes/infra/clock/system-clock.test.ts": "test();\n"
+      "src/backend/notes/infra/clock/system-clock.infra.test.ts": "test();\n"
     },
     expected: [
-      ["src/backend/notes/domain/port/clock/Clock.ts", undefined, "The port Clock has no contract, so nothing says what each of its adapters must do. Write src/backend/notes/domain/port/clock/Clock.contract.ts, and run it in the test of each adapter in src/backend/notes/infra/clock/ (system-clock.test.ts)."]
+      ["src/backend/notes/domain/port/clock/Clock.ts", undefined, "The port Clock has no contract, so nothing says what each of its adapters must do. Write src/backend/notes/domain/port/clock/Clock.contract.ts, and run it in the test of each adapter in src/backend/notes/infra/clock/ (system-clock.infra.test.ts)."]
     ]
   },
   { rule: "port-has-contract", branch: "a port without adapters", files: { "src/backend/notes/domain/port/clock/Clock.ts": "export interface Clock { now(): Date }\n" }, expected: [
@@ -576,10 +577,10 @@ const messages = [
       "src/backend/notes/domain/port/clock/Clock.contract.ts": "export function describeClockContract(): void {}\n",
       "src/backend/notes/domain/port/clock/Clock.ts": "export interface Clock { now(): Date }\n",
       "src/backend/notes/infra/clock/system-clock.ts": "export class SystemClock implements Clock { now() { return new Date(); } }\n",
-      "src/backend/notes/infra/clock/system-clock.test.ts": "test();\n"
+      "src/backend/notes/infra/clock/system-clock.infra.test.ts": "test();\n"
     },
     expected: [
-      ["src/backend/notes/domain/port/clock/Clock.contract.ts", undefined, "No test runs the contract of Clock, so it checks nothing. Call describeClockContract in the test of each adapter in src/backend/notes/infra/clock/ (system-clock.test.ts)."]
+      ["src/backend/notes/domain/port/clock/Clock.contract.ts", undefined, "No test runs the contract of Clock, so it checks nothing. Call describeClockContract in the test of each adapter in src/backend/notes/infra/clock/ (system-clock.infra.test.ts)."]
     ]
   },
   {
@@ -1024,8 +1025,8 @@ export class AddNoteHttpController extends Controller {
   { rule: "backend-infra-shape", branch: "an adapter not named after its port", files: { "src/backend/notes/infra/note-repository/memory.ts": "export class Memory implements NoteRepository {}\n" }, expected: [
       ["src/backend/notes/infra/note-repository/memory.ts", undefined, "memory.ts is in infra/note-repository/, but an adapter is named after its implementation and its port: {implementation}-note-repository.ts. Rename it memory-note-repository.ts."]
     ] },
-  { rule: "backend-infra-shape", branch: "a test not named after its port", files: { "src/backend/notes/infra/note-repository/memory.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes/infra/note-repository/memory.test.ts", undefined, "memory.test.ts is in infra/note-repository/, but an adapter is named after its implementation and its port: {implementation}-note-repository.ts. Rename it memory-note-repository.test.ts."]
+  { rule: "backend-infra-shape", branch: "a test not named after its port", files: { "src/backend/notes/infra/note-repository/memory.infra.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/infra/note-repository/memory.infra.test.ts", undefined, "memory.infra.test.ts is in infra/note-repository/, but an adapter is named after its implementation and its port: {implementation}-note-repository.ts. Rename it memory-note-repository.infra.test.ts."]
     ] },
   { rule: "backend-infra-shape", branch: "an adapter named after its port only", files: { "src/backend/notes/infra/note-repository/note-repository.ts": "export class Repository implements NoteRepository {}\n" }, expected: [
       ["src/backend/notes/infra/note-repository/note-repository.ts", undefined, "note-repository.ts is in infra/note-repository/, but an adapter is named after its implementation and its port: {implementation}-note-repository.ts. Rename it {implementation}-note-repository.ts."]
@@ -1064,13 +1065,13 @@ export class AddNoteHttpController extends Controller {
   { rule: "adapter-implements-port", branch: "no class", files: { "src/backend/notes/infra/note-repository/file-note-repository.ts": "export const repository = {};\n" }, expected: [
       ["src/backend/notes/infra/note-repository/file-note-repository.ts", undefined, "file-note-repository.ts holds no class, but an adapter of infra/note-repository/ is a class that implements NoteRepository. Write `export class … implements NoteRepository`, with `import type { NoteRepository } from \"#context/domain/port/note-repository/NoteRepository.js\"`."]
     ] },
-  { rule: "adapter-test-runs-contract", branch: "a test that runs no contract", files: { "src/backend/notes/infra/note-repository/file-note-repository.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes/infra/note-repository/file-note-repository.test.ts", undefined, "This test does not run the contract of NoteRepository, so nothing proves that file-note-repository.ts does what every adapter of NoteRepository does. Import describeNoteRepositoryContract from \"#context/domain/port/note-repository/NoteRepository.contract.js\", and call it with a factory of the adapter."]
+  { rule: "adapter-test-runs-contract", branch: "a test that runs no contract", files: { "src/backend/notes/infra/note-repository/file-note-repository.infra.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/infra/note-repository/file-note-repository.infra.test.ts", undefined, "This test does not run the contract of NoteRepository, so nothing proves that file-note-repository.ts does what every adapter of NoteRepository does. Import describeNoteRepositoryContract from \"#context/domain/port/note-repository/NoteRepository.contract.js\", and call it with a factory of the adapter."]
     ] },
   {
     rule: "adapter-test-runs-contract", branch: "a test next to its adapter",
-    files: { "src/backend/notes/infra/note-repository/in-memory-note-repository.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes/infra/note-repository/in-memory-note-repository.test.ts", undefined, "This test does not run the contract of NoteRepository, so nothing proves that InMemoryNoteRepository does what every adapter of NoteRepository does. Import describeNoteRepositoryContract from \"#context/domain/port/note-repository/NoteRepository.contract.js\", and call it with a factory of InMemoryNoteRepository."]
+    files: { "src/backend/notes/infra/note-repository/in-memory-note-repository.infra.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/infra/note-repository/in-memory-note-repository.infra.test.ts", undefined, "This test does not run the contract of NoteRepository, so nothing proves that InMemoryNoteRepository does what every adapter of NoteRepository does. Import describeNoteRepositoryContract from \"#context/domain/port/note-repository/NoteRepository.contract.js\", and call it with a factory of InMemoryNoteRepository."]
     ]
   },
 
@@ -1263,6 +1264,16 @@ export class AddNoteHttpController extends Controller {
   { rule: "contexts-isolated", branch: "the context shared", files: { "src/backend/shared/domain/event/UserJoined.ts": 'import "#backend/notes/domain/entity/Note.js";\n\nexport class UserJoined {}\n' }, expected: [
       ["src/backend/shared/domain/event/UserJoined.ts", 1, "The context shared imports src/backend/notes/domain/entity/Note.js, a file of the context notes, but a context never imports another context. Publish an event of shared: the context map of notes turns it into an input of its own."]
     ] },
+  { rule: "test-names-its-layer", branch: "a test of the domain without its layer", files: { "src/backend/notes/domain/entity/Note.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/domain/entity/Note.test.ts", undefined, "Note.test.ts is a test of the domain, in domain/, but its name does not say the layer that it tests. Rename it Note.domain.test.ts."]
+    ] },
+  { rule: "test-names-its-layer", branch: "a test of the infra that says another layer", files: { "src/backend/notes/infra/note-repository/in-memory-note-repository.application.test.ts": "test();\n" }, expected: [
+      ["src/backend/notes/infra/note-repository/in-memory-note-repository.application.test.ts", undefined, "in-memory-note-repository.application.test.ts is a test of the infra, in infra/, but its name says that it tests the application. Rename it in-memory-note-repository.infra.test.ts."]
+    ] },
+  { rule: "test-names-its-layer", branch: "a test of a component with a word that is no layer", files: { "src/frontend/notes/presentation/component/note-label/noteLabel.unit.test.ts": "test();\n" }, expected: [
+      ["src/frontend/notes/presentation/component/note-label/noteLabel.unit.test.ts", undefined, "noteLabel.unit.test.ts is a test of the presentation, in presentation/, but its name does not say the layer that it tests. Rename it noteLabel.unit.presentation.test.ts."]
+    ] },
+  { rule: "test-names-its-layer", branch: "a test of a use case, which the rules of the use cases name", files: { "src/backend/notes/command/add-note/add-note.test.ts": "test();\n" }, expected: [] },
   { rule: "tests-in-one-context", branch: "a test of a context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => new RaiseCommand());\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "This test of backend/notes reads backend/alerts, but a test reads only its context and shared: each context is tested alone. Split it: test in backend/notes what its context map shares, and in backend/alerts what its context map does with that event of shared."]
     ] },
@@ -1644,7 +1655,7 @@ describe("the exceptions", () => {
 
 describe("the tests", () => {
   const applicationTest = "src/backend/notes/command/add-note/add-note.application.test.ts";
-  const viewTest = "src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts";
+  const viewTest = "src/frontend/notes/presentation/view/notes-block/NotesBlock.presentation.test.ts";
   const integrationTest = "src/backend/backend.integration.test.ts";
 
   test("a test of a context reads its context and the context shared of its side", () => {
@@ -1834,7 +1845,7 @@ describe("the events of shared in the frontend", () => {
   });
 
   test("the test of a view may read the events of shared", () => {
-    expect(violationsWith({ "src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts": `${labelChosen}\ntest(() => new LabelChosen());\n` })).toEqual([]);
+    expect(violationsWith({ "src/frontend/notes/presentation/view/notes-block/NotesBlock.presentation.test.ts": `${labelChosen}\ntest(() => new LabelChosen());\n` })).toEqual([]);
   });
 
   test("the components of shared publish its events on its bus, the shared bus", () => {
