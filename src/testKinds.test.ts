@@ -18,12 +18,13 @@ describe("the kinds of tests", () => {
     ["src/frontend/notes/presentation/view/note-board/NoteBoard.presentation.test.ts", "front:presentation"],
     ["src/frontend/notes/infra/notes-gateway/http-notes-gateway.infra.test.ts", "front:infra"],
     ["src/frontend/notes/context-map.test.ts", "front:context-map"],
+    ["src/frontend/frontend.integration.test.ts", "front"],
     ["quality/architecture.test.mjs", "quality"]
   ])("the test %s is of one kind: %s", ([path, kind]) => {
     expect(kindsOf(path)).toEqual([kind]);
   });
 
-  test.for(["test/notes.test.ts", "src/backend/notes/event.test.ts", "src/backend/notes/domain/entity/Note.test.ts", "test/e2e/notes.spec.ts"])("the test %s is of no kind", path => {
+  test.for(["test/notes.test.ts", "src/backend/notes/event.test.ts", "src/backend/notes/domain/entity/Note.test.ts", "src/frontend/notes.test.ts", "test/e2e/notes.spec.ts"])("the test %s is of no kind", path => {
     expect(kindsOf(path)).toEqual([]);
   });
 
@@ -31,7 +32,7 @@ describe("the kinds of tests", () => {
     expect(testProjects()).toEqual(Object.entries(TEST_KINDS).map(([name, files]) => ({ extends: true, test: { name, include: [files] } })));
     expect(testProjects().map(project => project.test.name)).toEqual([
       "back:domain", "back:application", "back:presentation", "back:infra", "back:context-map", "back",
-      "front:domain", "front:application", "front:presentation", "front:infra", "front:context-map", "quality"
+      "front:domain", "front:application", "front:presentation", "front:infra", "front:context-map", "front", "quality"
     ]);
   });
 

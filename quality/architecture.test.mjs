@@ -1107,7 +1107,10 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/helpers.ts", undefined, "helpers.ts is in src/backend but in no context: src/backend holds only its contexts, and the integration tests of the whole backend (*.integration.test.ts). Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/."]
     ] },
   { rule: "sides-hold-contexts", branch: "a file of the frontend", files: { "src/frontend/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/frontend/helpers.ts", undefined, "helpers.ts is in src/frontend but in no context: src/frontend holds only its contexts. Move it into the context that it belongs to, such as src/frontend/notes/ or src/frontend/shared/."]
+      ["src/frontend/helpers.ts", undefined, "helpers.ts is in src/frontend but in no context: src/frontend holds only its contexts, and the integration tests of the whole frontend (*.integration.test.ts). Move it into the context that it belongs to, such as src/frontend/notes/ or src/frontend/shared/."]
+    ] },
+  { rule: "sides-hold-contexts", branch: "a test of the whole frontend", files: { "src/frontend/notes.test.ts": "test();\n" }, expected: [
+      ["src/frontend/notes.test.ts", undefined, "notes.test.ts is a test of the whole frontend, but its name does not say so. Rename it notes.integration.test.ts, or move it into the context that it tests."]
     ] },
   { rule: "sides-hold-contexts", branch: "a file of src out of the sides and the routes", files: { "src/lib/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/lib/helpers.ts", undefined, "src/lib/helpers.ts is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/ or src/frontend/notes/ or src/frontend/shared/."]
@@ -1908,6 +1911,11 @@ describe("the context maps of the frontend", () => {
   test("the backend has no context map of its whole: src/backend holds the contexts, and the integration tests of the whole backend", () => {
     expect(violationsWith({ "src/backend/context-map.ts": "export default [];\n" })).toEqual([["sides-hold-contexts", "src/backend/context-map.ts"]]);
     expect(violationsWith({ "src/backend/backend.integration.test.ts": "test();\n" })).toEqual([]);
+  });
+
+  test("the frontend has no context map of its whole either: src/frontend holds the contexts, and the integration tests of the whole frontend", () => {
+    expect(violationsWith({ "src/frontend/context-map.ts": "export default [];\n" })).toEqual([["sides-hold-contexts", "src/frontend/context-map.ts"]]);
+    expect(violationsWith({ "src/frontend/frontend.integration.test.ts": "test();\n" })).toEqual([]);
   });
 
   test("the context shared of the backend has no context map either", () => {

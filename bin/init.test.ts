@@ -95,7 +95,8 @@ describe("init", () => {
     expect(Object.keys(packageOf(root).scripts)).toEqual([
       "dev", "build", "start", "typecheck", "lint", "lint:code", "lint:architecture", "test",
       "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map", "test:back",
-      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:quality",
+      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:front",
+      "test:quality",
       "test:e2e", "test:coverage", "test:mutation", "tdd", "check"
     ]);
     // Plain watch mode: `--changed` ran no test when no file differed from the last commit, or out of a git repository.

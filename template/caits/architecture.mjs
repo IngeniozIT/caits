@@ -850,7 +850,7 @@ export const rules = [
 
   {
     name: "sides-hold-contexts",
-    description: "src holds only src/backend, src/frontend and src/routes: no rule knows a file elsewhere. src/backend and src/frontend hold only the contexts: a context map goes in its context. src/backend holds the integration tests of the whole backend too (*.integration.test.ts).",
+    description: "src holds only src/backend, src/frontend and src/routes: no rule knows a file elsewhere. src/backend and src/frontend hold only the contexts: a context map goes in its context. Each side holds the integration tests of its whole too (*.integration.test.ts).",
     on: "file",
     check: ({ path }, { paths }) => {
       if (path.startsWith("src/") && !/^src\/(backend|frontend|routes)\//.test(path)) {
@@ -862,13 +862,13 @@ export const rules = [
         return `${head} Move it into the context that it belongs to${contexts.length > 0 ? `, such as ${contexts.join(" or ")}` : ""}.`;
       }
       const [, side, inside] = /^src\/(backend|frontend)\/([^/]+)$/.exec(path) ?? [];
-      if (!side || (side === "backend" && /^[\w.-]+\.integration\.test\.ts$/.test(inside))) return;
-      const integration = side === "backend" ? ", and the integration tests of the whole backend (*.integration.test.ts)" : "";
+      if (!side || /^[\w.-]+\.integration\.test\.ts$/.test(inside)) return;
+      const integration = `, and the integration tests of the whole ${side} (*.integration.test.ts)`;
       if (/^context-map\.(js|ts)$/.test(inside)) {
         return `${path} is not in a context, but src/${side} holds only its contexts${integration}. Move each of its lines into the context map of the context that reacts, src/${side}/{context}/context-map.ts.`;
       }
-      if (side === "backend" && inside.endsWith(".test.ts")) {
-        return `${inside} is a test of the whole backend, but its name does not say so. Rename it ${inside.replace(/\.test\.ts$/, "")}.integration.test.ts, or move it into the context that it tests.`;
+      if (inside.endsWith(".test.ts")) {
+        return `${inside} is a test of the whole ${side}, but its name does not say so. Rename it ${inside.replace(/\.test\.ts$/, "")}.integration.test.ts, or move it into the context that it tests.`;
       }
       const contexts = [...new Set([...paths].flatMap(other => new RegExp(`^src/${side}/[^/]+/`).exec(other)?.[0] ?? []))].sort();
       return `${inside} is in src/${side} but in no context: src/${side} holds only its contexts${integration}. Move it into the context that it belongs to${contexts.length > 0 ? `, such as ${contexts.join(" or ")}` : ""}.`;
@@ -1142,7 +1142,7 @@ export const rules = [
   },
   {
     name: "test-names-its-layer",
-    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: each kind has its npm script, test:back:domain to test:front:infra, besides test:back:context-map, test:front:context-map, test:back and test:quality. test/ holds the end-to-end tests, test/e2e/{name}.spec.ts: a test of another name there runs in no command.",
+    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: each kind has its npm script, test:back:domain to test:front:infra, besides test:back:context-map and test:front:context-map, test:back and test:front (the whole backend, the whole frontend: {name}.integration.test.ts), and test:quality. test/ holds the end-to-end tests, test/e2e/{name}.spec.ts: a test of another name there runs in no command.",
     on: "file",
     layers: { domain: "the domain", application: "the application", presentation: "the presentation", infra: "the infra" },
     /** @this {{ layers: Record<string, string> }} */
@@ -1161,7 +1161,7 @@ export const rules = [
   },
   {
     name: "tests-in-one-context",
-    description: "A test reads one context, and the context shared of its side: a test in a context reads only its context, and a test out of the contexts (src/backend/*.integration.test.ts, test/) one context at most. No test crosses contexts: each context is tested alone, and its context map on its own lines, what it shares and what it does with an event of shared. A test of the frontend builds the frontend of its own context: testPresentation and mountView read it from the path of the test.",
+    description: "A test reads one context, and the context shared of its side: a test in a context reads only its context, and a test out of the contexts (src/backend/*.integration.test.ts, src/frontend/*.integration.test.ts, test/) one context at most. No test crosses contexts: each context is tested alone, and its context map on its own lines, what it shares and what it does with an event of shared. A test of the frontend builds the frontend of its own context: testPresentation and mountView read it from the path of the test.",
     on: "file",
     check: (file, { root }) => {
       if (!isTestCode(file.path)) return;

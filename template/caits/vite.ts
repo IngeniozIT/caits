@@ -28,7 +28,7 @@ export default defineConfig({
   css: { preprocessorOptions: { scss: { loadPaths: [STYLE_FOLDER] } } },
   test: {
     // One project of Vitest per kind of test, which the name of each test says, as back:domain or front:presentation: each npm script
-    // test:<kind> runs one (`npm run test:back:infra`), and `npm test -- --project 'front:*'` those of a side.
+    // test:<kind> runs one (`npm run test:back:infra`), and `npm test -- --project 'front*'` those of a side.
     projects: testProjects(),
     // A new project has no test yet. The coverage asks for the tests of the code as soon as there is code.
     passWithNoTests: true,

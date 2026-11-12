@@ -22,7 +22,7 @@ export declare function adapter(): Adapter;
 
 /**
  * The projects of Vitest of a project, one per kind of test, which the name of each test says: `back:domain`, `back:application`,
- * `back:presentation`, `back:infra`, `back:context-map`, `back` (the whole backend), the same for `front:` but the whole frontend, and `quality`. Each
- * takes the configuration of the project, and runs the tests of its kind: `vitest run --project back:infra`, `--project 'front:*'`.
+ * `back:presentation`, `back:infra`, `back:context-map`, `back` (the whole backend), the same for the frontend, and `quality`. Each
+ * takes the configuration of the project, and runs the tests of its kind: `vitest run --project back:infra`, `--project 'front*'`.
  */
 export declare function testProjects(): { extends: true; test: { name: string; include: string[] } }[];
