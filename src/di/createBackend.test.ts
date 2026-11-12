@@ -15,6 +15,7 @@ import { DataDirectory } from "./DataDirectory.js";
 import type { BackendModules } from "./discover.js";
 import type { RequestContext } from "./RequestContext.js";
 import type { Request } from "../messaging/Request.js";
+import { flushPromises } from "../testing/shared/time.js";
 
 class Greeted extends DomainEvent { constructor(readonly name: string) { super(); } }
 class Arrived extends DomainEvent { constructor(readonly name: string) { super(); } }
@@ -727,7 +728,7 @@ describe("a backend that runs while the server runs", () => {
 
     let stopped = false;
     const stopping = backend.stop().then(() => { stopped = true; });
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await flushPromises();
     expect(clock.timers[0].cancelled).toBe(true);
     expect(stopped).toBe(false);
     expect(released).toEqual([]);
@@ -764,7 +765,7 @@ describe("a backend that runs while the server runs", () => {
     const stopping = backend.stop(Promise.resolve(), grace.signal);
 
     await vi.waitFor(() => { expect(memory).toContain("tick stopped"); });
-    await new Promise(resolve => { setTimeout(resolve, 10); });
+    await flushPromises();
     expect(memory).not.toContain("Ada stopped");
     const timers = () => process.getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
     const before = timers();
@@ -838,7 +839,7 @@ describe("a backend that runs while the server runs", () => {
     backend.get(Box);
     let requestsEnd: () => void = () => {};
     const stopping = backend.stop(new Promise<void>(resolve => { requestsEnd = resolve; }));
-    await new Promise(resolve => { setTimeout(resolve, 10); });
+    await flushPromises();
     expect(released).toEqual([]);
     requestsEnd();
     await stopping;

@@ -7,6 +7,7 @@ import { settled } from "../state/Loadable.js";
 import { request } from "../state/request.js";
 import { discoveredFrontends } from "./discoveredFrontends.js";
 import { frontendOf, frontendsOn, type Frontends } from "./frontend.js";
+import { flushPromises } from "../testing/shared/time.js";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -55,14 +56,13 @@ describe("the frontend of a context, for the views of one $global", () => {
 
 describe("the shared bus: the frontend of the context shared, for the frontends of one $global", () => {
   /** The next turn of the event loop: the handlers answer, and the store reads their events. */
-  const settle = () => new Promise(resolve => { setTimeout(resolve, 0); });
 
   test("an event of shared reaches each context whose context map hears it, as an event of that context: its store reads it", async () => {
     const fetch = api();
     const $global = { fetch };
 
     frontendOf($global, "shared").events.publish(new GreetingsAsked());
-    await settle();
+    await flushPromises();
 
     expect(fetch).toHaveBeenCalledWith("/api/greetings");
     expect(frontendOf($global, "greetings").store.getState()).toEqual({ greetings: { status: "loaded", data: greetings } });
@@ -73,7 +73,7 @@ describe("the shared bus: the frontend of the context shared, for the frontends 
     const $global = { fetch };
 
     frontendOf($global, "welcome").events.publish(new WelcomeShown());
-    await settle();
+    await flushPromises();
 
     expect(fetch).toHaveBeenCalledWith("/api/greetings");
     expect(frontendOf($global, "greetings").store.getState()).toEqual({ greetings: { status: "loaded", data: greetings } });
@@ -106,7 +106,7 @@ describe("the shared bus: the frontend of the context shared, for the frontends 
     const frontend = frontendOf($global, "greetings");
 
     frontendOf($global, "shared").events.publish(new GreetingsAsked());
-    await settle();
+    await flushPromises();
 
     expect(frontendOf($global, "greetings")).toBe(frontend);
     expect(frontend.store.getState()).toEqual({ greetings: { status: "loaded", data: greetings } });
@@ -140,7 +140,7 @@ describe("the shared bus: the frontend of the context shared, for the frontends 
 
     // The types refuse it already: the bus of a context takes its own events.
     frontendOf($global, "greetings").events.publish(new GreetingsAsked() as never);
-    await settle();
+    await flushPromises();
 
     expect(fetch).not.toHaveBeenCalled();
   });

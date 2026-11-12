@@ -1,3 +1,5 @@
+import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
+
 export type SocketOptions = {
   /** Each text message of the server. A binary message is left out. */
   readonly onMessage: (text: string) => void;
@@ -15,6 +17,8 @@ export type SocketOptions = {
    * that grow: a wait never gets shorter than `retryMs`.
    */
   readonly maxRetryMs?: number;
+  /** The time of the waits between two connections: that of the computer by default; a test gives a FakeScheduler. */
+  readonly scheduler?: Scheduler;
 };
 
 /** A WebSocket that an adapter holds, until it closes it. */
@@ -41,12 +45,12 @@ const INTERNAL_ERROR = 1011;
  * error of the server. One that got a message, and closes otherwise, starts the waits again from the first one. The address may be one
  * of the page. `close` closes it for good (1000), also in onClose.
  */
-export function openSocket(url: string, { onMessage, onOpen, onClose, retryMs = 1000, maxRetryMs = 30_000 }: SocketOptions): ClientSocket {
+export function openSocket(url: string, { onMessage, onOpen, onClose, retryMs = 1000, maxRetryMs = 30_000, scheduler = systemScheduler }: SocketOptions): ClientSocket {
   const address = addressOf(url);
   let socket: WebSocket;
   let closed = false;
   let failures = 0;
-  let next: ReturnType<typeof setTimeout> | undefined;
+  const leaving = new AbortController();
   const connect = () => {
     const current = new WebSocket(address);
     socket = current;
@@ -60,9 +64,8 @@ export function openSocket(url: string, { onMessage, onOpen, onClose, retryMs = 
       if (closed) return;
       failures = heard && code !== INTERNAL_ERROR ? 0 : failures + 1;
       onClose?.(code, reason);
-      // onClose may close the socket for good.
-      if (closed) return;
-      next = setTimeout(connect, Math.max(retryMs, Math.min(retryMs * 2 ** Math.max(failures - 1, 0), maxRetryMs)));
+      // onClose may close the socket for good: the wait then ends at once, and connects nothing.
+      void scheduler.wait(Math.max(retryMs, Math.min(retryMs * 2 ** Math.max(failures - 1, 0), maxRetryMs)), leaving.signal).then(() => { if (!closed) connect(); });
     });
   };
   connect();
@@ -74,7 +77,7 @@ export function openSocket(url: string, { onMessage, onOpen, onClose, retryMs = 
     },
     close: () => {
       closed = true;
-      clearTimeout(next);
+      leaving.abort();
       socket.close(1000, "The client leaves");
     }
   };

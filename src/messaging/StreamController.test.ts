@@ -1,5 +1,5 @@
 import { getEventListeners } from "node:events";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { InvalidInputError } from "./Controller.js";
 import type { ContextEvents } from "./ContextEvents.js";
@@ -7,6 +7,13 @@ import type { MessageBus } from "./MessageBus.js";
 import { sseComment, sseEvent } from "./sse.js";
 import { StreamController } from "./StreamController.js";
 import type { Request } from "./Request.js";
+import { flushPromises } from "../testing/shared/time.js";
+import { FakeScheduler } from "../testing/shared/FakeScheduler.js";
+import type { Scheduler } from "../time/Scheduler.js";
+
+/** The time of the silences of the streams of each test: it moves only when the test moves it. */
+let time = new FakeScheduler();
+beforeEach(() => { time = new FakeScheduler(); });
 
 class Ask { constructor(readonly question: string) {} }
 class Said extends DomainEvent { constructor(readonly word: string) { super(); } }
@@ -15,6 +22,7 @@ class Thought extends DomainEvent { constructor(readonly idea: string) { super()
 /** Streams the words that its handler says, then the number of words. */
 class AnswerStreamController extends StreamController<Ask, number> {
   protected override readonly keepAliveMs: number = 30;
+  protected override readonly scheduler: Scheduler = time;
 
   protected toDto(request: Request): Ask {
     const question = new URL(request.url).searchParams.get("q");
@@ -135,7 +143,7 @@ describe("StreamController", () => {
   test("streams what the handler of its request publishes, as it publishes it, then its output, and ends", async () => {
     const { controller } = setUp(async (_dto, events) => {
       events.publish(new Said("Hello"));
-      await new Promise(resolve => { setTimeout(resolve, 5); });
+      await flushPromises();
       events.publish(new Thought("ignored"));
       events.publish(new Said("world"));
       return 2;
@@ -270,42 +278,34 @@ describe("StreamController", () => {
       return new Promise(resolve => { answer = resolve; });
     });
     const response = await controller.handle(ask("think"));
-    await new Promise(resolve => { setTimeout(resolve, 50); });
+    await time.advance(29);
+    expect(time.pending).toBe(1);
+    await time.advance(1);
     answer(1);
     expect(await text(response)).toBe(`${sseEvent("Hmm")}${sseComment("keep-alive")}${sseEvent("1 words", { event: "end" })}`);
   });
 
   test("an event that it does not write keeps nothing alive: the comment comes all the same", async () => {
-    vi.useFakeTimers();
-    try {
-      let answer: (words: number) => void = () => {};
-      const { controller, request } = setUp((_dto, events) => {
-        events.publish(new Said("Hmm"));
-        return new Promise(resolve => { answer = resolve; });
-      });
-      const response = await controller.handle(ask("think"));
-      for (let elapsed = 0; elapsed < 100; elapsed += 10) {
-        await vi.advanceTimersByTimeAsync(10);
-        request.publish(new Thought("unwritten"));
-      }
-      answer(1);
-      expect(await text(response)).toBe(`${sseEvent("Hmm")}${sseComment("keep-alive").repeat(3)}${sseEvent("1 words", { event: "end" })}`);
-    } finally {
-      vi.useRealTimers();
+    let answer: (words: number) => void = () => {};
+    const { controller, request } = setUp((_dto, events) => {
+      events.publish(new Said("Hmm"));
+      return new Promise(resolve => { answer = resolve; });
+    });
+    const response = await controller.handle(ask("think"));
+    for (let elapsed = 0; elapsed < 100; elapsed += 10) {
+      await time.advance(10);
+      request.publish(new Thought("unwritten"));
     }
+    answer(1);
+    expect(await text(response)).toBe(`${sseEvent("Hmm")}${sseComment("keep-alive").repeat(3)}${sseEvent("1 words", { event: "end" })}`);
   });
 
   test("a feed whose start writes nothing keeps its connection alive from its start", async () => {
-    vi.useFakeTimers();
-    try {
-      const { controller } = setUp(() => Promise.resolve(0), FeedStreamController);
-      const reader = (await controller.handle(ask("state"))).body!.getReader();
-      await vi.advanceTimersByTimeAsync(30);
-      expect(new TextDecoder().decode((await reader.read()).value)).toBe(sseComment("keep-alive"));
-      await reader.cancel();
-    } finally {
-      vi.useRealTimers();
-    }
+    const { controller } = setUp(() => Promise.resolve(0), FeedStreamController);
+    const reader = (await controller.handle(ask("state"))).body!.getReader();
+    await time.advance(30);
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(sseComment("keep-alive"));
+    await reader.cancel();
   });
 
   test("a comment of keep-alive that fails is an error in the stream, which ends; the signal of the DTO aborts", async () => {
@@ -313,7 +313,9 @@ describe("StreamController", () => {
       events.publish(new Said("Hmm"));
       return new Promise(() => {});
     }, BrokenKeepAliveStreamController);
-    expect(await text(await controller.handle(ask("think")))).toBe(`${sseEvent("Hmm")}${failure}`);
+    const reading = text(await controller.handle(ask("think")));
+    await time.advance(30);
+    expect(await reading).toBe(`${sseEvent("Hmm")}${failure}`);
     expect(reported).toEqual([new Error("cannot keep alive")]);
     expect(signals.map(signal => signal?.aborted)).toEqual([true]);
   });
@@ -503,25 +505,20 @@ describe("StreamController", () => {
     expect(await text(response)).toBe(`${sseEvent("Hello")}${sseEvent("1 words", { event: "end" })}`);
   });
 
-  test("a stream that ends leaves no timer behind, and a feed no listener on the events of its context", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const answering = setUp(async (_dto, events) => {
-        events.publish(new Said("Hello"));
-        return 1;
-      });
-      await text(await answering.controller.handle(ask("greet")));
-      expect(vi.getTimerCount()).toBe(0);
+  test("a stream that ends leaves no wait behind, and a feed no listener on the events of its context", async () => {
+    const answering = setUp(async (_dto, events) => {
+      events.publish(new Said("Hello"));
+      return 1;
+    });
+    await text(await answering.controller.handle(ask("greet")));
+    expect(time.pending).toBe(0);
 
-      const following = setUp(() => Promise.resolve(5), FeedStreamController);
-      const reader = (await following.controller.handle(ask("follow"))).body!.getReader();
-      await reader.read();
-      await reader.cancel();
-      expect(vi.getTimerCount()).toBe(0);
-      expect(getEventListeners(following.context.signal, "abort")).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
+    const following = setUp(() => Promise.resolve(5), FeedStreamController);
+    const reader = (await following.controller.handle(ask("follow"))).body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    expect(time.pending).toBe(0);
+    expect(getEventListeners(following.context.signal, "abort")).toEqual([]);
   });
 
   test("a feed whose handler fails is a response", async () => {
@@ -532,7 +529,7 @@ describe("StreamController", () => {
   test("a request that asks for no stream gets the response to the output, once the handler answers: it listens to no event", async () => {
     const { controller, request } = setUp(async (_dto, events) => {
       events.publish(new Said("unheard"));
-      await new Promise(resolve => { setTimeout(resolve, 5); });
+      await flushPromises();
       expect(events.listening()).toBe(0);
       return 2;
     });

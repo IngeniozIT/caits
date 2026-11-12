@@ -7,6 +7,7 @@ import type { MessageBus } from "./MessageBus.js";
 import type { Request } from "./Request.js";
 import { SocketController } from "./SocketController.js";
 import { offerUpgrade, type Connection } from "./upgrades.js";
+import { flushPromises } from "../testing/shared/time.js";
 
 class Ask { constructor(readonly question: string) {} }
 class Tell { constructor(readonly word: string) {} }
@@ -143,7 +144,6 @@ function client(question?: string, { signal, refused = false, headers = {} }: { 
   return state;
 }
 
-const later = () => new Promise(resolve => { setTimeout(resolve, 5); });
 const problemOf = (status: number, slug: string, title: string, detail?: string, extensions: object = {}) =>
   JSON.stringify({ event: "problem", data: { type: `urn:caits:problem:${slug}`, title, status, detail, ...extensions } });
 const internal = JSON.stringify({ event: "problem", data: { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 } });
@@ -216,7 +216,7 @@ describe("SocketController", () => {
     const { controller, sent, request } = setUp(async (_dto, events) => {
       events.publish(new Thought("ignored"));
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       events.publish(new Said("world"));
       return 2;
     });
@@ -315,7 +315,7 @@ describe("SocketController", () => {
     const talking = client("greet", { signal: leaving.signal });
 
     const answering = controller.handle(talking.request);
-    await later();
+    await flushPromises();
     leaving.abort();
 
     expect((await answering).status).toBe(499);
@@ -460,7 +460,7 @@ describe("SocketController", () => {
     talking.send("hello");
 
     await expect.poll(() => sent).toEqual([new Ask("plain"), new Tell("hello")]);
-    await later();
+    await flushPromises();
     expect(talking.received).toEqual([]);
   });
 
@@ -497,7 +497,7 @@ describe("SocketController", () => {
   test("once the socket opened, an error of the opening goes in the socket, which closes (1011); the error is reported", async () => {
     const { controller, reported, request } = setUp(async (_dto, events) => {
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       throw new Error("model crashed");
     });
     const talking = client("greet");
@@ -512,7 +512,7 @@ describe("SocketController", () => {
   test("an event or an output that it cannot write once the socket opened is an error in the socket, which closes; the handlers stop", async () => {
     const breaking = setUp(async (_dto, events) => {
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       events.publish(new Thought("broken"));
       events.publish(new Said("never"));
       return new Promise(() => {});
@@ -526,7 +526,7 @@ describe("SocketController", () => {
 
     const counting = setUp(async (_dto, events) => {
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       return -1;
     });
     const counted = client("greet");
@@ -552,7 +552,7 @@ describe("SocketController", () => {
   test("an error that it cannot write in the socket is reported with the error of toErrorMessage; the socket closes", async () => {
     const { controller, reported } = setUp(async (_dto, events) => {
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       throw new Error("model crashed");
     }, MuteErrorSocketController);
     const talking = client("greet");
@@ -568,7 +568,7 @@ describe("SocketController", () => {
     const { controller, signals, request, context } = setUp(async (dto, events) => {
       if (dto instanceof Tell) return new Promise(resolve => { answer = resolve; });
       events.publish(new Said("Hello"));
-      await later();
+      await flushPromises();
       throw new Error("model crashed");
     });
     const talking = client("greet");
@@ -579,8 +579,8 @@ describe("SocketController", () => {
     talking.leave();
     request.publish(new Said("after"));
     answer("late");
-    await later();
-    await later();
+    await flushPromises();
+    await flushPromises();
 
     expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
     expect(talking.received).toEqual(["said Hello"]);
@@ -605,7 +605,7 @@ describe("SocketController", () => {
 
     // A message that comes while the close ends goes nowhere.
     following.send('{"word":"late"}');
-    await later();
+    await flushPromises();
     expect(sent).toEqual([new Ask("follow")]);
 
     const late = client("follow");

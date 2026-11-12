@@ -62,6 +62,19 @@ export default tseslint.config(
     files: ["src/**/*.ts"],
     rules: { "@typescript-eslint/triple-slash-reference": ["error", { path: "always" }] }
   },
+  // A test that runs in the process waits for no time, as in a project (template/caits/eslint.js): it waits for the promises, or moves a
+  // FakeScheduler. Three tests meet the time of the computer: the test of its scheduler, the one that shows that flushPromises leaves a
+  // timer alone, and those of the server, which meet the network.
+  {
+    files: ["src/**/*.test.ts"],
+    ignores: ["src/time/Scheduler.test.ts", "src/testing/shared/time.test.ts", "src/server/serve.test.ts"],
+    rules: {
+      "no-restricted-globals": ["error", "setTimeout", "setInterval", "setImmediate"],
+      "no-restricted-properties": ["error", { object: "Date", property: "now" }, { object: "performance", property: "now" }],
+      "no-restricted-imports": ["error", "node:timers", "node:timers/promises"],
+      "no-restricted-syntax": ["error", "NewExpression[callee.name='Date'][arguments.length=0]", "CallExpression[callee.name='Date']"]
+    }
+  },
   {
     files: ["bin/**/*.test.ts", "src/**/*.test.ts", "src/testing/**/*.ts", "test/**/*.ts"],
     rules: { "@typescript-eslint/unbound-method": "off", "@typescript-eslint/no-unsafe-assignment": "off", "@typescript-eslint/no-unsafe-member-access": "off", "@typescript-eslint/no-unsafe-argument": "off", "@typescript-eslint/no-unsafe-call": "off", "@typescript-eslint/require-await": "off", "@typescript-eslint/no-empty-function": "off" }

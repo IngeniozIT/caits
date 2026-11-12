@@ -5,3 +5,5 @@
 export { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 export { globalWith, testPresentation } from "./frontends.js";
 export { mountTemplate, press, settle } from "./marko.js";
+export { FakeScheduler } from "../shared/FakeScheduler.js";
+export { flushPromises } from "../shared/time.js";

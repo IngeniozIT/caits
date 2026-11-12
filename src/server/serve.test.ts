@@ -1,9 +1,11 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { EventEmitter } from "node:events";
-import { connect } from "node:net";
+import { connect, type Socket as NetSocket } from "node:net";
 import { Agent, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
 import { upgradeOf, type Connection, type Socket } from "../messaging/upgrades.js";
+import { flushPromises } from "../testing/shared/time.js";
 import { answerTheEndToEndTests, serve, stopOnSignalsAndErrors } from "./serve.js";
 
 /**
@@ -64,7 +66,7 @@ describe("serve", () => {
     await expect.poll(() => respond).toBeDefined();
 
     const closing = served.close();
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await flushPromises();
     expect(backend.done).toEqual(["boot 1", "stop 1"]);
     await expect(fetch(url(served.port))).rejects.toThrow();
 
@@ -132,7 +134,7 @@ describe("serve", () => {
     await expect.poll(() => respond).toBeDefined();
 
     const closing = served.close();
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await flushPromises();
     respond?.();
 
     expect(await answered).toBe("the start, the end");
@@ -160,10 +162,11 @@ describe("serve", () => {
     await expect.poll(() => handled).toEqual(["/first"]);
 
     const closing = served.close();
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await flushPromises();
     // The client sends its next request without waiting for the response to the first, on the same connection.
+    const secondRead = requestStarts("/second");
     socket.write("GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    await secondRead;
     respond();
     await ended;
 
@@ -191,16 +194,16 @@ describe("serve", () => {
     const rebooting = served.reboot();
     await expect.poll(() => done).toEqual(["boot 1", "stop", "boot 2"]);
 
-    let sent = false;
+    const started = requestStarts("/");
     const answering = new Promise<string>((resolve, reject) => {
       httpRequest({ port: served.port }, response => {
         let text = "";
         response.on("data", chunk => { text += chunk; }).on("end", () => { resolve(text); });
-      }).on("error", reject).on("finish", () => { sent = true; }).end();
+      }).on("error", reject).end();
     });
-    // The request has left the client, then the server has had the time to read it: a request still on its way would wait for nothing.
-    await expect.poll(() => sent).toBe(true);
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    // The server has read the request: one that it would serve now, it would have served once its promises are done.
+    await started;
+    await flushPromises();
     expect(done).toEqual(["boot 1", "stop", "boot 2"]);
     booted();
     expect(await answering).toBe("hello");
@@ -310,6 +313,29 @@ async function rawly(port: number, text: string): Promise<string> {
   return received;
 }
 
+/** The next request of this path that a server of this process reads, as Node tells it on the channel http.server.request.start. */
+function requestStarts(path: string): Promise<void> {
+  return new Promise(resolve => {
+    const started = (message: unknown) => {
+      if ((message as { request: IncomingMessage }).request.url !== path) return;
+      unsubscribe("http.server.request.start", started);
+      resolve();
+    };
+    subscribe("http.server.request.start", started);
+  });
+}
+
+/** The socket of the next connection that a server of this process takes, as Node tells it on the channel net.server.socket. */
+function nextServerSocket(): Promise<NetSocket> {
+  return new Promise(resolve => {
+    const taken = (message: unknown) => {
+      unsubscribe("net.server.socket", taken);
+      resolve((message as { socket: NetSocket }).socket);
+    };
+    subscribe("net.server.socket", taken);
+  });
+}
+
 const HANDSHAKE = "GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
 
 /** A route that accepts each upgrade, as a socket controller does: it echoes what the client sends, and keeps what it saw. */
@@ -376,10 +402,13 @@ describe("serve, the WebSockets", () => {
 
   test("what the client sends before the upgrade goes to the WebSocket, once it opens", async () => {
     const { seen, route } = echoRoute();
+    const { promise: routing, resolve: routed } = Promise.withResolvers<void>();
+    const { promise: accepting, resolve: accept } = Promise.withResolvers<void>();
     const served = await serve({
       handle: answer("hello"),
       route: async request => {
-        await new Promise(resolve => { setTimeout(resolve, 30); });
+        routed();
+        await accepting;
         return route(request);
       },
       port: 0,
@@ -390,9 +419,10 @@ describe("serve, the WebSockets", () => {
     // Each byte as one character: the frames of the server are not UTF-8.
     socket.on("data", (chunk: Buffer) => { received += chunk.toString("latin1"); });
     socket.write(HANDSHAKE);
-    await new Promise(resolve => { setTimeout(resolve, 10); });
-    // A text frame "hi" of a client, masked with a key of zeros.
-    socket.write(Buffer.from([0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69]));
+    await routing;
+    // A text frame "hi" of a client, masked with a key of zeros, which the computer gives the server before the route accepts the upgrade.
+    await new Promise(resolve => { socket.write(Buffer.from([0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69]), resolve); });
+    accept();
 
     await expect.poll(() => received.endsWith("\r\n\r\n\x81\x07echo hi")).toBe(true);
     expect(received).toMatch(/^HTTP\/1\.1 101 Switching Protocols\r\n/);
@@ -471,10 +501,14 @@ describe("serve, the WebSockets", () => {
     const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
 
     const answering = await opened(served.port);
+    let pings = 0;
+    answering.socket.on("ping", () => { pings += 1; });
     const silent = await opened(served.port, "/socket", { autoPong: false });
 
     expect((await silent.closed).code).toBe(1006);
-    await new Promise(resolve => { setTimeout(resolve, 60); });
+    // Two more pings: the client that answers each one stays.
+    const before = pings;
+    await expect.poll(() => pings).toBeGreaterThanOrEqual(before + 2);
     expect(answering.socket.readyState).toBe(WsClient.OPEN);
     expect(seen.closes).toBe(1);
     answering.socket.close();
@@ -603,8 +637,12 @@ describe("serve, the WebSockets", () => {
     const rebooting = served.reboot();
     await expect.poll(() => done).toEqual(["boot 1", "stop", "boot 2"]);
 
+    const taken = nextServerSocket();
     const received = rawly(served.port, HANDSHAKE);
-    await new Promise(resolve => { setTimeout(resolve, 20); });
+    // The server has read the request of the upgrade: one that it would answer now, it would have answered once its promises are done.
+    const serverSide = await taken;
+    await expect.poll(() => serverSide.bytesRead).toBe(HANDSHAKE.length);
+    await flushPromises();
     expect(done).toEqual(["boot 1", "stop", "boot 2"]);
     booted();
 
@@ -631,8 +669,15 @@ describe("serve, the WebSockets", () => {
     const client = await opened(served.port);
 
     const closing = served.close();
-    await new Promise(resolve => { setTimeout(resolve, 10); });
-    await expect(rawly(served.port, HANDSHAKE)).rejects.toThrow("ECONNREFUSED");
+    await flushPromises();
+    // The server takes no new connection: the computer refuses it, or, behind the network of WSL, which answers for a few milliseconds
+    // more, resets it.
+    let taken = false;
+    const taking = () => { taken = true; };
+    subscribe("net.server.socket", taking);
+    await expect(rawly(served.port, HANDSHAKE)).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
+    unsubscribe("net.server.socket", taking);
+    expect(taken).toBe(false);
 
     expect(await client.closed).toEqual({ code: 1001, reason: "The server stops" });
     await closing;
@@ -817,7 +862,7 @@ describe("answerTheEndToEndTests", () => {
     const env: Record<string, string | undefined> = {};
     answerTheEndToEndTests(served, folder => { done.push(`use ${folder}`); }, { channel, env });
     for (const message of [{ dataDirectory: 7 }, "a text", null]) channel.emit("message", message);
-    await new Promise(resolve => { setImmediate(resolve); });
+    await flushPromises();
     expect([done, channel.sent, env]).toEqual([[], [{ port: 4321 }], {}]);
   });
 
@@ -827,7 +872,7 @@ describe("answerTheEndToEndTests", () => {
     answerTheEndToEndTests(served, () => {}, { channel, env: {} });
     channel.emit("message", { dataDirectory: "/tmp/test-1" });
     await expect.poll(() => done).toEqual(["reboot"]);
-    await new Promise(resolve => { setImmediate(resolve); });
+    await flushPromises();
     expect(channel.sent).toEqual([]);
   });
 

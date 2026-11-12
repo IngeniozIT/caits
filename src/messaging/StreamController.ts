@@ -6,6 +6,7 @@ import { reportToConsole, type ReportError } from "./ReportError.js";
 import { Request } from "./Request.js";
 import type { RequestEvents } from "./RequestEvents.js";
 import { SSE_HEADERS, sseComment, sseEvent } from "./sse.js";
+import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
 
 /**
  * What comes to the stream: an event that a handler published, the output of the handler, or its error; or the text of an event of a
@@ -40,6 +41,8 @@ export abstract class StreamController<Dto extends object, Output> {
   protected readonly follows: "request" | "context" = "request";
   /** How long the stream may stay silent before a comment keeps the connection alive, in milliseconds. */
   protected readonly keepAliveMs: number = 15_000;
+  /** The time of the silences: that of the computer; a test gives a FakeScheduler, and moves it forward. */
+  protected readonly scheduler: Scheduler = systemScheduler;
 
   constructor(
     private bus: MessageBus,
@@ -167,11 +170,11 @@ export abstract class StreamController<Dto extends object, Output> {
 
     const encoder = new TextEncoder();
     let open = true;
-    let silence: ReturnType<typeof setTimeout> | undefined;
+    let silence = new AbortController();
     const ended = new AbortController();
     const end = () => {
       open = false;
-      clearTimeout(silence);
+      silence.abort();
       stopListening();
       ended.abort();
     };
@@ -188,14 +191,17 @@ export abstract class StreamController<Dto extends object, Output> {
         };
         // The silence counts from the last text written: an event that writes nothing breaks no silence.
         const quiet = () => {
-          clearTimeout(silence);
-          silence = setTimeout(() => {
+          silence.abort();
+          silence = new AbortController();
+          const { signal } = silence;
+          void this.scheduler.wait(this.keepAliveMs, signal).then(() => {
+            if (signal.aborted) return;
             try {
               write(this.toKeepAlive());
             } catch (error) {
               failToWrite(error);
             }
-          }, this.keepAliveMs);
+          });
         };
         const write = (text: string | undefined) => {
           if (text === undefined) return;

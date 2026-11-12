@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { flushPromises } from "../testing/shared/time.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A fresh backend module, with the controller class of the same fresh modules. */
@@ -56,7 +57,7 @@ describe("the backend that serves the routes", () => {
     let requestsEnd: () => void = () => {};
     let stopped = false;
     const stopping = stopBackend(new Promise<void>(resolve => { requestsEnd = resolve; })).then(() => { stopped = true; });
-    await new Promise(resolve => { setTimeout(resolve, 10); });
+    await flushPromises();
     expect(stopped).toBe(false);
     requestsEnd();
     await stopping;

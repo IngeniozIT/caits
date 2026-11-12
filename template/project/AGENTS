@@ -22,6 +22,7 @@ A CAITS project (Clean Architecture In TypeScript): a Marko app with a backend a
 - Dependencies point to the domain. A context imports its own files with `#context/`, and the context shared of its side with `#shared/` (backend) or `#frontend-shared/` (frontend), never with `../`.
 - `src/routes/` holds the pages and the HTTP handlers, and no logic and no test: a page places views, a handler gives the request to a controller. A document that the pages give in another format than HTML (a sitemap, a feed) has its route in a folder named after its file, `` `sitemap.xml`/+handler.ts ``, which gives the GET of a view. The code that a test reads lives in a context.
 - The end-to-end tests, in `test/e2e/`, import `test` and `expect` from `@ingenioz-it/caits/testing/e2e`: each test starts from an empty app, with the data files that it gives (`test.use({ files })`), and never depends on what another test did.
+- A test that runs in the process waits for no time: it waits for the promises with `flushPromises()`, and moves the time of the code that waits with a `FakeScheduler`, from `@ingenioz-it/caits/testing/…`; the code waits through a `Scheduler` (`@ingenioz-it/caits/time/Scheduler`). Only the test of a real adapter, and an integration test, wait for an event of the program, the disk or the network that they meet.
 
 ## Rules
 

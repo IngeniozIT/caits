@@ -6,6 +6,17 @@ import { writeRouteTypes } from "@ingenioz-it/caits/quality/route-types";
 /** Why z.object is refused, and what reads instead. */
 const ZOD_OBJECT = "z.object drops the keys that it does not know, without an error: use z.strictObject for what a person or the app writes, which refuses them, and z.looseObject for what another program writes, which keeps them";
 
+/** Why a test that runs in the process reads no time. */
+const NO_TIME = "a test that runs in the process waits for no time: flushPromises waits for the promises, and a FakeScheduler moves the time of the code that waits (@ingenioz-it/caits/testing/…); only the test of a real adapter, which meets another program, the disk or the network, waits for an event of it, with a limit";
+
+/** The rules that keep the time of the computer out of a test that runs in the process. */
+const NO_TIME_RULES = {
+  "no-restricted-globals": ["error", ...["setTimeout", "setInterval", "setImmediate"].map(name => ({ name, message: NO_TIME }))],
+  "no-restricted-properties": ["error", ...[["Date", "now"], ["performance", "now"]].map(([object, property]) => ({ object, property, message: NO_TIME }))],
+  "no-restricted-imports": ["error", { paths: ["node:timers", "node:timers/promises", "timers", "timers/promises"].map(name => ({ name, message: NO_TIME })) }],
+  "no-restricted-syntax": ["error", { selector: "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date']", message: NO_TIME }]
+};
+
 /** This file is in quality/caits/: the root of the project is two folders up. */
 const root = join(import.meta.dirname, "../..");
 
@@ -80,6 +91,16 @@ export default tseslint.config(
         paths: [{ name: "@playwright/test", importNames: ["test", "expect"], message: "an end-to-end test imports test and expect from @ingenioz-it/caits/testing/e2e: each test gets a server of the app, which starts it empty" }]
       }]
     }
+  },
+  // A test that runs in the process (the domain, a use case, a controller, a view, an adapter in memory, a contract) waits for no time:
+  // it waits for the promises, or moves a FakeScheduler. A wait of 10 ms proves only that nothing happened in 10 ms: on a loaded computer,
+  // as during the mutation tests, the test passes when it should fail, or fails at random, and it is slow. The test of a real adapter, and
+  // an integration test, meet another program, the disk or the network: they wait for an event of it.
+  { files: ["src/**/*.test.ts", "src/**/*.contract.ts"], rules: NO_TIME_RULES },
+  {
+    files: ["src/**/infra/**/*.test.ts", "src/**/*.integration.test.ts"],
+    ignores: ["src/**/infra/**/in-memory-*.test.ts"],
+    rules: Object.fromEntries(Object.keys(NO_TIME_RULES).map(rule => [rule, "off"]))
   },
   {
     files: ["test/**/*.ts", "src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts"],

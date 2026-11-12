@@ -1,5 +1,6 @@
 import type { Fetcher } from "../di/Fetcher.js";
 import { reportToConsole, type ReportError } from "../messaging/ReportError.js";
+import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
 import { failureOf } from "./failureOf.js";
 
 /** A server-sent event: its name, "message" when the feed gives none; its data, its lines joined by line breaks; and the last id of the feed. */
@@ -27,6 +28,8 @@ export type FeedOptions = {
   readonly maxRetryMs?: number;
   /** Reports what onEvent, onOpen or onClose throws: the feed goes on, as an EventSource does. The console by default. */
   readonly reportError?: ReportError;
+  /** The time of the waits between two connections: that of the computer by default; a test gives a FakeScheduler. */
+  readonly scheduler?: Scheduler;
 };
 
 /** A feed that an adapter follows, until it closes it. */
@@ -103,7 +106,7 @@ const errorOf = (error: unknown) => error instanceof Error ? error : new Error(S
  * sends the last id of the feed in Last-Event-ID. What onEvent, onOpen or onClose throws is reported, and the feed goes on. Once closed,
  * it tells nothing more.
  */
-export function followFeed(fetcher: Fetcher, url: string, { onEvent, onOpen, onClose, init = {}, retryMs = 1000, maxRetryMs = 30_000, reportError = reportToConsole }: FeedOptions): Feed {
+export function followFeed(fetcher: Fetcher, url: string, { onEvent, onOpen, onClose, init = {}, retryMs = 1000, maxRetryMs = 30_000, reportError = reportToConsole, scheduler = systemScheduler }: FeedOptions): Feed {
   const closed = new AbortController();
   // Once closed, the feed tells nothing more: an event of the text that it reads, or the end of its connection. What the adapter throws
   // is its own failure: the feed reads on.
@@ -163,18 +166,11 @@ export function followFeed(fetcher: Fetcher, url: string, { onEvent, onOpen, onC
     return true;
   };
 
-  /** Waits before the next connection: whether to connect, false once the feed closes meanwhile. The wait lets go of the signal at its end. */
-  const pause = (ms: number) => new Promise<boolean>(resolve => {
-    const stop = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      closed.signal.removeEventListener("abort", stop);
-      resolve(true);
-    }, ms);
-    closed.signal.addEventListener("abort", stop);
-  });
+  /** Waits before the next connection: whether to connect, false once the feed closes meanwhile. */
+  const pause = async (ms: number) => {
+    await scheduler.wait(ms, closed.signal);
+    return !closed.signal.aborted;
+  };
 
   /** The wait before the next connection: twice as long at each failure in a row, up to maxRetryMs, but never under the retry. */
   const wait = () => Math.max(feed.retry, Math.min(feed.retry * 2 ** Math.max(failures - 1, 0), maxRetryMs));

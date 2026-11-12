@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 import type { TimerController } from "../../messaging/TimerController.js";
 import { offerUpgrade, type Connection } from "../../messaging/upgrades.js";
+import { flushPromises } from "../shared/time.js";
 import type { startPresentationApplication } from "./presentationApplication.js";
 
 type PresentationApplication = ReturnType<typeof startPresentationApplication>;
@@ -13,13 +14,15 @@ function bodyOf(body: unknown): RequestInit {
   return { body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json" } };
 }
 
-/** How long a test waits for the messages that it expects from a socket, or for its close, in milliseconds. */
-const SOCKET_WAIT_MS = 1000;
+/**
+ * How many times a test lets the promises of a socket run, until the socket wrote the messages that it expects, or closed. The controller,
+ * the fake message bus and the handlers answer in promises: what a socket writes without a timer, it has written then.
+ */
+const SOCKET_TURNS = 100;
 
 /** The headers of a request that asks for a WebSocket, as a browser sends them. */
 const HANDSHAKE: Readonly<Record<string, string>> = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
 
-const later = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
 
 /** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
 type SocketClient = {
@@ -86,10 +89,9 @@ export class PresentationScenario {
    */
   async expectTheSocketToReceive(...messages: string[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToReceive");
-    const until = Date.now() + SOCKET_WAIT_MS;
-    while (client.received.length < messages.length && client.closed === undefined && Date.now() < until) await later(5);
+    for (let turns = 0; turns < SOCKET_TURNS && client.received.length < messages.length && client.closed === undefined; turns++) await flushPromises();
     // A message more than the test expects comes now, or never.
-    await later(5);
+    await flushPromises();
     expect(client.received).toEqual(messages);
     expect(client.closed, "the server closed the socket").toBeUndefined();
     expect(this.app.reportedErrors, "the errors that the controller reported").toEqual(this.reported);
@@ -103,8 +105,7 @@ export class PresentationScenario {
    */
   async expectTheSocketToClose(code: number, ...messages: string[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToClose");
-    const until = Date.now() + SOCKET_WAIT_MS;
-    while (client.closed === undefined && Date.now() < until) await later(5);
+    for (let turns = 0; turns < SOCKET_TURNS && client.closed === undefined; turns++) await flushPromises();
     expect(client.received).toEqual(messages);
     expect(client.closed?.code, "the code of the close").toBe(code);
     await this.leave(connection);
@@ -124,7 +125,7 @@ export class PresentationScenario {
   /** The connection ends, as the client leaves, or as the close that the server asked ends: the signal of each DTO aborted. */
   private async leave(connection: Connection): Promise<void> {
     connection.onClose();
-    await later(0);
+    await flushPromises();
     this.app.messageBus.verify();
     this.app.messageBus.verifyLeft();
   }
@@ -202,7 +203,7 @@ export class PresentationScenario {
     expect(read.slice(0, text.length)).toBe(text);
     this.client.abort();
     await reader.cancel();
-    await new Promise(resolve => { setTimeout(resolve, 0); });
+    await flushPromises();
     this.app.messageBus.verify();
     this.app.messageBus.verifyLeft();
   }
