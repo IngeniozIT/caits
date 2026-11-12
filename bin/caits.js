@@ -5,7 +5,7 @@ import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { commandOf, painterOf } from "../quality/terminal.mjs";
 import { loadPorts, portOf } from "../src/server/ports.js";
-import { defaultsVersions, DEFAULTS_FOLDER, EXAMPLE_SOURCE, init, install, missingPackages, missingValues, otherVersions, SOURCE, update, VERSION } from "./init.js";
+import { defaultsVersions, DEFAULTS_FOLDER, EXAMPLE_SOURCE, init, install, missingPackages, otherVersions, SOURCE, update, updatePackage, VERSION } from "./init.js";
 
 const USAGE = `Usage: caits <command>
 
@@ -199,9 +199,9 @@ function runUpdate(args) {
   if (args.length > 0) throw new UsageError(`update takes no argument: ${args.join(" ")}.`);
   const written = update(process.cwd());
   console.log(paint("green", `CAITS ${VERSION}: wrote ${count(written.length, "file")} in ${DEFAULTS_FOLDER}/.`));
+  printPackageUpdate(updatePackage(process.cwd()));
   printOtherVersions(process.cwd());
   printMissingPackages(process.cwd());
-  printMissingValues(process.cwd());
   return 0;
 }
 
@@ -225,15 +225,17 @@ function printMissingPackages(root) {
 }
 
 /**
- * The values that package.json lacks, as `npm pkg set` writes them: each as JSON, under its section (`overrides[glob]`).
- * @param {string} root
+ * What `caits update` changed in package.json: the values that it added, the scripts of a former CAITS that it replaced or removed.
+ * npm reads the overrides and the install scripts that it allows when it installs: an update that adds one asks for npm install.
+ * @param {import("./init.js").PackageUpdate} changes
  */
-function printMissingValues(root) {
-  const missing = missingValues(root);
-  if (missing.length === 0) return;
-  console.log(paint("yellow", `CAITS ${VERSION} needs values that package.json does not have. Add them, then run npm install:`));
-  const values = missing.map(({ key, name, value }) => shellQuote(`${name === undefined ? key : `${key}[${name}]`}=${JSON.stringify(value)}`));
-  console.log(`  ${paint("cyan", `npm pkg set --json ${values.join(" ")}`)}`);
+function printPackageUpdate({ added, replaced, removed }) {
+  const names = [...added.map(({ key, name }) => name === undefined ? key : `${key}.${name}`), ...replaced.map(name => `scripts.${name}`)];
+  if (names.length + removed.length === 0) return;
+  console.log(paint("green", `CAITS ${VERSION}: updated package.json.`));
+  if (names.length > 0) console.log(`  Wrote ${names.join(", ")}.`);
+  if (removed.length > 0) console.log(`  Removed ${removed.map(name => `scripts.${name}`).join(", ")}, which CAITS gives no more.`);
+  if (added.some(({ key }) => key === "overrides" || key === "allowScripts")) console.log(`  npm reads the overrides and allowScripts when it installs: run ${paint("cyan", "npm install")}.`);
 }
 
 /** @param {string} root */

@@ -12,6 +12,7 @@ import { testScripts } from "../src/testKinds.js";
 /** @typedef {{ dependencies?: Section; devDependencies?: Section }} Packages */
 /** @typedef {{ key: string; project: unknown; caits: unknown }} KeptValue */
 /** @typedef {{ key: string; name?: string; value: unknown }} MissingValue */
+/** @typedef {{ added: MissingValue[]; replaced: string[]; removed: string[] }} PackageUpdate */
 /** @typedef {{ written: string[]; kept: string[]; ignored: string[]; values: KeptValue[] }} Report */
 
 /**
@@ -80,7 +81,7 @@ const HEADER = /^\/\/ CAITS (\S+) wrote this file\./;
 
 /**
  * What CAITS adds to the package.json of a project. The scripts run the tools with the configuration files of quality/.
- * @type {{ [key: string]: string | { [name: string]: string | boolean }; overrides: Section }}
+ * @type {{ [key: string]: string | { [name: string]: string | boolean }; scripts: Section; overrides: Section }}
  */
 const PACKAGE = {
   type: "module",
@@ -122,6 +123,19 @@ const PACKAGE = {
     "@parcel/watcher": false,
     esbuild: false
   }
+};
+
+/**
+ * The values that former versions of CAITS gave to a script, and that this one no longer gives: a script that still has one is the one
+ * that CAITS wrote, which the project never changed. `caits update` gives it the value of this version, or removes it when CAITS gives
+ * it no more. Since CAITS 0.5.1.
+ * @type {{ [name: string]: string[] }}
+ */
+const FORMER_SCRIPTS = {
+  check: ["caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"],
+  "test:unit": ["vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'"],
+  "test:contracts": ["vitest run --config quality/vite.config.ts /infra/"],
+  "test:integration": ["vitest run --config quality/vite.config.ts .integration.test.ts"]
 };
 
 /**
@@ -283,20 +297,66 @@ export function otherVersions(root) {
 }
 
 /**
- * The values that CAITS adds to package.json and that it does not have: a new version of CAITS may add one, as a script or an override.
- * `caits update` tells which. The packages are those of `missingPackages`.
+ * Brings the package.json of a project to this version of CAITS, as `caits update` does. A script that still has the value of a former
+ * CAITS takes the value of this one, or goes, when CAITS gives it no more. The values that CAITS adds and that package.json lacks are
+ * added: a script after the one that comes before it in CAITS, as test:back:domain after test, and another value at the end of its
+ * section. A value that the project chose stays. The file keeps its indentation, and is written only when it changes. Gives what changed.
  * @param {string} root
- * @returns {MissingValue[]}
+ * @returns {PackageUpdate}
  */
-export function missingValues(root) {
+export function updatePackage(root) {
   const file = join(root, "package.json");
-  if (!existsSync(file)) return [];
+  if (!existsSync(file)) return { added: [], replaced: [], removed: [] };
+  const text = readFileSync(file, "utf8");
   const project = readPackage(file);
-  return Object.entries(PACKAGE).flatMap(/** @returns {MissingValue[]} */ ([key, value]) => {
+  const { scripts, replaced, removed, added } = updatedScripts(sectionOf(project, "scripts") ?? {});
+  project.scripts = scripts;
+  const others = Object.entries(PACKAGE).filter(([key]) => key !== "scripts").flatMap(/** @returns {MissingValue[]} */ ([key, value]) => {
     if (typeof value === "string") return project[key] === undefined ? [{ key, value }] : [];
     const section = sectionOf(project, key);
     return Object.entries(value).filter(([name]) => section?.[name] === undefined).map(([name, item]) => ({ key, name, value: item }));
   });
+  for (const { key, name, value } of others) project[key] = name === undefined ? value : { ...sectionOf(project, key), [name]: value };
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 2;
+  const updated = `${JSON.stringify(project, null, indent)}\n`;
+  if (updated !== text) writeFileSync(file, updated);
+  return { added: [...added, ...others], replaced, removed };
+}
+
+/**
+ * The scripts of a project, brought to this version of CAITS: those of former values replaced or removed, then those that it lacks,
+ * each after the script that comes before it in CAITS. The others keep their place.
+ * @param {Section} current
+ */
+function updatedScripts(current) {
+  /** @type {string[]} */
+  const replaced = [];
+  /** @type {string[]} */
+  const removed = [];
+  /** @type {[string, string][]} */
+  const entries = [];
+  for (const [name, value] of Object.entries(current)) {
+    const now = PACKAGE.scripts[name];
+    if (!FORMER_SCRIPTS[name]?.includes(value)) entries.push([name, value]);
+    else if (now === undefined) removed.push(name);
+    else {
+      entries.push([name, now]);
+      replaced.push(name);
+    }
+  }
+  /** @type {MissingValue[]} */
+  const added = [];
+  /** @type {string | undefined} */
+  let previous;
+  for (const [name, value] of Object.entries(PACKAGE.scripts)) {
+    if (!entries.some(([key]) => key === name)) {
+      // After the script that comes before it in CAITS, or first: findIndex gives -1 for none.
+      entries.splice(entries.findIndex(([key]) => key === previous) + 1, 0, [name, value]);
+      added.push({ key: "scripts", name, value });
+    }
+    previous = name;
+  }
+  return { scripts: Object.fromEntries(entries), replaced, removed, added };
 }
 
 /**

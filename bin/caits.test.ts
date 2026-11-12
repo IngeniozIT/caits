@@ -247,28 +247,45 @@ describe("the command caits", () => {
       expect(stdout).toContain(`"@stryker-mutator/vitest-runner@${SUGGESTED.devDependencies["@stryker-mutator/vitest-runner"]}"`);
     });
 
-    test("update: the values that package.json lacks in yellow, and the command that adds them in cyan", () => {
+    test("update: what it wrote in package.json in green, each value, and npm install in cyan when it added an override", () => {
       const folder = newFolder();
       writeFileSync(join(folder, "package.json"), JSON.stringify({ devDependencies: { vitest: "^1.0.0" } }));
 
       const { stdout } = caitsInColor(folder, "update");
 
-      expect(stdout).toContain(`${yellow(`CAITS ${VERSION} needs values that package.json does not have. Add them, then run npm install:`)}\n  \u001b[36mnpm pkg set --json 'type="module"' `);
-      expect(stdout).toContain(` 'overrides[glob]="^14.0.3"' 'overrides[minimatch]="^11.0.3"' 'overrides[qs]="^6.17.1"' 'allowScripts[@parcel/watcher]=false' 'allowScripts[esbuild]=false'\u001b[39m\n`);
+      expect(stdout).toContain(`${green(`CAITS ${VERSION}: updated package.json.`)}\n  Wrote scripts.dev, scripts.build, `);
+      expect(stdout).toContain(", scripts.check, type, imports.#backend/*, imports.#frontend/*, engines.node, overrides.glob, overrides.minimatch, overrides.qs, allowScripts.@parcel/watcher, allowScripts.esbuild.\n");
+      expect(stdout).toContain(`  npm reads the overrides and allowScripts when it installs: run ${cyan("npm install")}.\n`);
     });
   });
 
-  test("update: the command that it gives adds the values that package.json lacks, the scripts with their spaces too", () => {
+  test("update: replaces in package.json the scripts of a former CAITS, removes those that CAITS gives no more, and then tells nothing more", () => {
     const folder = newFolder();
-    writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "app", devDependencies: { vitest: "^1.0.0" } }));
-    const command = /^ {2}(npm pkg set .*)$/m.exec(caits(folder, "update").stdout)?.[1] ?? "";
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts: {
+      "test:unit": "vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'",
+      check: "caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"
+    } }));
 
-    expect(spawnSync("sh", ["-c", command], { cwd: folder }).status).toBe(0);
+    const { stdout } = caits(folder, "update");
 
-    const written = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string>; allowScripts: Record<string, boolean> };
+    expect(stdout).toContain(", scripts.check.\n  Removed scripts.test:unit, which CAITS gives no more.\n");
+    const written = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(written.scripts["test:back:infra"]).toBe("vitest run --config quality/vite.config.ts --project back:infra");
-    expect(written.allowScripts).toEqual({ "@parcel/watcher": false, esbuild: false });
-    expect(caits(folder, "update").stdout).not.toContain("needs values");
+    expect(caits(folder, "update").stdout).not.toContain("package.json.");
+  });
+
+  test("update: an update that adds only scripts asks for no npm install", () => {
+    const folder = newFolder();
+    writeFileSync(join(folder, "package.json"), "{}");
+    caits(folder, "update");
+    const project = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    delete project.scripts.tdd;
+    writeFileSync(join(folder, "package.json"), JSON.stringify(project));
+
+    const { stdout } = caits(folder, "update");
+
+    expect(stdout).toContain(`CAITS ${VERSION}: updated package.json.\n  Wrote scripts.tdd.\n`);
+    expect(stdout).not.toContain("npm reads the overrides");
   });
 
   describe("architecture: the packages that each layer may import", () => {

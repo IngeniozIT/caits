@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { defaultsVersions, EXAMPLE_SOURCE, init, install, missingPackages, missingValues, otherVersions, SOURCE, SUGGESTED, update, VERSION } from "./init.js";
+import { defaultsVersions, EXAMPLE_SOURCE, init, install, missingPackages, otherVersions, SOURCE, SUGGESTED, update, updatePackage, VERSION } from "./init.js";
 
 type PackageJson = {
   name: string; private: boolean; type: string; scripts: Record<string, string>; dependencies: Record<string, string>; devDependencies: Record<string, string>;
@@ -325,19 +325,82 @@ describe("update", () => {
     ]);
   });
 
-  test("tells which values that CAITS needs package.json does not have, and changes none: the scripts, the overrides, the install scripts", () => {
-    const root = newFolder();
-    init(root, "caits");
-    const { scripts: { tdd, ...scripts }, overrides: { qs, ...overrides }, allowScripts, ...project } = packageOf(root);
-    write(root, "package.json", JSON.stringify({ ...project, scripts, overrides }));
+  describe("updatePackage: the package.json of a project, brought to this version of CAITS", () => {
+    test("adds the values that it lacks: a script after the one that comes before it in CAITS, another value at the end of its section", () => {
+      const root = newFolder();
+      init(root, "caits");
+      const order = Object.keys(packageOf(root).scripts);
+      const { scripts: { dev, tdd, "test:back:domain": domain, "test:back": back, ...scripts }, overrides: { qs, ...overrides }, allowScripts, ...project } = packageOf(root);
+      write(root, "package.json", JSON.stringify({ ...project, scripts: { mine: "node mine.js", ...scripts }, overrides }));
 
-    expect(missingValues(root)).toEqual([
-      { key: "scripts", name: "tdd", value: tdd },
-      { key: "overrides", name: "qs", value: qs },
-      { key: "allowScripts", name: "@parcel/watcher", value: allowScripts["@parcel/watcher"] },
-      { key: "allowScripts", name: "esbuild", value: allowScripts.esbuild }
-    ]);
-    expect(missingValues(newFolder())).toEqual([]);
+      expect(updatePackage(root)).toEqual({
+        added: [
+          { key: "scripts", name: "dev", value: dev },
+          { key: "scripts", name: "test:back:domain", value: domain },
+          { key: "scripts", name: "test:back", value: back },
+          { key: "scripts", name: "tdd", value: tdd },
+          { key: "overrides", name: "qs", value: qs },
+          { key: "allowScripts", name: "@parcel/watcher", value: allowScripts["@parcel/watcher"] },
+          { key: "allowScripts", name: "esbuild", value: allowScripts.esbuild }
+        ],
+        replaced: [],
+        removed: []
+      });
+      const written = packageOf(root);
+      expect(Object.keys(written.scripts)).toEqual(["dev", "mine", ...order.slice(1)]);
+      expect(written.overrides).toEqual({ ...overrides, qs });
+      expect(written.allowScripts).toEqual(allowScripts);
+      // A file on one line, as JSON.stringify writes it, takes the indentation of npm: two spaces.
+      expect(read(root, "package.json")).toBe(`${JSON.stringify(written, null, 2)}\n`);
+    });
+
+    test("gives a script that still has the value of a former CAITS the value of this one, or removes it when CAITS gives it no more", () => {
+      const root = newFolder();
+      write(root, "package.json", JSON.stringify({ scripts: {
+        test: "vitest run --config quality/vite.config.ts",
+        "test:unit": "vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'",
+        "test:contracts": "vitest run --config quality/vite.config.ts /infra/",
+        "test:integration": "vitest run --config quality/vite.config.ts .integration.test.ts",
+        check: "caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"
+      } }));
+
+      const { replaced, removed } = updatePackage(root);
+
+      expect({ replaced, removed }).toEqual({ replaced: ["check"], removed: ["test:unit", "test:contracts", "test:integration"] });
+      expect(packageOf(root).scripts.check).toBe("caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation");
+    });
+
+    test("keeps the values that the project chose: a script of CAITS that it changed, and a former one that it changed", () => {
+      const root = newFolder();
+      write(root, "package.json", JSON.stringify({ scripts: { build: "node build.js", "test:unit": "vitest run --project 'back:*'" } }));
+
+      const { replaced, removed } = updatePackage(root);
+
+      expect({ replaced, removed }).toEqual({ replaced: [], removed: [] });
+      expect(packageOf(root).scripts).toMatchObject({ build: "node build.js", "test:unit": "vitest run --project 'back:*'" });
+    });
+
+    test("keeps the indentation of the file, and writes it only when it changes", () => {
+      const root = newFolder();
+      init(root, "caits");
+      const { scripts: { tdd: _tdd, ...scripts }, ...project } = packageOf(root);
+      write(root, "package.json", `${JSON.stringify({ ...project, scripts }, null, "\t")}\n`);
+
+      updatePackage(root);
+      expect(read(root, "package.json")).toBe(`${JSON.stringify(packageOf(root), null, "\t")}\n`);
+      const past = new Date(2020, 0, 1);
+      utimesSync(join(root, "package.json"), past, past);
+
+      expect(updatePackage(root)).toEqual({ added: [], replaced: [], removed: [] });
+      expect(statSync(join(root, "package.json")).mtime).toEqual(past);
+    });
+
+    test("changes nothing in a folder without package.json", () => {
+      const root = newFolder();
+
+      expect(updatePackage(root)).toEqual({ added: [], replaced: [], removed: [] });
+      expect(existsSync(join(root, "package.json"))).toBe(false);
+    });
   });
 
   test("tells which packages that CAITS needs the project does not have, as a dependency or a development dependency", () => {
