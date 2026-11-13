@@ -6,7 +6,7 @@ A CAITS project (Clean Architecture In TypeScript): a Marko app with a backend a
 
 - `npm run check`: all the checks: types, lint, architecture rules and the tests (100% coverage) at once, then the end-to-end tests, then the mutation tests (100% score). A step runs only when the step before passes. The work is done only when it passes. It prints only the output of the checks that fail.
 - `npm run tdd`: the tests, then at each save the tests of the changed files. In an AI agent, Vitest runs them once and stops: run it again after a change.
-- `npm run test:back:domain`, `test:front:presentation`…: the tests of one kind, which the name of each test says: a side and a layer, a context map (`test:back:context-map`), the whole backend (`test:back`) or the whole frontend (`test:front`), the rules of quality/ (`test:quality`). `npm test -- --project 'front*'` runs the tests of a side.
+- `npm run test:back:domain`, `test:front:presentation`…: the tests of one kind, which the name of each test says: a side and a layer, a context map (`test:back:context-map`), the integration tests of the whole backend (`test:back:integration`) or of the whole frontend (`test:front:integration`), the rules of quality/ (`test:quality`). `npm run test:back` and `npm run test:front` run all the tests of a side.
 - `npm run lint:architecture`: the architecture rules alone, fast.
 - `npx caits mutation-summary --survivors`: the mutants that survived the last mutation run.
 

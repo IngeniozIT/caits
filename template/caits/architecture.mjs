@@ -1142,7 +1142,7 @@ export const rules = [
   },
   {
     name: "test-names-its-layer",
-    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: each kind has its npm script, test:back:domain to test:front:infra, besides test:back:context-map and test:front:context-map, test:back and test:front (the whole backend, the whole frontend: {name}.integration.test.ts), and test:quality. test/ holds the end-to-end tests, test/e2e/{name}.spec.ts: a test of another name there runs in no command.",
+    description: "The name of a test says the layer that it tests: {name}.domain.test.ts in domain/, {name}.infra.test.ts in infra/, {name}.presentation.test.ts in presentation/ (a view, a component), and in a use case {usecase}.application.test.ts and {usecase}.{name}.presentation.test.ts. A reader knows the kind of a test by its name, and so do the commands: each kind has its npm script, test:back:domain to test:front:infra, besides test:back:context-map and test:front:context-map, test:back:integration and test:front:integration (the whole backend, the whole frontend: {name}.integration.test.ts), and test:quality; test:back and test:front run every kind of their side. test/ holds the end-to-end tests, test/e2e/{name}.spec.ts: a test of another name there runs in no command.",
     on: "file",
     layers: { domain: "the domain", application: "the application", presentation: "the presentation", infra: "the infra" },
     /** @this {{ layers: Record<string, string> }} */

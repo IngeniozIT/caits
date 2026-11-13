@@ -94,8 +94,10 @@ describe("init", () => {
 
     expect(Object.keys(packageOf(root).scripts)).toEqual([
       "dev", "build", "start", "typecheck", "lint", "lint:code", "lint:architecture", "test",
-      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map", "test:back",
-      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:front",
+      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map",
+      "test:back:integration", "test:back",
+      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map",
+      "test:front:integration", "test:front",
       "test:quality",
       "test:e2e", "test:coverage", "test:mutation", "tdd", "check"
     ]);
