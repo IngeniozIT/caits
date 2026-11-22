@@ -48,13 +48,25 @@ export default tseslint.config(
   // writes, which adds keys from one version to the next. The tests give types with `as` as they need.
   {
     files: ["src/**/*.ts"],
-    ignores: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts"],
+    ignores: ["src/**/*.test.ts", "src/**/*.contract.ts"],
     rules: {
       "@typescript-eslint/no-unsafe-type-assertion": "error",
       "no-restricted-imports": ["error", {
         paths: ["zod", "zod/mini", "zod/v4", "zod/v4-mini"].map(name => ({ name, importNames: ["object"], message: ZOD_OBJECT }))
       }],
       "no-restricted-syntax": ["error", { selector: "CallExpression[callee.object.name=/^(z|zod)$/][callee.property.name='object']", message: ZOD_OBJECT }]
+    }
+  },
+  // The frontend reads the variables of the environment through the container of the page, which gives only ENVIRONMENT and the variables
+  // whose name starts with CAITS_PUBLIC_: the page sends them to every visitor. On the server, process.env would give it the secrets of
+  // the backend. The block of the context maps, below, refuses process too.
+  {
+    files: ["src/frontend/**/*.ts"],
+    rules: {
+      "no-restricted-globals": ["error", {
+        name: "process",
+        message: "the frontend reads a variable in its di.ts, with container.env(\"CAITS_PUBLIC_…\") or container.optionalEnv(\"CAITS_PUBLIC_…\"): the page sends these variables to every visitor, and the others stay in the backend"
+      }]
     }
   },
   // A context map translates an event into others: what the new events hold comes from the event that it reads (and, in the backend,
@@ -103,7 +115,7 @@ export default tseslint.config(
     rules: Object.fromEntries(Object.keys(NO_TIME_RULES).map(rule => [rule, "off"]))
   },
   {
-    files: ["test/**/*.ts", "src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts"],
+    files: ["test/**/*.ts", "src/**/*.test.ts", "src/**/*.contract.ts"],
     rules: { "@typescript-eslint/unbound-method": "off", "@typescript-eslint/no-unsafe-assignment": "off", "@typescript-eslint/no-unsafe-member-access": "off", "@typescript-eslint/no-unsafe-argument": "off", "@typescript-eslint/no-unsafe-call": "off", "@typescript-eslint/require-await": "off", "@typescript-eslint/no-empty-function": "off" }
   }
 );

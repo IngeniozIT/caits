@@ -41,6 +41,47 @@ describe("kernel: the files that @marko/run generates", () => {
   });
 });
 
+describe("kernel: the variables of the pages", () => {
+  const ROUTER = [
+    "import { NotHandled, NotMatched, createContext } from \"virtual:marko-run/runtime/internal\";",
+    "export async function invoke(route, request, platform, url) {",
+    "  const context = createContext(route, request, platform, url);",
+    "}"
+  ].join("\n");
+  const transform = (code: string, id: string) => ((kernel().find(plugin => plugin.name === "kernel-page-variables") as Plugin).transform as (code: string, id: string) => { code: string; map: unknown } | undefined)(code, id);
+
+  test("gives the router of @marko/run the createContext of the kernel, whose context holds the variables that the frontend reads", () => {
+    const { code, map } = transform(ROUTER, "/project/__marko-run__router.js")!;
+
+    expect(code.split("\n")).toEqual([
+      "import { NotHandled, NotMatched, createContext as createContextOfMarkoRun } from \"virtual:marko-run/runtime/internal\";",
+      `import { withPageVariables } from ${JSON.stringify(`${import.meta.dirname}/di/variables.ts`)};`,
+      "const createContext = withPageVariables(createContextOfMarkoRun);",
+      "export async function invoke(route, request, platform, url) {",
+      "  const context = createContext(route, request, platform, url);",
+      "}"
+    ]);
+    expect(map).toEqual(expect.objectContaining({ sources: ["/project/__marko-run__router.js"] }));
+  });
+
+  test("finds createContext wherever the import names it, on Windows too", () => {
+    const router = "import { createContext, NotMatched } from \"virtual:marko-run/runtime/internal\";";
+
+    expect(transform(router, "C:\\project\\__marko-run__router.js")?.code.split("\n")[0])
+      .toBe("import { createContext as createContextOfMarkoRun, NotMatched } from \"virtual:marko-run/runtime/internal\";");
+  });
+
+  test("changes no other module", () => {
+    expect(transform(ROUTER, "/project/__marko-run__middleware.js")).toBeUndefined();
+    expect(transform(ROUTER, "/project/src/routes/router.js")).toBeUndefined();
+  });
+
+  test("refuses a router that imports no createContext from the runtime: the pages would get no variables", () => {
+    expect(() => transform("import { createContext } from \"./context.js\";", "/project/__marko-run__router.js"))
+      .toThrow("/project/__marko-run__router.js imports no createContext from the runtime of @marko/run: the kernel cannot give the variables of the environment to the pages");
+  });
+});
+
 describe("wholeRouteTypes", () => {
   test("writes the types of the routes in a file of their own, which then takes the name of the file: the file is never empty", async () => {
     wholeRouteTypes();
@@ -106,15 +147,14 @@ describe("testVariables", () => {
 describe("the contexts, while the server runs (dev server, Vitest in watch mode)", () => {
   const ROOT = "/project";
   const DISCOVERED = "/project/node_modules/@ingenioz-it/caits/src/di/discovered.ts";
-  const TEST_APPLICATIONS = "/project/node_modules/@ingenioz-it/caits/src/testing/frontend/applications.ts";
+  const DISCOVERED_FRONTENDS = "/project/node_modules/@ingenioz-it/caits/src/di/discoveredFrontends.ts";
 
-  /** A server whose environments loaded the module of the backend, and that of the test.di.ts files: each module, with the files that import it. */
-  function serverWithTheContexts() {
+  /** A server whose environments loaded the modules of the contexts, the backend and the frontend by default: each module, with the files that import it. */
+  function serverWithTheContexts(loaded: Record<string, string[]> = { "\0virtual:kernel/backend": [DISCOVERED], "\0virtual:kernel/frontend": [DISCOVERED_FRONTENDS] }) {
     const watcher = new EventEmitter();
     const changed: string[] = [];
     watcher.on("change", (file: string) => changed.push(file));
     const invalidated: string[] = [];
-    const loaded: Record<string, string[]> = { "\0virtual:kernel/backend": [DISCOVERED], "\0virtual:kernel/frontend-test": [TEST_APPLICATIONS] };
     const moduleGraph = {
       getModuleById: (id: string) => loaded[id] && { id, importers: new Set([...loaded[id].map(file => ({ file })), { file: null }]) },
       invalidateModule: (module: { id: string }) => { invalidated.push(module.id); }
@@ -140,17 +180,17 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     expect(changed).toEqual([DISCOVERED]);
   });
 
-  test("the test.di.ts of a frontend context changes the module of the test.di.ts files only", () => {
+  test("the di.ts of a frontend context changes the module of the frontend only", () => {
     const { watcher, changed, invalidated } = serverWithTheContexts();
 
-    watcher.emit("add", "/project/src/frontend/notes/test.di.ts");
+    watcher.emit("add", "/project/src/frontend/notes/di.ts");
 
-    expect(invalidated).toEqual(["\0virtual:kernel/frontend-test"]);
-    expect(changed).toEqual([TEST_APPLICATIONS]);
+    expect(invalidated).toEqual(["\0virtual:kernel/frontend"]);
+    expect(changed).toEqual([DISCOVERED_FRONTENDS]);
   });
 
   test("a module that no environment loaded yet finds the files when it loads: nothing to do", () => {
-    const { watcher, changed, invalidated } = serverWithTheContexts();
+    const { watcher, changed, invalidated } = serverWithTheContexts({ "\0virtual:kernel/backend": [DISCOVERED] });
 
     watcher.emit("add", "/project/src/frontend/notes/presentation/store/NotesStore.ts");
 

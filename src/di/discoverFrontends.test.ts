@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { share, when } from "../messaging/FrontendContextMap.js";
-import { Token } from "../Token.js";
+import { defineStore } from "../state/defineStore.js";
 import { discoverFrontends } from "./discoverFrontends.js";
 
 class AddCommand {}
@@ -8,13 +8,14 @@ class AddedNote {}
 class AddHandler { execute(_command: AddCommand) {} }
 class ListQuery {}
 class ListHandler { execute(_query: ListQuery) {} }
-const notesStore = { initialState: {}, reduce: () => ({}), send: () => undefined };
-const otherStore = { ...notesStore };
-const bindings = [{ key: new Token("gateway"), value: "gateway" }];
+const notesStore = defineStore({}, []);
+const otherStore = defineStore({}, []);
+const define = () => {};
 
 const root = "../../frontend";
-const nothing = { bindings: {}, handlers: {}, stores: {}, maps: {} };
-const notes = { bindings: { [`${root}/notes/di.ts`]: bindings }, stores: { [`${root}/notes/presentation/store/notesStore.ts`]: notesStore } };
+const nothing = { definitions: {}, handlers: {}, stores: {}, maps: {} };
+const notes = { definitions: { [`${root}/notes/di.ts`]: define }, stores: { [`${root}/notes/presentation/store/notesStore.ts`]: notesStore } };
+const notesContext = { useCases: [], store: undefined, map: [] };
 
 describe("discovering the frontend", () => {
   test("a context has its di.ts and its store, and a handler serves the input DTO that its execute takes; what is not a class is left aside", () => {
@@ -26,39 +27,62 @@ describe("discovering the frontend", () => {
         [`${root}/notes/query/list/list.handler.ts`]: { ListHandler }
       }
     });
-    expect(found).toEqual({ notes: { bindings, store: notesStore, map: [], useCases: [{ input: AddCommand, handler: AddHandler }, { input: ListQuery, handler: ListHandler }] } });
-    expect(found.notes.store).toBe(notesStore);
+    expect(found).toEqual({
+      definitions: [[`${root}/notes/di.ts`, define]],
+      contexts: { notes: { store: notesStore, map: [], useCases: [{ input: AddCommand, handler: AddHandler }, { input: ListQuery, handler: ListHandler }] } }
+    });
+    expect(found.contexts.notes.store).toBe(notesStore);
   });
 
   test("each context takes the store of its own folder", () => {
     const found = discoverFrontends({
       ...nothing,
-      bindings: { [`${root}/notes/di.ts`]: [], [`${root}/alerts/di.ts`]: [] },
+      definitions: { [`${root}/notes/di.ts`]: define, [`${root}/alerts/di.ts`]: define },
       stores: { [`${root}/notes/presentation/store/notesStore.ts`]: notesStore, [`${root}/alerts/presentation/store/alertsStore.ts`]: otherStore }
     });
-    expect(found.notes.store).toBe(notesStore);
-    expect(found.alerts.store).toBe(otherStore);
+    expect(found.contexts.notes.store).toBe(notesStore);
+    expect(found.contexts.alerts.store).toBe(otherStore);
   });
 
   test("a context without a use case may have no store: its views and its components publish events, and read no state", () => {
-    expect(discoverFrontends({ ...nothing, bindings: notes.bindings })).toEqual({ notes: { bindings, store: undefined, map: [], useCases: [] } });
+    expect(discoverFrontends({ ...nothing, definitions: notes.definitions }).contexts).toEqual({ notes: notesContext });
+  });
+
+  test("the di.ts of shared comes first: a context reads the entries of shared", () => {
+    const shared = () => {};
+    const found = discoverFrontends({ ...nothing, definitions: { [`${root}/notes/di.ts`]: define, [`${root}/shared/di.ts`]: shared } });
+    expect(found.definitions).toEqual([[`${root}/shared/di.ts`, shared], [`${root}/notes/di.ts`, define]]);
+  });
+
+  test("a di.ts that exports no function is refused when the frontend starts: the kernel would lose its entries without a word", () => {
+    expect(() => discoverFrontends({ ...nothing, definitions: { [`${root}/notes/di.ts`]: [] } }))
+      .toThrow(`${root}/notes/di.ts exports the function that defines the entries of its context, export default (container: Container) => { … }: [] is not one`);
+  });
+
+  test.for<[string, unknown, string]>([
+    ["an object with the state and reduce", { initialState: {}, reduce: () => ({}) }, '{"initialState":{}} is not one'],
+    ["nothing", undefined, "undefined is not one"]
+  ])("a store file that exports %s is refused when the frontend starts: the kernel would lose the store without a word", ([, store, what]) => {
+    const path = `${root}/notes/presentation/store/notesStore.ts`;
+    expect(() => discoverFrontends({ ...nothing, ...notes, stores: { [path]: store } }))
+      .toThrow(`${path} exports the store of its context, export default defineStore<State>(initialState, [on(Event, { reduce, send })]): ${what}`);
   });
 
   test("a context with two stores is refused", () => {
     const stores = { [`${root}/notes/presentation/store/aStore.ts`]: notesStore, [`${root}/notes/presentation/store/bStore.ts`]: otherStore };
-    expect(() => discoverFrontends({ ...nothing, bindings: notes.bindings, stores })).toThrow("the frontend notes declares one store at most in presentation/store/ (found 2)");
+    expect(() => discoverFrontends({ ...nothing, definitions: notes.definitions, stores })).toThrow("the frontend notes declares one store at most in presentation/store/ (found 2)");
   });
 
   test("a context with use cases and no store is refused: the store sends their input DTOs", () => {
     const handler = `${root}/notes/query/list/list.handler.ts`;
-    expect(() => discoverFrontends({ ...nothing, bindings: notes.bindings, handlers: { [handler]: { ListHandler } } }))
+    expect(() => discoverFrontends({ ...nothing, definitions: notes.definitions, handlers: { [handler]: { ListHandler } } }))
       .toThrow("the frontend notes has use cases, but no store to send their input DTOs: it declares one in presentation/store/");
   });
 
   test("a context takes the context map of its folder: the events of shared that it hears, and those of its own that it shares", () => {
     const map = [when(AddedNote, () => []), share(AddedNote, () => [])];
     const found = discoverFrontends({ ...nothing, ...notes, maps: { [`${root}/notes/context-map.ts`]: map } });
-    expect(found.notes.map).toBe(map);
+    expect(found.contexts.notes.map).toBe(map);
   });
 
   const mapPath = `${root}/notes/context-map.ts`;
@@ -79,7 +103,7 @@ describe("discovering the frontend", () => {
   });
 
   test("the context shared has no context map: it hears no other context", () => {
-    expect(() => discoverFrontends({ ...nothing, bindings: { [`${root}/shared/di.ts`]: [] }, maps: { [`${root}/shared/context-map.ts`]: [] } }))
+    expect(() => discoverFrontends({ ...nothing, definitions: { [`${root}/shared/di.ts`]: define }, maps: { [`${root}/shared/context-map.ts`]: [] } }))
       .toThrow(`the frontend context shared hears no other context: it has no context map (${root}/shared/context-map.ts)`);
   });
 

@@ -3,9 +3,9 @@ import type { EventSubscriber } from "./EventSubscriber.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
 
 /**
- * The event bus of a frontend context. Delivers each event to every subscriber. An event published during a delivery waits for its turn:
- * every subscriber receives the events in the order they were published. Only the kernel builds it: the others get it as an
- * EventPublisher or as an EventSubscriber.
+ * The event bus of a page of the frontend, for all its contexts. Delivers each event to every subscriber. An event published during a
+ * delivery waits for its turn: every subscriber receives the events in the order they were published. Only the kernel builds it: the
+ * others get it as an EventPublisher or as an EventSubscriber.
  */
 export class FrontendEventBus<E> implements EventPublisher<E>, EventSubscriber<E> {
   private listeners = new Set<(event: E) => void>();

@@ -8,7 +8,7 @@ import { dirname, join, posix, relative, resolve } from "node:path";
 /**
  * Where a file lives: see locate. Only a layer has a context and a layer, and only a layer and the routes have a side. A file of a use
  * case has its use case too: command/add-note.
- * @typedef {{ kind: "other" | "test-environment"; side?: undefined; context?: undefined; layer?: undefined; useCase?: undefined }
+ * @typedef {{ kind: "other"; side?: undefined; context?: undefined; layer?: undefined; useCase?: undefined }
  *   | { kind: "routes"; side: Side; context?: undefined; layer?: undefined; useCase?: undefined }
  *   | { kind: "layer"; side: Side; context: string; layer: string; useCase?: string }} Location
  */
@@ -64,7 +64,7 @@ export const KERNEL = { name: "@ingenioz-it/caits" };
 export const kernelPathOf = specifier => specifier.startsWith(`${KERNEL.name}/`) ? specifier.slice(KERNEL.name.length + 1) : null;
 
 /**
- * Where a file lives: a test environment (test.di.ts), the routes of one side, the context map, a layer of a context (its di.ts is a
+ * Where a file lives: the routes of one side, the context map, a layer of a context (its di.ts is a
  * layer too), or elsewhere. The folders of a context say its layers: a use case, in command/ or query/, is of the application, but its
  * controllers ({usecase}.{name}.controller.ts) and their tests ({usecase}.{name}.presentation.test.ts), which are of the presentation;
  * the events of the frontend, in event/, are of the application. The path may be the target of an import, with the extension of a file of
@@ -77,7 +77,6 @@ export function locate(path) {
   if (parts[0] !== "src") return { kind: "other" };
   if (parts[1] === "routes") return { kind: "routes", side: parts[2] === "_frontend" ? "frontend" : "backend" };
 
-  if (withoutExtension(parts[parts.length - 1]) === "test.di") return { kind: "test-environment" };
   if (parts[1] !== "backend" && parts[1] !== "frontend") return { kind: "other" };
   const [, side, context, folder] = parts;
   if (parts.length === 4) return { kind: "layer", context, side, layer: /^context-map(\.test)?$/.test(withoutExtension(folder)) ? "map" : "di" };
@@ -88,8 +87,8 @@ export function locate(path) {
   return { kind: "layer", context, side, layer: ["command", "query", "event"].includes(folder) ? "application" : folder };
 }
 
-/** Tests, contracts, test environments (test.di.ts) and test/. @type {(path: string) => boolean} */
-export const isTestCode = path => /\.(test|contract)\.ts$|(^|\/)test\.di\.ts$/.test(path) || path.startsWith("test/");
+/** Tests, contracts and test/. @type {(path: string) => boolean} */
+export const isTestCode = path => /\.(test|contract)\.ts$/.test(path) || path.startsWith("test/");
 
 /**
  * The shortcuts of the imports that CAITS gives, to the folders they lead to. #context leads to the context of the file: each context has a
@@ -286,7 +285,7 @@ export const kebab = name => name.replace(/(?<!^)([A-Z])/g, "-$1").toLowerCase()
 export const pascal = name => name.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join("");
 
 /**
- * The type of a frontend event, which the store reads: the context, then the name of the event without the context, in kebab-case.
+ * The type of a frontend event: the context, then the name of the event without the context, in kebab-case.
  * @param {string} context
  * @param {string} name
  */

@@ -1,43 +1,80 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { FrontendEventBus } from "../messaging/FrontendEventBus.js";
 import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
-import { createStore, type StoreDefinition } from "./createStore.js";
+import { createStore } from "./createStore.js";
+import { defineStore, on } from "./defineStore.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+class Added {
+  constructor(readonly amount: number) {}
+}
+class Saved {}
+class Ignored {}
 class SaveTotal {
   constructor(readonly total: number) {}
 }
-type Event = { type: "add"; amount: number } | { type: "save" };
 
-const total: StoreDefinition<number, Event> = {
-  initialState: 0,
-  reduce: (state, event) => event.type === "add" ? state + event.amount : state,
-  send: (state, event) => event.type === "save" ? new SaveTotal(state) : undefined
-};
+const total = defineStore(0, [
+  on(Added, { reduce: (state, event) => state + event.amount }),
+  on(Saved, { send: state => new SaveTotal(state) })
+]);
 
 const setup = (reportError?: (error: unknown) => void) => {
-  const events = new FrontendEventBus<Event>();
+  const events = new FrontendEventBus<object>();
   const bus = new FakeMessageBus();
   const store = createStore(total, { events, bus, ...(reportError ? { reportError } : {}) });
   return { events, bus, store };
 };
 
 describe("a store", () => {
-  test("follows the events of the event bus and tells its subscribers, until they unsubscribe", () => {
+  test("follows the events that its lines read and tells its subscribers, until they unsubscribe", () => {
     const { events, store } = setup();
     const seen: number[] = [];
     const stop = store.subscribe(state => seen.push(state));
     expect(store.subscriberCount()).toBe(1);
 
-    events.publish({ type: "add", amount: 2 });
-    events.publish({ type: "add", amount: 3 });
+    events.publish(new Added(2));
+    events.publish(new Added(3));
     stop();
-    events.publish({ type: "add", amount: 4 });
+    events.publish(new Added(4));
 
     expect(seen).toEqual([2, 5]);
     expect(store.getState()).toBe(9);
     expect(store.subscriberCount()).toBe(0);
+  });
+
+  test("an event that no line reads changes nothing and tells no subscriber", () => {
+    const { events, store } = setup();
+    const seen: number[] = [];
+    store.subscribe(state => seen.push(state));
+
+    events.publish(new Ignored());
+
+    expect([seen, store.getState()]).toEqual([[], 0]);
+  });
+
+  test("tells its subscribers of an event that a line reads, even when the state stays the same", () => {
+    const { events, store } = setup();
+    const seen: number[] = [];
+    store.subscribe(state => seen.push(state));
+
+    events.publish(new Saved());
+
+    expect(seen).toEqual([0]);
+  });
+
+  test("each line that reads an event runs, in the order of the lines: the next line reads the state that the line before gave", () => {
+    const events = new FrontendEventBus<object>();
+    const sent: unknown[] = [];
+    const store = createStore(defineStore(1, [
+      on(Added, { reduce: (state, event) => state + event.amount, send: state => new SaveTotal(state) }),
+      on(Added, { reduce: state => state * 10, send: state => new SaveTotal(state) })
+    ]), { events, bus: { send: input => { sent.push(input); return Promise.resolve(undefined); } } });
+
+    events.publish(new Added(2));
+
+    expect([store.getState(), sent]).toEqual([30, [new SaveTotal(1), new SaveTotal(3)]]);
   });
 
   test("a subscriber that unsubscribes while being told does not change who is told of this state", () => {
@@ -46,7 +83,7 @@ describe("a store", () => {
     const stop = store.subscribe(() => { stop(); });
     store.subscribe(state => seen.push(state));
 
-    events.publish({ type: "add", amount: 1 });
+    events.publish(new Added(1));
 
     expect(seen).toEqual([1]);
   });
@@ -56,18 +93,21 @@ describe("a store", () => {
     bus.expect(new SaveTotal(5));
     bus.replyToTheLast(undefined);
 
-    events.publish({ type: "add", amount: 5 });
-    events.publish({ type: "save" });
+    events.publish(new Added(5));
+    events.publish(new Saved());
 
     bus.verify();
   });
 
-  test("reads the state before the event to decide what to send, and tells its subscribers before it sends", () => {
+  test("tells its subscribers before it sends", () => {
     const sent: unknown[] = [];
-    const events = new FrontendEventBus<Event>();
-    const store = createStore({ ...total, reduce: () => 100 }, { events, bus: { send: async input => { sent.push([input, store.getState()]); return undefined; } } });
+    const events = new FrontendEventBus<object>();
+    const store = createStore(defineStore(0, [on(Saved, { reduce: () => 100, send: state => new SaveTotal(state) })]), {
+      events,
+      bus: { send: input => { sent.push([input, store.getState()]); return Promise.resolve(undefined); } }
+    });
 
-    events.publish({ type: "save" });
+    events.publish(new Saved());
 
     expect(sent).toEqual([[new SaveTotal(0), 100]]);
   });
@@ -81,7 +121,7 @@ describe("a store", () => {
     bus.expect(new SaveTotal(0));
     bus.replyToTheLast(undefined);
 
-    events.publish({ type: "save" });
+    events.publish(new Saved());
     await Promise.resolve();
 
     expect([seen, reported]).toEqual([[0], [new Error("view broken")]]);
@@ -92,7 +132,7 @@ describe("a store", () => {
     const reported: unknown[] = [];
     const { events } = setup(error => reported.push(error));
 
-    events.publish({ type: "save" });
+    events.publish(new Saved());
     await Promise.resolve();
 
     expect(reported).toEqual([expect.objectContaining({ message: expect.stringContaining("SaveTotal") as string })]);
@@ -102,7 +142,7 @@ describe("a store", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { events } = setup();
 
-    events.publish({ type: "save" });
+    events.publish(new Saved());
     await Promise.resolve();
 
     expect(logged).toHaveBeenCalledOnce();

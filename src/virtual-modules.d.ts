@@ -9,19 +9,12 @@ declare module "virtual:kernel/backend" {
 }
 
 declare module "virtual:kernel/frontend" {
-  import type { Binding } from "@ingenioz-it/caits/di/Container";
   import type { Line } from "@ingenioz-it/caits/messaging/FrontendContextMap";
-  import type { StoreDefinition } from "@ingenioz-it/caits/state/createStore";
   type Modules = Record<string, Record<string, unknown>>;
-  export const bindings: Record<string, readonly Binding[]>;
+  export const definitions: Record<string, unknown>;
   export const handlers: Modules;
-  export const stores: Record<string, StoreDefinition<unknown, unknown>>;
+  export const stores: Record<string, unknown>;
   export const maps: Record<string, readonly Line[]>;
-}
-
-declare module "virtual:kernel/frontend-test" {
-  import type { Binding } from "@ingenioz-it/caits/di/Container";
-  export const bindings: Record<string, readonly Binding[]>;
 }
 
 declare module "virtual:marko-run/__marko-run__router.js";

@@ -1,7 +1,5 @@
 import { Token } from "../Token.js";
 
-export { bind, type Binding } from "./FrontendContainer.js";
-
 /** What the build writes next to each class: the parameters of its constructor, in order. */
 export const DEPENDENCIES = Symbol.for("kernel.dependencies");
 
@@ -86,9 +84,14 @@ export class Container {
 
   /** The value of a variable of the environment. A variable that is absent or empty is an error. */
   env(name: string): string {
-    const value = this.variables[name];
-    if (!value) throw new Error(`The variable ${name} is not set: give it in the file of variables of the environment, or in the environment itself`);
+    const value = this.optionalEnv(name);
+    if (value === undefined) throw new Error(`The variable ${name} is not set: give it in the file of variables of the environment, or in the environment itself`);
     return value;
+  }
+
+  /** The value of a variable of the environment, or undefined when it is absent or empty: for a setting that the app can do without. */
+  optionalEnv(name: string): string | undefined {
+    return this.variables[name] || undefined;
   }
 
   /** What the key stands for. */

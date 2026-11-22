@@ -1,19 +1,12 @@
-import type { StoreDefinition } from "@ingenioz-it/caits/state/createStore";
+import { defineStore, on } from "@ingenioz-it/caits/state/defineStore";
 import type { Loadable } from "@ingenioz-it/caits/state/Loadable";
-import type { GreetingsEvent } from "../../event/GreetingsEvent.js";
+import { GreetingsLoaded } from "../../event/GreetingsLoaded.js";
+import { GreetingsRequested } from "../../event/GreetingsRequested.js";
 import { ListGreetingsQuery } from "../../query/list-greetings/list-greetings.dto.js";
 
 export type GreetingsState = { greetings: Loadable<string[]> };
 
-const greetingsStore: StoreDefinition<GreetingsState, GreetingsEvent> = {
-  initialState: { greetings: { status: "idle" } },
-  reduce(state, event) {
-    switch (event.type) {
-      case "greetings.requested": return { ...state, greetings: { status: "loading" } };
-      case "greetings.loaded": return { ...state, greetings: { status: "loaded", data: event.greetings } };
-    }
-  },
-  send: (_state, event) => event.type === "greetings.requested" ? new ListGreetingsQuery() : undefined
-};
-
-export default greetingsStore;
+export default defineStore<GreetingsState>({ greetings: { status: "idle" } }, [
+  on(GreetingsRequested, { reduce: state => ({ ...state, greetings: { status: "loading" } }), send: () => new ListGreetingsQuery() }),
+  on(GreetingsLoaded, { reduce: (state, event) => ({ ...state, greetings: { status: "loaded", data: event.greetings } }) })
+]);

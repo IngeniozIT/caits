@@ -1,120 +1,187 @@
 import { describe, expect, test, vi } from "vitest";
 import type { EventPublisher } from "../messaging/EventPublisher.js";
-import type { StoreDefinition } from "../state/createStore.js";
+import { share, when } from "../messaging/FrontendContextMap.js";
+import { defineStore, on } from "../state/defineStore.js";
 import { Token } from "../Token.js";
-import { bind } from "./Container.js";
-import { createFrontend, createFrontendWithBus } from "./createFrontend.js";
+import type { Container } from "./Container.js";
+import { createFrontend } from "./createFrontend.js";
 import type { FrontendModules } from "./discoverFrontends.js";
 import type { Fetcher } from "./Fetcher.js";
 
 class Ping {
   constructor(readonly text: string) {}
 }
-type Event = { type: "asked"; text: string } | { type: "answered"; text: string };
+class Asked {
+  constructor(readonly text: string) {}
+}
+class Answered {
+  constructor(readonly text: string) {}
+}
+class Told {
+  constructor(readonly text: string) {}
+}
+class Heard {
+  constructor(readonly text: string) {}
+}
 interface Echo { say(text: string): string }
-const Echo = new Token<Echo>();
+const Echo = new Token<Echo>("Echo");
+const Greeting = new Token<string>("Greeting");
 
 class LoudEcho implements Echo {
   constructor(private readonly fetcher: Fetcher) {}
   say(text: string): string { void this.fetcher(`/echo/${text}`); return text.toUpperCase(); }
 }
 
+const built: unknown[] = [];
+
 class PingHandler {
-  constructor(private readonly echo: Echo, private readonly events: EventPublisher<Event>) {}
-  execute(ping: Ping): void { this.events.publish({ type: "answered", text: this.echo.say(ping.text) }); }
+  constructor(private readonly echo: Echo, private readonly events: EventPublisher<Answered>) { built.push(this); }
+  execute(ping: Ping): void { this.events.publish(new Answered(this.echo.say(ping.text))); }
 }
 
-const store: StoreDefinition<string[], Event> = {
-  initialState: [],
-  reduce: (state, event) => event.type === "answered" ? [...state, event.text] : state,
-  send: (_state, event) => event.type === "asked" ? new Ping(event.text) : undefined
-};
-const context: FrontendModules = {
-  bindings: [bind(Echo).to(LoudEcho)],
-  useCases: [{ input: Ping, handler: PingHandler }],
-  store,
-  map: []
+const echoes = defineStore<string[]>([], [
+  on(Asked, { send: (_state, event) => new Ping(event.text) }),
+  on(Answered, { reduce: (state, event) => [...state, event.text] })
+]);
+const heard = defineStore<string[]>([], [on(Heard, { reduce: (state, event) => [...state, event.text] })]);
+
+const withEcho = (container: Container) => { container.setAlias(Echo, LoudEcho); };
+const modules: FrontendModules = {
+  definitions: [["/frontend/echo/di.ts", withEcho], ["/frontend/alerts/di.ts", () => {}]],
+  contexts: {
+    echo: { useCases: [{ input: Ping, handler: PingHandler }], store: echoes, map: [share(Answered, event => [new Told(event.text)])] },
+    alerts: { useCases: [], store: heard, map: [when(Told, event => [new Heard(event.text)])] },
+    page: { useCases: [], map: [] }
+  }
 };
 const quiet: Fetcher = () => Promise.resolve(new Response());
+const inTests = { fetch: quiet, variables: { ENVIRONMENT: "test" } };
 
-/** The store of a frontend whose context has one. */
-function storeOf<S>(frontend: { store: S | undefined }): S {
-  if (!frontend.store) throw new Error("the context has a store");
-  return frontend.store;
+/** The store of a context that has one. */
+function storeOf(page: ReturnType<typeof createFrontend>, name: string) {
+  const { store } = page.frontendOf(name);
+  if (!store) throw new Error(`the context ${name} has a store`);
+  return store;
 }
 
-describe("a frontend built by the kernel", () => {
-  test("a context without a store gives its views its EventPublisher only", () => {
-    const frontend = createFrontend({ bindings: [], useCases: [], map: [] }, quiet);
-
-    expect(frontend.store).toBeUndefined();
-    expect(() => frontend.events.publish({ type: "asked", text: "a" })).not.toThrow();
+describe("the frontend of a page", () => {
+  test("starts in an environment: without the variable ENVIRONMENT, it refuses to start, and says where the variable comes from", () => {
+    expect(() => createFrontend(modules, { fetch: quiet, variables: {} }))
+      .toThrow("The frontend starts in an environment, but the variable ENVIRONMENT is not set: the page gives it with the variables of the server, and the tests read .infra/test.env.");
   });
 
-  test("gives the views its EventPublisher and its store, nothing else", () => {
-    expect(Object.keys(createFrontend(context, quiet))).toEqual(["events", "store"]);
+  test("gives the views of a context the event bus of the page and the store of the context, none for a context without a store", () => {
+    const page = createFrontend(modules, inTests);
+
+    expect(page.frontendOf("echo")).toStrictEqual({ events: page.events, store: storeOf(page, "echo") });
+    expect(page.frontendOf("page")).toStrictEqual({ events: page.events, store: undefined });
+  });
+
+  test("refuses a context that it does not have", () => {
+    expect(() => createFrontend(modules, inTests).frontendOf("ghost")).toThrow("No frontend context is named ghost");
   });
 
   test("an event of a view goes through the store, the message bus and the handler, and the answer comes back to the store", () => {
-    const frontend = createFrontend(context, quiet);
-    const { events } = frontend;
-    const built = storeOf(frontend);
+    const page = createFrontend(modules, inTests);
 
-    events.publish({ type: "asked", text: "hi" });
+    page.events.publish(new Asked("hi"));
 
-    expect(built.getState()).toEqual(["HI"]);
+    expect(storeOf(page, "echo").getState()).toEqual(["HI"]);
+  });
+
+  test("the lines of the context maps turn an event of the bus into the events that they give, on the same bus: the store of another context reads them", () => {
+    const page = createFrontend(modules, inTests);
+    const published: object[] = [];
+    page.events.subscribe(event => { published.push(event); });
+
+    page.events.publish(new Answered("hi"));
+
+    expect(published).toEqual([new Answered("hi"), new Told("hi"), new Heard("hi")]);
+    expect(storeOf(page, "alerts").getState()).toEqual(["hi"]);
   });
 
   test("the dependencies of its di.ts reach the API with the fetch it is given", () => {
     const fetch = vi.fn(quiet);
-    createFrontend(context, fetch).events.publish({ type: "asked", text: "hi" });
+    createFrontend(modules, { ...inTests, fetch }).events.publish(new Asked("hi"));
     expect(fetch).toHaveBeenCalledWith("/echo/hi");
   });
 
-  test("the bindings it is given replace those of its di.ts", () => {
-    const frontend = createFrontend(context, quiet, [bind(Echo).toValue({ say: () => "replaced" })]);
-    const { events } = frontend;
-    const built = storeOf(frontend);
+  test("the handlers publish on the event bus of the page", async () => {
+    const page = createFrontend(modules, inTests);
+    const published: object[] = [];
+    page.events.subscribe(event => { published.push(event); });
 
-    events.publish({ type: "asked", text: "hi" });
+    await page.bus.send(new Ping("hi"));
 
-    expect(built.getState()).toEqual(["replaced"]);
+    expect(published[0]).toEqual(new Answered("HI"));
   });
 
-  test("refuses at once a handler that needs a dependency that nothing gives", () => {
-    expect(() => createFrontend({ ...context, bindings: [] }, quiet)).toThrow("Nothing is bound to PingHandler → Echo");
+  test("builds a handler at its first DTO, then keeps it for the page", async () => {
+    const page = createFrontend(modules, inTests);
+    built.length = 0;
+    expect(built).toHaveLength(0);
+
+    await page.bus.send(new Ping("a"));
+    await page.bus.send(new Ping("b"));
+
+    expect(built).toHaveLength(1);
   });
 
-  test("each frontend has dependencies of its own", () => {
-    const first = createFrontend(context, quiet);
-    const second = createFrontend(context, quiet);
+  test("a handler that needs a dependency that nothing defines fails at its first DTO, not when the page starts", async () => {
+    const page = createFrontend({ ...modules, definitions: [] }, inTests);
 
-    first.events.publish({ type: "asked", text: "hi" });
-
-    expect(storeOf(second).getState()).toEqual([]);
+    await expect(page.bus.send(new Ping("hi"))).rejects.toThrow("Nothing defines PingHandler → Echo");
   });
 
-  test("with its message bus, for the tests of the application: a DTO goes to the handler, and its events reach the store", async () => {
-    const frontend = createFrontendWithBus(context, quiet);
-    const { bus } = frontend;
-    const built = storeOf(frontend);
+  test("each page has a container and an event bus of its own", () => {
+    const first = createFrontend(modules, inTests);
+    const second = createFrontend(modules, inTests);
 
-    await bus.send(new Ping("hi"));
+    first.events.publish(new Asked("hi"));
 
-    expect(built.getState()).toEqual(["HI"]);
+    expect(storeOf(second, "echo").getState()).toEqual([]);
   });
 
-  test("a test reads a dependency by its token, and gives the one that the handlers use from now on, even after they used their own", async () => {
-    const frontend = createFrontendWithBus(context, quiet);
-    const { bus, get, use } = frontend;
-    const built = storeOf(frontend);
-    await bus.send(new Ping("hi"));
-    expect(get(Echo).say("ho")).toBe("HO");
+  test("the di.ts of each context defines its entries in the container of the page, in their order: one di.ts reads what another defined before it", () => {
+    const page = createFrontend({ ...modules, definitions: [
+      ["/frontend/shared/di.ts", container => { container.setValue(Greeting, "Hello"); }],
+      ["/frontend/echo/di.ts", container => { container.setLazy(Echo, c => ({ say: text => `${c.get(Greeting)}, ${text}` })); }]
+    ] }, inTests);
 
-    const replaced: Echo = { say: () => "replaced" };
-    expect(use(Echo, replaced)).toBe(replaced);
-    await bus.send(new Ping("hi"));
+    expect(page.container.get(Echo).say("Ada")).toBe("Hello, Ada");
+  });
 
-    expect(built.getState()).toEqual(["HI", "replaced"]);
+  test("refuses a key that two di.ts define, and names both files", () => {
+    expect(() => createFrontend({ ...modules, definitions: [["/frontend/echo/di.ts", withEcho], ["/frontend/alerts/di.ts", withEcho]] }, inTests))
+      .toThrow("Echo is defined by /frontend/echo/di.ts and by /frontend/alerts/di.ts");
+  });
+
+  test("a di.ts defines the entries of an environment in inEnvironment: those of the environment of the page hold", () => {
+    const page = (environment: string) => createFrontend({ ...modules, definitions: [["/frontend/shared/di.ts", container => {
+      container.setValue(Greeting, "Hello");
+      container.inEnvironment("test", container => { container.setValue(Greeting, "Hi"); });
+    }]] }, { fetch: quiet, variables: { ENVIRONMENT: environment } });
+
+    expect([page("test").container.get(Greeting), page("prod").container.get(Greeting)]).toEqual(["Hi", "Hello"]);
+  });
+
+  test("a di.ts reads ENVIRONMENT and the variables whose name starts with CAITS_PUBLIC_, as the page gives them", () => {
+    const page = createFrontend(modules, { fetch: quiet, variables: { ENVIRONMENT: "test", CAITS_PUBLIC_API_URL: "https://api.test" } });
+
+    expect([page.container.env("ENVIRONMENT"), page.container.env("CAITS_PUBLIC_API_URL")]).toEqual(["test", "https://api.test"]);
+    expect([page.container.optionalEnv("CAITS_PUBLIC_API_URL"), page.container.optionalEnv("CAITS_PUBLIC_STATS_ID")]).toEqual(["https://api.test", undefined]);
+  });
+
+  test("a di.ts that reads another variable is refused, even when it is set: it stays in the backend, and the error says how to read it", () => {
+    const page = createFrontend(modules, { fetch: quiet, variables: { ENVIRONMENT: "test", API_KEY: "secret" } });
+
+    const refusal = "The frontend reads only ENVIRONMENT and the variables whose name starts with CAITS_PUBLIC_, which the page sends to every visitor: API_KEY stays in the backend. Read it in a di.ts of the backend, or name it CAITS_PUBLIC_API_KEY if every visitor may read it.";
+
+    expect(() => page.container.env("API_KEY")).toThrow(refusal);
+    expect(() => page.container.optionalEnv("API_KEY")).toThrow(refusal);
+  });
+
+  test("a public variable that the page does not give is refused, as in the backend", () => {
+    expect(() => createFrontend(modules, inTests).container.env("CAITS_PUBLIC_API_URL")).toThrow("The variable CAITS_PUBLIC_API_URL is not set");
   });
 });

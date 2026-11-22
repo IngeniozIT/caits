@@ -138,7 +138,7 @@ const typeNameOf = node => node.type === "TSQualifiedName" ? `${typeNameOf(node.
 const keyOf = node => node.key?.name ?? stringOf(node.key);
 
 /**
- * The names a call chain calls, from the first: `bind(X).to(Y).with(z)` calls bind, to, with.
+ * The names a call chain calls, from the first: `controller(X).handle(request)` calls controller, handle.
  * @param {Node} node
  * @returns {string[]}
  */
@@ -155,7 +155,7 @@ function chainOf(node) {
 }
 
 /**
- * The name that the first call of a chain takes first: `when(Event, …)` and `bind(Port).to(Adapter)` take Event and Port.
+ * The name that the first call of a chain takes first: `when(Event, …)` and `controller(X).handle(request)` take Event and X.
  * @param {Node} node
  * @returns {string | null}
  */
@@ -239,7 +239,7 @@ export function stylesOf(node) {
  * - imported: each name that the file imports, with the name that its module exports, and its module;
  * - exports: each exported name, with its kind (class, interface, type, const, function, enum, specifier, default, all), and the module that
  *   it comes from when the file exports it from another one;
- * - defaultArray: the items of `export default [ … ]`, with the calls of each item (`bind(X).to(Y)` calls bind, to), the name that the first
+ * - defaultArray: the items of `export default [ … ]`, with the calls of each item (`when(X, …)` calls when), the name that the first
  *   call takes first (X), and the classes that the item builds, or null;
  * - defaultFunction: whether the file exports a function by default (`export default (container: Container) => { … }`);
  * - classes: the classes, whether the file exports them, what they extend and implement, their properties, those that their constructor

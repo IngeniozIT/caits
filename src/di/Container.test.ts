@@ -178,6 +178,11 @@ describe("a container", () => {
       expect(() => new Container({ DATA_DIRECTORY: "" }).env("DATA_DIRECTORY")).toThrow(refusal);
     });
 
+    test("gives a variable that the app can do without, or undefined when it is absent or empty", () => {
+      const container = new Container({ UMAMI_WEBSITE_ID: "a1b2", UMAMI_DOMAINS: "" });
+      expect(["UMAMI_WEBSITE_ID", "UMAMI_DOMAINS", "UMAMI_SCRIPT_URL"].map(name => container.optionalEnv(name))).toEqual(["a1b2", undefined, undefined]);
+    });
+
     test("a function reads a variable only when something needs its value", () => {
       const container = new Container({ ENVIRONMENT: "test" });
       container.setLazy(Shelf, given => new FileShelf(given.env("SHELF_FILE")));

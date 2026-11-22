@@ -1,11 +1,11 @@
 import { globSync } from "node:fs";
 
 /**
- * The code that Stryker changes, without its tests, contracts and test bindings, nor the di.ts of each context: the end-to-end tests run
- * the entries of their environment, and Stryker runs no end-to-end test. Stryker warns of a pattern that matches no file, as in a
+ * The code that Stryker changes, without its tests and contracts, nor the di.ts of each context: the end-to-end tests run the entries of
+ * their environment, and Stryker runs no end-to-end test. Stryker warns of a pattern that matches no file, as in a
  * project without code yet, or without a frontend context: only the patterns that match files.
  */
-const MUTATE = ["src/**/*.ts", "!src/**/*.test.ts", "!src/**/*.contract.ts", "!src/**/test.di.ts", "!src/*/*/di.ts"]
+const MUTATE = ["src/**/*.ts", "!src/**/*.test.ts", "!src/**/*.contract.ts", "!src/*/*/di.ts"]
   .filter(pattern => globSync(pattern.replace(/^!/, "")).length > 0);
 
 /**

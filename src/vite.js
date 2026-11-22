@@ -30,6 +30,7 @@ const OWN_FOLDER = `${normalizePath(import.meta.dirname)}/`;
  * The plugins of the kernel, for Vite and Vitest:
  * - the dependencies of the classes, for the containers (see declareDependencies);
  * - the contexts, found by convention in {source}/backend and {source}/frontend (see discovered.ts and discoveredFrontends.ts);
+ * - the variables that each page sends to the browser (see pageVariables);
  * - the files that @marko/run generates, without a source map (see generatedFiles);
  * - the files that the development server does not watch (see unwatched).
  * @param {KernelOptions} [options]
@@ -37,7 +38,36 @@ const OWN_FOLDER = `${normalizePath(import.meta.dirname)}/`;
  */
 export function kernel({ source = "src" } = {}) {
   const folder = `/${source.replace(/^\/+|\/+$/g, "")}`;
-  return [dependencies(folder), contexts(folder), generatedFiles(), unwatched()];
+  return [dependencies(folder), contexts(folder), pageVariables(), generatedFiles(), unwatched()];
+}
+
+/** The router that @marko/run generates, and the import of the function that builds the context of each request. */
+const ROUTER = /[/\\]__marko-run__router\.js$/;
+const CREATE_CONTEXT = /import \{([^}]*)\bcreateContext\b([^}]*)\} from ("[^"]*\/runtime\/internal");/;
+
+/**
+ * Gives each page the variables of the process that the frontend reads (ENVIRONMENT, and those whose name starts with CAITS_PUBLIC_):
+ * the router of @marko/run builds the context of each request, the $global of its page, with its createContext; the plugin gives the
+ * router that of di/variables.ts, whose context holds the variables, and makes Marko send them to the browser with the page.
+ * @returns {Plugin}
+ */
+function pageVariables() {
+  return {
+    name: "kernel-page-variables",
+    transform(code, id) {
+      if (!ROUTER.test(id)) return undefined;
+      const imported = CREATE_CONTEXT.exec(code);
+      if (!imported) throw new Error(`${id} imports no createContext from the runtime of @marko/run: the kernel cannot give the variables of the environment to the pages`);
+      const [statement, before, after, from] = imported;
+      const module = new MagicString(code);
+      module.overwrite(imported.index, imported.index + statement.length, [
+        `import {${before}createContext as createContextOfMarkoRun${after}} from ${from};`,
+        `import { withPageVariables } from ${JSON.stringify(`${OWN_FOLDER}di/variables.ts`)};`,
+        "const createContext = withPageVariables(createContextOfMarkoRun);"
+      ].join("\n"));
+      return { code: module.toString(), map: module.generateMap({ hires: true, source: id }) };
+    }
+  };
 }
 
 /**
@@ -98,8 +128,7 @@ function dependencies(source) {
 
 /**
  * The modules that find the contexts: each export of a module is a pattern of files, from the source folder, and whether it takes only
- * the default export of each file. The test.di.ts files of the frontend have a module of their own: the production code never reads
- * them.
+ * the default export of each file.
  * @type {Record<string, [name: string, pattern: string, onlyDefault?: boolean][]>}
  */
 const CONTEXT_MODULES = {
@@ -110,12 +139,11 @@ const CONTEXT_MODULES = {
     ["maps", "backend/*/context-map.ts", true]
   ],
   "virtual:kernel/frontend": [
-    ["bindings", "frontend/*/di.ts", true],
+    ["definitions", "frontend/*/di.ts", true],
     ["handlers", "frontend/*/{command,query}/*/*.handler.ts"],
     ["stores", "frontend/*/presentation/store/*Store.ts", true],
     ["maps", "frontend/*/context-map.ts", true]
-  ],
-  "virtual:kernel/frontend-test": [["bindings", "frontend/*/test.di.ts", true]]
+  ]
 };
 
 /**

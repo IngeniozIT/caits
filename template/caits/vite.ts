@@ -38,7 +38,7 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**/*.ts"],
       // The di.ts of each context too: the end-to-end tests run the entries of their environment, out of Vitest.
-      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts", "src/*/*/di.ts"],
+      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/*/*/di.ts"],
       reporter: ["text-summary", "text", "html"],
       reportsDirectory: "reports/coverage",
       thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 }

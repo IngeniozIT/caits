@@ -1,5 +1,5 @@
 /// <reference path="../../virtual-modules.d.ts" />
-import { bindings } from "virtual:kernel/frontend";
+import { definitions } from "virtual:kernel/frontend";
 import { expect } from "vitest";
 import { FrontendEventBus } from "../../messaging/FrontendEventBus.js";
 import { createStore } from "../../state/createStore.js";
@@ -26,7 +26,7 @@ const contexts = new WeakMap<object, string>();
  */
 function contextOfTest(): string {
   const { testPath } = expect.getState();
-  const folders = Object.keys(bindings).map(file => file.slice(0, file.lastIndexOf("/") + 1));
+  const folders = Object.keys(definitions).map(file => file.slice(0, file.lastIndexOf("/") + 1));
   const folder = testPath === undefined ? undefined : folders.find(candidate => testPath.includes(candidate));
   if (folder === undefined) {
     throw new Error(`testPresentation reads the context of its test in the path of the test, but ${testPath ?? "this test"} is in no context of the frontend: the test of a view or of a component lives in its context, in src/frontend/{context}/.`);
@@ -47,7 +47,7 @@ export function testPresentation(): TestPresentation {
   const sent: object[] = [];
   const published: object[] = [];
   events.subscribe(event => { published.push(event); });
-  const definition = discoveredFrontends[name].store;
+  const definition = discoveredFrontends.contexts[name].store;
   const store = definition && createStore(definition, { events, bus: { send: (input: object) => { sent.push(input); return Promise.resolve(undefined); } } });
   const presentation = { events, store, sent, published };
   contexts.set(presentation, name);

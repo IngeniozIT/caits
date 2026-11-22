@@ -8,8 +8,10 @@ export type UseCase = { readonly input: Class; readonly handler: Class };
  * its own that it shares or reacts to.
  */
 export type ContextModules = { useCases: UseCase[]; controllers: Class[]; map: Translation[] };
-/** The backend: the di.ts of each context, with its file, that of shared first, and the contexts by their name. */
-export type BackendModules = { definitions: readonly (readonly [file: string, define: Definition])[]; contexts: Record<string, ContextModules> };
+/** The di.ts of each context of a side, with its file, that of shared first. */
+export type Definitions = readonly (readonly [file: string, define: Definition])[];
+/** The backend: the di.ts of each context, and the contexts by their name. */
+export type BackendModules = { definitions: Definitions; contexts: Record<string, ContextModules> };
 
 type Modules = Record<string, Record<string, unknown>>;
 
@@ -62,6 +64,12 @@ function definitionIn(path: string, exported: unknown): Definition {
   return exported as Definition;
 }
 
+/** The di.ts of the contexts of a side, each with its file: that of shared first, so a context reads the entries of shared. */
+export function definitionsOf(found: Record<string, unknown>, contextOf: (path: string) => string): Definitions {
+  const definitions = Object.entries(found).map(([path, exported]) => [path, definitionIn(path, exported)] as const);
+  return [...definitions.filter(([path]) => contextOf(path) === SHARED), ...definitions.filter(([path]) => contextOf(path) !== SHARED)];
+}
+
 /**
  * Turns the modules found in the backend folder (src/backend by default) into the backend: the di.ts of each context defines its entries
  * in the container of the backend, that of shared first; a handler serves the input DTO that its execute takes; and the context map of
@@ -70,7 +78,6 @@ function definitionIn(path: string, exported: unknown): Definition {
 export function discover(found: { definitions: Record<string, unknown>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> }): BackendModules {
   const contexts: Record<string, ContextModules> = {};
   const context = (path: string) => contexts[contextOf(path)] ??= { useCases: [], controllers: [], map: [] };
-  const definitions = Object.entries(found.definitions).map(([path, exported]) => [path, definitionIn(path, exported)] as const);
 
   for (const [path, module] of Object.entries(found.handlers)) context(path).useCases.push(useCaseOf(path, module));
   for (const [path, module] of Object.entries(found.controllers)) context(path).controllers.push(...classesOf(module));
@@ -79,6 +86,5 @@ export function discover(found: { definitions: Record<string, unknown>; handlers
     context(path).map = linesIn(path, map, isTranslation, "@ingenioz-it/caits/messaging/ContextMap");
   }
 
-  const sharedFirst = [...definitions.filter(([path]) => contextOf(path) === SHARED), ...definitions.filter(([path]) => contextOf(path) !== SHARED)];
-  return { definitions: sharedFirst, contexts };
+  return { definitions: definitionsOf(found.definitions, contextOf), contexts };
 }

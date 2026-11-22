@@ -111,11 +111,13 @@ import { UserJoined } from "#shared/domain/event/UserJoined.js";
 export default [when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()])];
 `,
 
-  "src/frontend/notes/di.ts": `import { bind } from "@ingenioz-it/caits/di/Container";
+  "src/frontend/notes/di.ts": `import type { Container } from "@ingenioz-it/caits/di/Container";
 import { NotesGateway } from "./domain/port/notes-gateway/NotesGateway.js";
 import { HttpNotesGateway } from "./infra/notes-gateway/http-notes-gateway.js";
 
-export default [bind(NotesGateway).to(HttpNotesGateway)];
+export default (container: Container) => {
+  container.setAlias(NotesGateway, HttpNotesGateway);
+};
 `,
   "src/frontend/notes/domain/port/notes-gateway/NotesGateway.ts": `import { Token } from "@ingenioz-it/caits/Token";
 
@@ -142,7 +144,7 @@ describeNotesGatewayContract();
   "src/frontend/notes/query/list-notes/list-notes.handler.ts": `import type { NotesGateway } from "#context/domain/port/notes-gateway/NotesGateway.js";
 
 export class ListNotesHandler {
-  constructor(private notes: NotesGateway) {}
+  constructor(private readonly notes: NotesGateway) {}
 }
 `,
   "src/frontend/notes/presentation/NotesFrontend.ts": "export type NotesFrontend = { events: object };\n",
@@ -172,7 +174,7 @@ export interface Input { label: Label }
 <button onClick() { frontendOf($global, "notes").events.publish(new NoteLabelChosen()); }><badge label=input.label/></button>
 `,
   "src/frontend/notes/presentation/component/note-label/NoteLabel.scss": ".note-label { color: var(--ink); }\n",
-  "src/frontend/shared/di.ts": "export default [];\n",
+  "src/frontend/shared/di.ts": "export default () => {};\n",
   "src/frontend/shared/event/LabelChosen.ts": 'export class LabelChosen {\n  readonly type = "shared.label-chosen" as const;\n}\n',
   "src/frontend/notes/context-map.ts": `import { share, when } from "@ingenioz-it/caits/messaging/FrontendContextMap";
 import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";
@@ -349,7 +351,6 @@ const cases = [
 
   { rule: "di-defines-entries", breaks: "a di.ts of the backend exports a list", files: { "src/backend/notes/di.ts": "export default [];\n" } },
   { rule: "di-defines-own-keys", breaks: "the di.ts of a context defines a key of the kernel", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` } },
-  { rule: "di-holds-bindings", breaks: "a di.ts of the frontend builds its dependency", files: { "src/frontend/notes/di.ts": "export default [new HttpNotesGateway()];\n" } },
   { rule: "di-read-by-kernel", breaks: "a handler imports the di.ts", files: { [handler]: 'import "#context/di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
 
   { rule: "sides-hold-contexts", breaks: "src/backend holds a helper", files: { "src/backend/helpers.ts": "export const trim = (text: string) => text.trim();\n" } },
@@ -423,7 +424,6 @@ const cases = [
   { rule: "routes-through-presentation", breaks: "a route imports an input DTO", files: { [backendRoute]: 'import "#backend/notes/command/add-note/add-note.dto.js";\n' } },
   { rule: "routes-take-no-frontend", breaks: "a page takes a frontend", files: { "src/routes/_frontend/+page.marko": '<button onClick() { frontendOf($global, "notes"); }>Charger</button>\n' } },
 
-  { rule: "production-imports-no-test-environment", breaks: "a handler imports a test.di.ts", files: { [handler]: 'import "#context/test.di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
   {
     rule: "production-imports-no-test-support", breaks: "an adapter imports the test support of the kernel",
     files: { [backendAdapter]: `import "@ingenioz-it/caits/testing/backend/infra";\n${project[backendAdapter]}` }
@@ -625,7 +625,7 @@ const messages = [
       ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer imports @ingenioz-it/caits/state/Loadable, a module of the kernel that quality/imports.mjs does not list for the domain. Keep the state in the store of the presentation, and let the domain give values."]
     ] },
   { rule: "domain-imports-only-listed-packages", branch: "the dependency injection of the kernel", files: { [entity]: 'import "@ingenioz-it/caits/di/Container";\n\nexport class Note {}\n' }, expected: [
-      ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer imports @ingenioz-it/caits/di/Container, a module of the kernel that quality/imports.mjs does not list for the domain. Declare what the domain needs as a port, and let di.ts bind it."]
+      ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer imports @ingenioz-it/caits/di/Container, a module of the kernel that quality/imports.mjs does not list for the domain. Declare what the domain needs as a port, and let di.ts give the port its adapter."]
     ] },
   { rule: "domain-imports-only-listed-packages", branch: "another module of the kernel", files: { [entity]: 'import "@ingenioz-it/caits/http/failureOf";\n\nexport class Note {}\n' }, expected: [
       ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer imports @ingenioz-it/caits/http/failureOf, a module of the kernel that quality/imports.mjs does not list for the domain. Move the code that needs it out of the domain."]
@@ -634,16 +634,16 @@ const messages = [
   { rule: "domain-imports-only-listed-packages", branch: "a module of a folder that the list holds", packages: { ...allowed, domain: [...allowed.domain, "uuid/*"] }, files: { [entity]: 'import "uuid/v4";\n\nexport class Note {}\n' }, expected: [] },
   { rule: "domain-imports-only-listed-packages", branch: "without a list", packages: {}, files: { [entity]: 'import "uuid";\n\nexport class Note {}\n' }, expected: [] },
   { rule: "application-imports-only-listed-packages", branch: "a Node API", files: { [handler]: 'import { randomUUID } from "node:crypto";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { randomUUID(); return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports node:crypto, a Node API that quality/imports.mjs does not list for the application. Declare what it needs as a port in src/backend/notes/domain/port/, implement it in the infra, and bind the adapter in src/backend/notes/di.ts; or, to use node:crypto in the application anyway, add it to the application in quality/imports.mjs."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports node:crypto, a Node API that quality/imports.mjs does not list for the application. Declare what it needs as a port in src/backend/notes/domain/port/, implement it in the infra, and give the port its adapter in src/backend/notes/di.ts; or, to use node:crypto in the application anyway, add it to the application in quality/imports.mjs."]
     ] },
   { rule: "application-imports-only-listed-packages", branch: "a package", files: { [handler]: 'import "lodash";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports lodash, a package that quality/imports.mjs does not list for the application. Declare what it needs as a port in src/backend/notes/domain/port/, implement it in the infra, and bind the adapter in src/backend/notes/di.ts; or, to use lodash in the application anyway, add it to the application in quality/imports.mjs."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports lodash, a package that quality/imports.mjs does not list for the application. Declare what it needs as a port in src/backend/notes/domain/port/, implement it in the infra, and give the port its adapter in src/backend/notes/di.ts; or, to use lodash in the application anyway, add it to the application in quality/imports.mjs."]
     ] },
   { rule: "application-imports-only-listed-packages", branch: "the state of the kernel", files: { [handler]: 'import "@ingenioz-it/caits/state/Loadable";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports @ingenioz-it/caits/state/Loadable, a module of the kernel that quality/imports.mjs does not list for the application. Keep the state in the store of the presentation, and publish an event that the store hears."]
     ] },
   { rule: "application-imports-only-listed-packages", branch: "the dependency injection of the kernel", files: { [handler]: 'import "@ingenioz-it/caits/di/Container";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports @ingenioz-it/caits/di/Container, a module of the kernel that quality/imports.mjs does not list for the application. Depend on a port of the domain, and let di.ts bind its adapter."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports @ingenioz-it/caits/di/Container, a module of the kernel that quality/imports.mjs does not list for the application. Depend on a port of the domain, and let di.ts give it its adapter."]
     ] },
   { rule: "application-imports-only-listed-packages", branch: "another module of the kernel", files: { [handler]: 'import "@ingenioz-it/caits/messaging/Controller";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer imports @ingenioz-it/caits/messaging/Controller, a module of the kernel that quality/imports.mjs does not list for the application. Move the code that needs it into the presentation or the infra."]
@@ -918,7 +918,12 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/add-note/add-note.http.controller.ts", 5, "AddNoteHttpController has the property sent, which is not readonly, but a controller is immutable: the kernel builds a controller once, and it serves every request. Write `readonly sent`, and keep what belongs to one request in the method that serves it."],
       ["src/backend/notes/command/add-note/add-note.http.controller.ts", 7, "AddNoteHttpController has the property rooms, which is not readonly, but a controller is immutable: the kernel builds a controller once, and it serves every request. Write `readonly rooms`, and keep what belongs to one request in the method that serves it."]
     ] },
-  { rule: "handlers-and-controllers-immutable", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler {\n  count = 0;\n}\n" }, expected: [] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler {\n  readonly limit = 10;\n  count = 0;\n}\n" }, expected: [
+      ["src/frontend/notes/query/list-notes/list-notes.handler.ts", 2, "ListNotesHandler has the property limit, but a handler has no property but those that its constructor declares readonly, its dependencies: the kernel builds a handler once per page, and it serves every DTO of the page. Make limit a constant of the file, or a dependency of the constructor."],
+      ["src/frontend/notes/query/list-notes/list-notes.handler.ts", 3, "ListNotesHandler has the property count, which is not readonly, but a handler is immutable: the kernel builds a handler once per page, and it serves every DTO of the page. Write `readonly count`, and keep what belongs to one DTO in the method that serves it."]
+    ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler of the frontend whose constructor declares its dependencies readonly", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler {\n  constructor(private readonly notes: NotesGateway, readonly clock: Clock) {}\n}\n" }, expected: [] },
+  { rule: "handlers-and-controllers-immutable", branch: "a controller of the frontend, which frontend-use-case-shape refuses", files: { "src/frontend/notes/query/list-notes/list-notes.http.controller.ts": "export class ListNotesHttpController {\n  sent = 0;\n}\n" }, expected: [] },
   { rule: "handlers-and-controllers-immutable", branch: "a DTO", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {\n  text = \"\";\n}\nexport class AddNoteOutput {}\n" }, expected: [] },
   { rule: "frontend-event-shape", branch: "an event in a folder", files: { "src/frontend/notes/event/loaded/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' }, expected: [
       ["src/frontend/notes/event/loaded/NotesLoaded.ts", undefined, "loaded/NotesLoaded.ts is not an event file: the events of a frontend context are in event/, one file per event, at its root. Move it to src/frontend/notes/event/NotesLoaded.ts."]
@@ -940,16 +945,16 @@ export class AddNoteHttpController extends Controller {
       ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is not a string, but it must be \"notes.loaded\": the name of its context, then the name of the event without the context, in kebab-case. Write `readonly type = \"notes.loaded\" as const`."]
     ] },
   { rule: "event-type-names-context", branch: "a type that is not readonly", files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  type = "notes.loaded" as const;\n}\n' }, expected: [
-      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is not readonly, so the store cannot tell the events apart. Write `readonly type = \"notes.loaded\" as const`."]
+      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is not readonly, but the type keeps each class of event distinct for TypeScript, which compares classes by their shape. Write `readonly type = \"notes.loaded\" as const`."]
     ] },
   { rule: "event-type-names-context", branch: "a type that is not as const", files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  readonly type = "notes.loaded";\n}\n' }, expected: [
-      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is not as const, so the store cannot tell the events apart. Write `readonly type = \"notes.loaded\" as const`."]
+      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is not as const, but the type keeps each class of event distinct for TypeScript, which compares classes by their shape. Write `readonly type = \"notes.loaded\" as const`."]
     ] },
   { rule: "event-type-names-context", branch: "a type that is neither readonly nor as const", files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  type = "notes.loaded";\n}\n' }, expected: [
-      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is neither readonly nor as const, so the store cannot tell the events apart. Write `readonly type = \"notes.loaded\" as const`."]
+      ["src/frontend/notes/event/NotesLoaded.ts", 2, "The type of NotesLoaded is neither readonly nor as const, but the type keeps each class of event distinct for TypeScript, which compares classes by their shape. Write `readonly type = \"notes.loaded\" as const`."]
     ] },
   { rule: "event-type-names-context", branch: "no type", files: { "src/frontend/notes/event/NotesLoaded.ts": "\nexport class NotesLoaded {}\n" }, expected: [
-      ["src/frontend/notes/event/NotesLoaded.ts", 2, "NotesLoaded has no type, so the store cannot tell it from the other events. Add `readonly type = \"notes.loaded\" as const`."]
+      ["src/frontend/notes/event/NotesLoaded.ts", 2, "NotesLoaded has no type, so TypeScript cannot tell it from an event of the same shape: TypeScript compares classes by their shape. Add `readonly type = \"notes.loaded\" as const`."]
     ] },
 
   {
@@ -1106,21 +1111,23 @@ export class AddNoteHttpController extends Controller {
 
   { rule: "di-defines-entries", branch: "a function declared with its name", files: { "src/backend/notes/di.ts": "export default function define() {}\n" }, expected: [] },
   { rule: "di-defines-entries", branch: "several exports", files: { "src/backend/notes/di.ts": "export const repository = 1;\nexport default () => {};\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts exports 2 names (repository, default), but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+      ["src/backend/notes/di.ts", 1, "di.ts exports 2 names (repository, default), but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
   { rule: "di-defines-entries", branch: "two default exports", files: { "src/backend/notes/di.ts": "export default () => {};\nexport default () => {};\n" }, expected: [
-      ["src/backend/notes/di.ts", 2, "di.ts exports 2 names (default, default), but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+      ["src/backend/notes/di.ts", 2, "di.ts exports 2 names (default, default), but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
   { rule: "di-defines-entries", branch: "an export that is no function", files: { "src/backend/notes/di.ts": "export default [];\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+      ["src/backend/notes/di.ts", 1, "di.ts exports no function, but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
   { rule: "di-defines-entries", branch: "a function that the file exports by its name", files: { "src/backend/notes/di.ts": "const define = () => {};\nexport default define;\n" }, expected: [
-      ["src/backend/notes/di.ts", 2, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+      ["src/backend/notes/di.ts", 2, "di.ts exports no function, but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
   { rule: "di-defines-entries", branch: "no export", files: { "src/backend/notes/di.ts": "const entries = [];\n" }, expected: [
-      ["src/backend/notes/di.ts", undefined, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+      ["src/backend/notes/di.ts", undefined, "di.ts exports no function, but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-defines-entries", branch: "a di.ts of the frontend, which holds bindings", files: { "src/frontend/notes/di.ts": "export default [];\n" }, expected: [] },
+  { rule: "di-defines-entries", branch: "a di.ts of the frontend that exports a list", files: { "src/frontend/notes/di.ts": "export default [];\n" }, expected: [
+      ["src/frontend/notes/di.ts", 1, "di.ts exports no function, but a di.ts has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
+    ] },
   { rule: "di-defines-own-keys", branch: "a key of the kernel", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` }, expected: [
       ["src/backend/notes/di.ts", 5, "The di.ts of notes defines ReportError, a key of the kernel, but the di.ts of a context defines only the keys of its context: one container serves the whole backend, so this entry would hold for every context. Define ReportError in src/backend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages."]
     ] },
@@ -1140,28 +1147,14 @@ export class AddNoteHttpController extends Controller {
   { rule: "di-defines-own-keys", branch: "a call without a key, which TypeScript refuses", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\n\nexport default (container: Container) => {\n  container.setValue();\n};\n' }, expected: [] },
   { rule: "di-defines-own-keys", branch: "another method of the container", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.get(ReportError);\n};\n` }, expected: [] },
   { rule: "di-defines-own-keys", branch: "the di.ts of shared, which defines the keys of the kernel", files: { "src/backend/shared/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` }, expected: [] },
-  { rule: "di-defines-own-keys", branch: "a di.ts of the frontend", files: { "src/frontend/notes/di.ts": `${REPORT_ERROR}\nexport default [container.setValue(ReportError, 1)];\n` }, expected: [] },
-  { rule: "di-holds-bindings", branch: "an item that builds an adapter", files: { "src/frontend/notes/di.ts": "export default [new HttpNotesGateway()];\n" }, expected: [
-      ["src/frontend/notes/di.ts", 1, "The item `new HttpNotesGateway()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NotesGateway).to(HttpNotesGateway)`."]
+  { rule: "di-defines-own-keys", branch: "a key of the kernel in a di.ts of the frontend", files: { "src/frontend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\nimport { Fetcher } from "@ingenioz-it/caits/di/Fetcher";\n\nexport default (container: Container) => {\n  container.setValue(Fetcher, fetch);\n};\n' }, expected: [
+      ["src/frontend/notes/di.ts", 5, "The di.ts of notes defines Fetcher, a key of the kernel, but the di.ts of a context defines only the keys of its context: one container serves the whole page, so this entry would hold for every context of the page. Define Fetcher in src/frontend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages."]
     ] },
-  { rule: "di-holds-bindings", branch: "a binding without its adapter", files: { "src/frontend/notes/di.ts": "export default [\n  bind(NotesGateway)\n];\n" }, expected: [
-      ["src/frontend/notes/di.ts", 2, "The item `bind(NotesGateway)` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NotesGateway).to(Adapter)`."]
+  { rule: "di-defines-own-keys", branch: "a key that the di.ts of the frontend does not import", files: { "src/frontend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\n\nexport default (container: Container) => {\n  for (const key of keys) container.setValue(key, 1);\n};\n' }, expected: [
+      ["src/frontend/notes/di.ts", 4, "setValue takes the key `key`, which is not a name that di.ts imports, so nothing says whose key it is. Give setValue the key by the name that di.ts imports it under: a port or a class of src/frontend/notes."]
     ] },
-  { rule: "di-holds-bindings", branch: "an item that is no binding", files: { "src/frontend/notes/di.ts": "export default [makeGateway()];\n" }, expected: [
-      ["src/frontend/notes/di.ts", 1, "The item `makeGateway()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(Port).to(Adapter)`."]
-    ] },
-  { rule: "di-holds-bindings", branch: "several exports", files: { "src/frontend/notes/di.ts": "export const gateway = 1;\nexport default [];\n" }, expected: [
-      ["src/frontend/notes/di.ts", 1, "di.ts exports 2 names (gateway, default), but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
-    ] },
-  { rule: "di-holds-bindings", branch: "an export that is no list", files: { "src/frontend/notes/di.ts": "export default {};\n" }, expected: [
-      ["src/frontend/notes/di.ts", 1, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
-    ] },
-  { rule: "di-holds-bindings", branch: "no export", files: { "src/frontend/notes/di.ts": "const bindings = [];\n" }, expected: [
-      ["src/frontend/notes/di.ts", undefined, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
-    ] },
-  { rule: "di-holds-bindings", branch: "a di.ts of the backend, which defines entries", files: { "src/backend/notes/di.ts": "export default () => {};\n" }, expected: [] },
   { rule: "di-read-by-kernel", branch: "a handler that imports the di.ts", files: { [handler]: 'import "#context/di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports src/backend/notes/di.js, the di.ts of notes, but only the kernel reads a di.ts. Depend on the port that it needs instead, and the kernel gives it the adapter that di.ts binds."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports src/backend/notes/di.js, the di.ts of notes, but only the kernel reads a di.ts. Depend on the port that it needs instead: the kernel gives it the adapter that di.ts defines."]
     ] },
 
   { rule: "sides-hold-contexts", branch: "a context map of the whole backend", files: { "src/backend/context-map.ts": "export default [];\n" }, expected: [
@@ -1185,12 +1178,8 @@ export class AddNoteHttpController extends Controller {
   { rule: "context-content", branch: "a file in no folder of a backend context", files: { "src/backend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
-  { rule: "context-content", branch: "a test.di.ts in the backend", files: { "src/backend/notes/test.di.ts": "export default [];\n" }, expected: [
-      ["src/backend/notes/test.di.ts", undefined, "test.di.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
-    ] },
-  { rule: "context-content", branch: "the test.di.ts of a frontend context", files: { "src/frontend/notes/test.di.ts": "export default [];\n" }, expected: [] },
   { rule: "context-content", branch: "a file in no folder of a frontend context", files: { "src/frontend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+      ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
   { rule: "context-content", branch: "an event in application/", files: { "src/frontend/notes/application/event/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' }, expected: [
       ["src/frontend/notes/application/event/NotesLoaded.ts", undefined, "application/event/NotesLoaded.ts is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to src/frontend/notes/event/NotesLoaded.ts."]
@@ -1288,7 +1277,7 @@ export class AddNoteHttpController extends Controller {
       "src/frontend/alerts/infra/alerts-gateway/http-alerts-gateway.ts": "export class HttpAlertsGateway implements AlertsGateway { list() {} }\n"
     },
     expected: [
-      ["src/frontend/alerts", undefined, "src/frontend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/frontend/alerts/di.ts with its bindings: `export default [bind(AlertsGateway).to(HttpAlertsGateway)]`."]
+      ["src/frontend/alerts", undefined, "src/frontend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/frontend/alerts/di.ts with its entries: `export default (container: Container) => { container.setAlias(AlertsGateway, HttpAlertsGateway); }`."]
     ]
   },
   { rule: "shared-components-are-tags", branch: "a component without index.marko, with one template", files: { "src/frontend/shared/presentation/component/chip/Chip.marko": "<span>Chip</span>\n" }, expected: [
@@ -1393,16 +1382,16 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/helpers.ts", 1, "The application layer must not import the presentation layer (src/backend/notes/command/add-note/add-note.http.controller.js): the controller sends the use case its DTO, not the other way. Move what it needs into src/backend/notes/domain/."]
     ] },
   { rule: "application-imports-no-infra", branch: "an adapter in the folder of its port", files: { [handler]: 'import "#context/infra/note-repository/in-memory-note-repository.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js). Depend on its port, NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts), instead, and bind the adapter in src/backend/notes/di.ts."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js). Depend on its port, NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts), instead, and give the port its adapter in src/backend/notes/di.ts."]
     ] },
   { rule: "application-imports-no-infra", branch: "a file of the infra out of the folders of the ports", files: { [handler]: 'import "#context/infra/helpers.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer must not import the infra layer (src/backend/notes/infra/helpers.js). Depend on its port in domain/port/ instead, and bind the adapter in src/backend/notes/di.ts."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer must not import the infra layer (src/backend/notes/infra/helpers.js). Depend on its port in domain/port/ instead, and give the port its adapter in src/backend/notes/di.ts."]
     ] },
   { rule: "presentation-imports-no-infra", branch: "a controller", files: { [controller]: `import "#context/infra/note-repository/in-memory-note-repository.js";\n${project[controller]}` }, expected: [
-      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "The presentation layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js): a controller sends a DTO to its use case, and the handler uses the port. Send the DTO of add-note, and let src/backend/notes/command/add-note/add-note.handler.ts depend on NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts); src/backend/notes/di.ts binds the adapter."]
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "The presentation layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js): a controller sends a DTO to its use case, and the handler uses the port. Send the DTO of add-note, and let src/backend/notes/command/add-note/add-note.handler.ts depend on NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts); src/backend/notes/di.ts gives the port its adapter."]
     ] },
   { rule: "presentation-imports-no-infra", branch: "a file of the presentation out of a use case", files: { "src/backend/notes/presentation/helpers.ts": 'import "#context/infra/note-repository/in-memory-note-repository.js";\n\nexport const trim = (text: string) => text.trim();\n' }, expected: [
-      ["src/backend/notes/presentation/helpers.ts", 1, "The presentation layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js): a controller sends a DTO to its use case, and the handler uses the port. Send the DTO of its use case, and let the handler depend on NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts); src/backend/notes/di.ts binds the adapter."]
+      ["src/backend/notes/presentation/helpers.ts", 1, "The presentation layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js): a controller sends a DTO to its use case, and the handler uses the port. Send the DTO of its use case, and let the handler depend on NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts); src/backend/notes/di.ts gives the port its adapter."]
     ] },
   {
     rule: "presentation-imports-no-infra", branch: "a view",
@@ -1421,10 +1410,10 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "infra-imports-no-application", branch: "an adapter of the frontend, which may", files: { [frontendAdapter]: `import "#context/event/NotesRequested.js";\n${project[frontendAdapter]}` }, expected: [] },
   { rule: "di-imports-no-application", branch: "a handler", files: { "src/backend/notes/di.ts": `import "./command/add-note/add-note.handler.js";\n${project["src/backend/notes/di.ts"]}` }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts must not import the application layer (src/backend/notes/command/add-note/add-note.handler.js): it binds the ports of the domain to the adapters of the infra. Remove the import: the kernel finds the handlers and the DTOs in command/ and query/ by itself."]
+      ["src/backend/notes/di.ts", 1, "di.ts must not import the application layer (src/backend/notes/command/add-note/add-note.handler.js): it gives the ports of the domain their adapters of the infra. Remove the import: the kernel finds the handlers and the DTOs in command/ and query/ by itself."]
     ] },
   { rule: "di-imports-no-presentation", branch: "a controller", files: { "src/backend/notes/di.ts": `import "./command/add-note/add-note.http.controller.js";\n${project["src/backend/notes/di.ts"]}` }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts must not import the presentation layer (src/backend/notes/command/add-note/add-note.http.controller.js): it binds the ports of the domain to the adapters of the infra. Remove the import: the kernel finds the controllers in command/ and query/ by itself, and the routes place the views."]
+      ["src/backend/notes/di.ts", 1, "di.ts must not import the presentation layer (src/backend/notes/command/add-note/add-note.http.controller.js): it gives the ports of the domain their adapters of the infra. Remove the import: the kernel finds the controllers in command/ and query/ by itself, and the routes place the views."]
     ] },
   { rule: "context-map-read-by-kernel", branch: "a view", files: { "src/frontend/notes/presentation/view/notes-count/NotesCount.marko": 'import "#context/context-map.js";\n\n<p>Notes</p>\n' }, expected: [
       ["src/frontend/notes/presentation/view/notes-count/NotesCount.marko", 1, "The presentation imports src/frontend/notes/context-map.js, the context map of notes, but only the kernel reads a context map. Remove the import, publish an event of notes, and let the context map share it."]
@@ -1501,9 +1490,6 @@ export class AddNoteHttpController extends Controller {
       ["src/routes/_frontend/+page.marko", 1, "This route takes the frontend of notes, but a route only places views. Move the code into a view of src/frontend/notes/presentation/view/, which takes its frontend with frontendOf, and place the view in the page."]
     ] },
 
-  { rule: "production-imports-no-test-environment", branch: "a handler", files: { [handler]: 'import "#context/test.di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports src/backend/notes/test.di.js, the test environment of notes, but test.di.ts replaces dependencies in the tests only. Remove the import, and bind what the production code needs in src/backend/notes/di.ts."]
-    ] },
   { rule: "production-imports-no-test-support", branch: "an adapter", files: { [backendAdapter]: `import "@ingenioz-it/caits/testing/backend/infra";\n${project[backendAdapter]}` }, expected: [
       ["src/backend/notes/infra/note-repository/in-memory-note-repository.ts", 1, "This file imports @ingenioz-it/caits/testing/backend/infra, the test support of the kernel, but the production code never uses the tools of the tests. Move the code that needs it into a test."]
     ] },
@@ -1783,10 +1769,9 @@ describe("the use cases", () => {
       .toEqual([["application-imports-no-presentation", handler]]);
   });
 
-  test("the test environment and the context map are what they are, imported without the extension of their file too", () => {
+  test("the context map is what it is, imported without the extension of its file too", () => {
     const di = "src/backend/notes/di.ts";
-    expect(violationsWith({ [di]: `import "./test.di";\nimport "./context-map";\n${project[di]}` }))
-      .toEqual([["production-imports-no-test-environment", di], ["context-map-read-by-kernel", di]]);
+    expect(violationsWith({ [di]: `import "./context-map";\n${project[di]}` })).toEqual([["context-map-read-by-kernel", di]]);
   });
 
   test("a use case imports nothing from a use case of the context shared either", () => {
@@ -2059,7 +2044,7 @@ describe("the lines of the context maps", () => {
   test("a context may hear the event of shared that it shares: only a cycle is refused, in one map or across several", () => {
     const alertsMap = "src/frontend/alerts/context-map.ts";
     const files = {
-      "src/frontend/alerts/di.ts": "export default [];\n",
+      "src/frontend/alerts/di.ts": "export default () => {};\n",
       "src/frontend/alerts/event/AlertShown.ts": 'export class AlertShown {\n  readonly type = "alerts.shown" as const;\n}\n',
       "src/frontend/shared/event/ThemeAsked.ts": 'export class ThemeAsked {\n  readonly type = "shared.theme-asked" as const;\n}\n',
       [alertsMap]: `import { share, when } from "@ingenioz-it/caits/messaging/FrontendContextMap";
@@ -2174,7 +2159,7 @@ describe("the files out of the sides", () => {
 
 describe("the globs", () => {
   const view = "src/frontend/notes/presentation/view/notes-block/stores.ts";
-  const alerts = { "src/frontend/alerts/di.ts": "export default [];\n", "src/frontend/alerts/presentation/store/alertsStore.ts": "export default {};\n" };
+  const alerts = { "src/frontend/alerts/di.ts": "export default () => {};\n", "src/frontend/alerts/presentation/store/alertsStore.ts": "export default {};\n" };
 
   test("a view that loads the stores of every context with import.meta.glob imports those of the other contexts: it breaks contexts-isolated", () => {
     expect(violationsWith({ ...alerts, [view]: 'export const stores = import.meta.glob("/src/frontend/*/presentation/store/*.ts");\n' }))
