@@ -2,9 +2,8 @@
 // types in node_modules, where a project installs the kernel.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize } from "node:path";
+import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 /** @import { ChildProcess } from "node:child_process" */
 
@@ -12,11 +11,11 @@ import { basename, dirname, isAbsolute, join, normalize } from "node:path";
  * The server of the app that a worker of the end-to-end tests runs.
  * @typedef {object} EndToEndServer
  * @property {string} url Where the pages and the requests of the tests reach it.
- * @property {(files?: Readonly<Record<string, string>>) => Promise<string>} reboot Boots its backend again, empty, on a new data folder in
- *   tmp, with these files: their paths, in the folder, and their texts. Gives the folder. The folder of the test before goes, as its backend
- *   stopped. A boot that fails throws, with what the server printed, and its folder goes: no data folder stays in tmp.
+ * @property {() => Promise<void>} reboot Boots its backend again, in the environment of the server: the new backend builds each of its
+ *   dependencies again, as a data folder that its di.<environment>.ts gives with a factory. A boot that fails throws, with what the server
+ *   printed.
  * @property {() => string} output What the server printed since the last reboot: what a test that fails shows.
- * @property {() => Promise<void>} stop Closes the IPC channel: the server closes, as on SIGTERM, and ends. Then the last data folder goes.
+ * @property {() => Promise<void>} stop Closes the IPC channel: the server closes, as on SIGTERM, and ends.
  */
 
 /**
@@ -49,17 +48,6 @@ function answerOf(child, isIt) {
 }
 
 /**
- * A path of a file of a test, in its data folder: never out of it.
- * @param {string} folder
- * @param {string} path
- */
-function pathIn(folder, path) {
-  const inside = normalize(path);
-  if (isAbsolute(inside) || inside.split(/[/\\]/)[0] === "..") throw new Error(`The file ${path} of the test is out of its data folder: give a path in it, as profiles/qwen.yaml.`);
-  return join(folder, inside);
-}
-
-/**
  * Starts the production build of the app, as `npm start` does, but with an IPC channel: the server listens on a free port, which it
  * chooses as it listens and tells. Two servers never get the same port: a port that a test would choose before the server listens could
  * be taken meanwhile, by any connection of the computer. The server runs with the environment of the tests and the variables given, and
@@ -72,9 +60,7 @@ export async function startEndToEndServer({ root, env = {}, outDir = process.env
   if (!existsSync(entry)) {
     throw new Error(`${join(outDir, "index.mjs")} is missing: the end-to-end tests run on the production build. Run them with \`npm run test:e2e\`, which builds the app first, or run \`npm run build\` first.`);
   }
-  const newFolder = () => mkdtemp(join(tmpdir(), `${basename(root)}-e2e-`));
-  let folder = await newFolder();
-  const child = spawn(process.execPath, [entry], { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, ...env, PORT: "0", DATA_DIR: folder } });
+  const child = spawn(process.execPath, [entry], { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, ...env, PORT: "0" } });
   let printed = "";
   const print = (/** @type {Buffer} */ chunk) => { printed += chunk.toString(); };
   child.stdout?.on("data", print);
@@ -88,43 +74,23 @@ export async function startEndToEndServer({ root, env = {}, outDir = process.env
    */
   const ended = doing => exited.then(code => { throw new Error(`The server of the app ended ${doing}, with ${String(code)}:\n${printed}`); });
 
-  /**
-   * Removes the folder of a step that failed, which the step made, then throws its error: no folder of the tests stays in tmp.
-   * @param {string} failed
-   * @returns {(error: unknown) => Promise<never>}
-   */
-  const removing = failed => async error => {
-    await rm(failed, { recursive: true });
-    throw error;
-  };
-
-  const { port } = await Promise.race([answerOf(child, message => typeof message.port === "number"), ended("as it started")]).catch(removing(folder));
+  const { port } = await Promise.race([answerOf(child, message => typeof message.port === "number"), ended("as it started")]);
   return {
     url: `http://127.0.0.1:${String(port)}`,
-    reboot: async (files = {}) => {
-      const next = await newFolder();
-      await (async () => {
-        for (const [path, text] of Object.entries(files)) {
-          const file = pathIn(next, path);
-          await mkdir(dirname(file), { recursive: true });
-          await writeFile(file, text);
-        }
-        printed = "";
-        const answering = answerOf(child, message => "rebooted" in message || "failed" in message);
-        child.send({ dataDirectory: next });
-        const answer = await Promise.race([answering, ended("as its backend booted again")]);
-        if ("failed" in answer) throw new Error(`The backend of the app did not boot: ${String(answer.failed)}\n${printed}`);
-      })().catch(removing(next));
-      // The backend of the test before stopped: nothing writes in its folder any more.
-      await rm(folder, { recursive: true, force: true });
-      folder = next;
-      return next;
+    reboot: async () => {
+      printed = "";
+      const answering = answerOf(child, message => "rebooted" in message || "failed" in message);
+      child.send("reboot");
+      const answer = await Promise.race([answering, ended("as its backend booted again")]);
+      // The answer comes on the IPC channel, and what the server printed before it on its pipes: Node reads them in any order. One more
+      // turn of the event loop reads the pipes that were ready with the answer.
+      await nextTurn();
+      if ("failed" in answer) throw new Error(`The backend of the app did not boot: ${String(answer.failed)}\n${printed}`);
     },
     output: () => printed,
     stop: async () => {
       if (child.connected) child.disconnect();
       await exited;
-      await rm(folder, { recursive: true, force: true });
     }
   };
 }

@@ -2,11 +2,29 @@ import { describe, expect, test, vi } from "vitest";
 import { GreetCommand, GreetOutput } from "../../../test/project/backend/greetings/command/greet/greet.dto.js";
 import { GreetTimerController } from "../../../test/project/backend/greetings/command/greet/greet.timer.controller.js";
 import { Greeted } from "../../../test/project/backend/greetings/domain/event/Greeted.js";
+import { Greeter } from "../../../test/project/backend/greetings/domain/port/greeter/Greeter.js";
 import { backend } from "../../di/backend.js";
 import type { DomainEvent } from "../../DomainEvent.js";
 import { ContextEvents } from "../../messaging/ContextEvents.js";
 import { RequestEvents } from "../../messaging/RequestEvents.js";
 import { startPresentationApplication } from "./presentationApplication.js";
+
+const { Place } = await vi.hoisted(async () => {
+  const { Token } = await import("../../Token.js");
+  return { Place: new Token<string>() };
+});
+
+// The sample project has no test.di.ts: here, greetings and shared have one each, as a project does.
+vi.mock("virtual:kernel/backend-test", async () => {
+  const { bind } = await import("../../di/Container.js");
+  const { Greeter: GreeterPort } = await import("../../../test/project/backend/greetings/domain/port/greeter/Greeter.js");
+  return {
+    bindings: {
+      "/test/project/backend/greetings/test.di.ts": [bind(GreeterPort).toValue({ greet: (name: string) => `Hi ${name}, from the test.di.ts` })],
+      "/test/project/backend/shared/test.di.ts": [bind(Place).toValue("the test.di.ts of shared")]
+    }
+  };
+});
 
 // The router that @marko/run writes from the routes of an app gives its runtime to globalThis. The sample project has no routes: here,
 // GET /greet gives its request to the controller of greet, as the route of an app does; no route answers another request.
@@ -21,6 +39,12 @@ vi.mock("virtual:marko-run/__marko-run__router.js", async () => {
 const greet = (name: string) => new Request(`http://localhost/greet?name=${name}`);
 
 describe("the application of the presentation tests", () => {
+  test("builds each context, and shared, with its test.di.ts over its di.ts: what a handler needs reaches nothing out of the process", () => {
+    startPresentationApplication();
+
+    expect([backend().get(Greeter).greet("Ada"), backend().get(Place)]).toEqual(["Hi Ada, from the test.di.ts", "the test.di.ts of shared"]);
+  });
+
   test("answers a request with its route and its controller, over a message bus that answers what the test says", async () => {
     const app = startPresentationApplication();
     app.messageBus.expect(new GreetCommand("Ada"));

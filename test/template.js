@@ -22,12 +22,12 @@ const projects = [{ name: "empty", options: [] }, { name: "example", options: ["
 const CHECKS = ["typecheck", "lint:code", "lint:architecture", "test:coverage", "test:mutation", "test:e2e"];
 
 /**
- * The ports of the projects, which their .env file gives: the test runs also while the developer runs a server of their own. The servers
- * of the end-to-end tests take any free port. The commands run without the ports of the environment, which would win over the file: an
- * empty variable counts as none.
+ * The ports of the projects, which their file .infra/dev.env gives: the test runs also while the developer runs a server of their own.
+ * The servers of the end-to-end tests take any free port. The commands run without the ports and the environment of the shell, which
+ * would win over the files: an empty variable counts as none.
  */
 const PORTS = { PORT: "4321", HMR_PORT: "24679" };
-const WITHOUT_PORTS = { PORT: "", HMR_PORT: "" };
+const WITHOUT_PORTS = { PORT: "", HMR_PORT: "", ENVIRONMENT: "" };
 
 /** A line that warns, of npm, Vite, Vitest, Stryker, Node or CAITS, or one where npm reports vulnerabilities of the packages. */
 const WARNING = /\bwarn|deprecat|sourcemap for|[1-9]\d* (\w+ severity )?vulnerabilit/i;
@@ -60,7 +60,7 @@ function run(command, args, cwd) {
 /**
  * `npm run dev` keeps its pages after a build, which empties dist/, and after a change of the Vite configuration, which restarts Vite.
  * While the configuration has an error, the server keeps the configuration that it has.
- * The server uses the ports of the .env file of the project.
+ * The server uses the ports of the file .infra/dev.env of the project.
  * @param {string} app
  */
 async function checkDevServer(app) {
@@ -124,10 +124,10 @@ try {
   for (const { name, options } of projects) {
     const app = join(folder, name);
     run("node", [join(caits, "bin/caits.js"), "init", app, "--caits", `file:${tarball}`, ...options], folder);
-    // The .env of the project: its .env.example, with the ports of the test; its other settings keep their defaults.
-    const example = readFileSync(join(app, ".env.example"), "utf8");
+    // The file of variables of dev in the project, with the ports of the test; its other settings keep their defaults.
+    const dev = join(app, ".infra/dev.env");
     const ports = new RegExp(`^(${Object.keys(PORTS).join("|")})=.*$`, "gm");
-    writeFileSync(join(app, ".env"), example.replace(ports, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
+    writeFileSync(dev, readFileSync(dev, "utf8").replace(ports, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
     for (const check of CHECKS) run("npm", ["run", check], app);
     run("npm", ["run", "check"], app);
     await checkDevServer(app);

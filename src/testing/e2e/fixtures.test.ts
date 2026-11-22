@@ -5,13 +5,13 @@ import { endToEndFixtures } from "./fixtures.js";
 /** A fixture of Playwright as the runner reads it: its function, or its value, and its options. */
 type Fixture = readonly [(...args: never[]) => Promise<void>, object];
 
-/** A server of a worker that records what the fixtures ask of it: the files of each reboot, and its stop. */
+/** A server of a worker that records what the fixtures ask of it: each reboot, and its stop. */
 function fakeServer(steps: string[]): EndToEndServer {
   return {
     url: "http://127.0.0.1:4321",
-    reboot: files => {
-      steps.push(`reboot ${JSON.stringify(files)}`);
-      return Promise.resolve("/tmp/app-e2e-1");
+    reboot: () => {
+      steps.push("reboot");
+      return Promise.resolve();
     },
     output: () => "the server printed this",
     stop: () => {
@@ -27,11 +27,8 @@ const fixturesOf = (server: EndToEndServer, started: unknown[] = []): Record<str
 });
 
 describe("the fixtures of the end-to-end tests", () => {
-  test("serverEnv is an option of the worker, files an option of each test: a project and a test file give them, empty by default", () => {
-    const fixtures = fixturesOf(fakeServer([]));
-
-    expect(fixtures.serverEnv).toEqual([{}, { scope: "worker", option: true }]);
-    expect(fixtures.files).toEqual([{}, { option: true }]);
+  test("serverEnv is an option of the worker: a project gives it, empty by default", () => {
+    expect(fixturesOf(fakeServer([])).serverEnv).toEqual([{}, { scope: "worker", option: true }]);
   });
 
   test("each worker starts a server of its own with the variables of serverEnv, gives it to its tests, then stops it", async () => {
@@ -48,24 +45,24 @@ describe("the fixtures of the end-to-end tests", () => {
     expect([started, steps, options]).toEqual([[{ FAKE: "nvidia-smi" }], ["tests", "stop"], { scope: "worker" }]);
   });
 
-  test("before each test, even one that loads no page, the backend boots again with the files of the test: the test gets its data folder", async () => {
+  test("before each test, even one that loads no page, the backend boots again", async () => {
     const steps: string[] = [];
-    const [run, options] = fixturesOf(fakeServer(steps)).dataDirectory as Fixture;
+    const [run, options] = fixturesOf(fakeServer(steps)).backend as Fixture;
     const attached: unknown[] = [];
 
-    await (run as DataDirectory)({ server: fakeServer(steps), files: { "notes.json": "[]" } }, folder => {
-      steps.push(`test in ${folder}`);
+    await (run as Backend)({ server: fakeServer(steps) }, () => {
+      steps.push("test");
       return Promise.resolve();
     }, { status: "passed", expectedStatus: "passed", attach: (...attachment: unknown[]) => { attached.push(attachment); return Promise.resolve(); } });
 
-    expect([steps, attached, options]).toEqual([['reboot {"notes.json":"[]"}', "test in /tmp/app-e2e-1"], [], { auto: true }]);
+    expect([steps, attached, options]).toEqual([["reboot", "test"], [], { auto: true }]);
   });
 
   test("a test that fails, but not as it expects to, gets what the server printed during it in its report", async () => {
-    const [run] = fixturesOf(fakeServer([])).dataDirectory as Fixture;
+    const [run] = fixturesOf(fakeServer([])).backend as Fixture;
     const attachedTo = async (status: string, expectedStatus: string) => {
       const attached: unknown[] = [];
-      await (run as DataDirectory)({ server: fakeServer([]), files: {} }, () => Promise.resolve(), { status, expectedStatus, attach: (...attachment: unknown[]) => { attached.push(attachment); return Promise.resolve(); } });
+      await (run as Backend)({ server: fakeServer([]) }, () => Promise.resolve(), { status, expectedStatus, attach: (...attachment: unknown[]) => { attached.push(attachment); return Promise.resolve(); } });
       return attached;
     };
 
@@ -78,7 +75,7 @@ describe("the fixtures of the end-to-end tests", () => {
     const baseURL = fixturesOf(server).baseURL as (fixtures: object, use: (url: string) => Promise<void>) => Promise<void>;
     let reached = "";
 
-    await baseURL({ server, dataDirectory: "/tmp/app-e2e-1" }, url => {
+    await baseURL({ server, backend: undefined }, url => {
       reached = url;
       return Promise.resolve();
     });
@@ -87,9 +84,9 @@ describe("the fixtures of the end-to-end tests", () => {
   });
 });
 
-/** The fixture of the data folder: its server and the files of the test, the test that uses the folder, and what Playwright says of it. */
-type DataDirectory = (
-  fixtures: { server: EndToEndServer; files: Record<string, string> },
-  use: (folder: string) => Promise<void>,
+/** The fixture of the backend of a test: its server, the test, and what Playwright says of it. */
+type Backend = (
+  fixtures: { server: EndToEndServer },
+  use: () => Promise<void>,
   testInfo: { status: string; expectedStatus: string; attach: (...attachment: unknown[]) => Promise<void> }
 ) => Promise<void>;

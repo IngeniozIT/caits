@@ -7,8 +7,9 @@
 // failed to load is killed: its code throws as soon as a test imports it, every time, as a failed test does, where Stryker counts an
 // error outside the tests. The run fails when a mutant is not judged (`caits mutation-summary`). Without code to mutate, as in a new
 // project, Stryker does not run.
-// MUTATION_CONCURRENCY, in the environment or the .env file of the project, gives how many processes test the mutants at once: a number,
-// or a share of the cores of the processor. Without it, Stryker takes that of the configuration: half of the cores.
+// MUTATION_CONCURRENCY, in the environment or the file of variables of the command (--env, else .env), gives how many processes test the
+// mutants at once: a number, or a share of the cores of the processor. Without it, Stryker takes that of the configuration: half of the
+// cores.
 // Stryker keeps the results of a run (incremental mode), and tests again only the mutants whose code or tests changed. It sees no change
 // of the dependencies or of the configuration: when package.json, package-lock.json, tsconfig.json, a *.config.* file, a file of quality/
 // or the version of Node changes, every mutant runs again. --force runs them all. A mutant that survived, that no test ran, or that was
@@ -19,7 +20,6 @@ import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { concurrencyOf } from "../src/server/concurrency.js";
 import { REPORT, run as summary } from "./mutation-summary.mjs";
 
 /** The configuration of Stryker in a project: it imports the defaults of CAITS (quality/caits/stryker.mjs). */
@@ -73,7 +73,7 @@ export async function run(args, config = STRYKER_CONFIG) {
   const temporary = mkdtempSync(join(tmpdir(), `caits-mutation-${process.pid}-`));
   try {
     // The number of MUTATION_CONCURRENCY comes before the options of the command: a --concurrency there wins over it.
-    const concurrency = concurrencyOf(process.cwd());
+    const concurrency = process.env.MUTATION_CONCURRENCY || undefined;
     const kept = incremental === true ? keptResults(incrementalFile) : undefined;
     if (kept !== undefined && !kept.stale && existsSync(incrementalFile)) forgetUnkilled(incrementalFile);
     const options = [...(concurrency === undefined ? [] : ["--concurrency", concurrency]), ...(kept?.stale ? ["--force"] : []), ...args];

@@ -12,16 +12,8 @@ export type EndToEndOptions = {
   serverEnv: Readonly<Record<string, string>>;
 };
 
-/** What each end-to-end test gets, besides what Playwright gives. */
-export type EndToEndTestFixtures = {
-  /** The files of the data folder of the test, by their paths in it, before its backend boots: `test.use({ files: { "notes.json": "[]" } })`. */
-  files: Readonly<Record<string, string>>;
-  /** The data folder of the test, in tmp: what the backend of the test keeps, and where the test may write as it runs. */
-  dataDirectory: string;
-};
-
 /**
  * The `test` of the end-to-end tests: each worker of Playwright starts a server of the app of its own, and before each test, its backend
- * boots again, empty, on a new data folder in tmp, with the files of the test.
+ * boots again.
  */
-export declare const test: TestType<PlaywrightTestArgs & PlaywrightTestOptions & EndToEndTestFixtures, PlaywrightWorkerArgs & PlaywrightWorkerOptions & EndToEndOptions>;
+export declare const test: TestType<PlaywrightTestArgs & PlaywrightTestOptions, PlaywrightWorkerArgs & PlaywrightWorkerOptions & EndToEndOptions>;

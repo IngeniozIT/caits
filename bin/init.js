@@ -61,7 +61,10 @@ export const SOURCE = `^${VERSION}`;
 const PROJECT_FILES = fileURLToPath(new URL("../template/project/", import.meta.url));
 const EMPTY = fileURLToPath(new URL("../template/empty/", import.meta.url));
 /** The files of the template that the project names otherwise. */
-const NAMES = new Map([["gitignore", ".gitignore"], ["nvmrc", ".nvmrc"], ["env.example", ".env.example"], ["AGENTS", "AGENTS.md"]]);
+const NAMES = new Map([
+  ["gitignore", ".gitignore"], ["nvmrc", ".nvmrc"], ["AGENTS", "AGENTS.md"],
+  ["infra/env.example", ".infra/.env.example"], ["infra/dev.env", ".infra/dev.env"], ["infra/prod.env", ".infra/prod.env"], ["infra/e2e.env", ".infra/e2e.env"]
+]);
 
 /**
  * The example, a small app that shows each layer, is not in the package of CAITS: `init --example` gets it from its repository, at the
@@ -93,9 +96,9 @@ const PACKAGE = {
     node: "^22.18.0 || ^24.0.0 || >=26.0.0"
   },
   scripts: {
-    dev: "caits dev",
+    dev: "caits dev --env .infra/dev.env",
     build: "marko-run build --config quality/vite.config.ts",
-    start: "node dist/index.mjs",
+    start: "node dist/index.mjs --env .infra/prod.env",
     typecheck: "npm run build && mtc",
     lint: "npm run lint:code && npm run lint:architecture",
     "lint:code": "eslint --config quality/eslint.config.js .",
@@ -103,9 +106,9 @@ const PACKAGE = {
     test: "vitest run --config quality/vite.config.ts",
     // A script per kind of test, test:back:domain to test:quality, which runs its project of Vitest (src/testKinds.js).
     ...testScripts("quality/vite.config.ts"),
-    "test:e2e": "caits e2e",
+    "test:e2e": "caits e2e --env .infra/e2e.env",
     "test:coverage": "vitest run --config quality/vite.config.ts --coverage --reporter=default --reporter=@ingenioz-it/caits/quality/test-docs/vitest-reporter",
-    "test:mutation": "caits mutation",
+    "test:mutation": "caits mutation --env .infra/dev.env",
     tdd: "vitest --config quality/vite.config.ts",
     check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
   },
@@ -132,6 +135,10 @@ const PACKAGE = {
  * @type {{ [name: string]: string[] }}
  */
 const FORMER_SCRIPTS = {
+  dev: ["caits dev"],
+  start: ["node dist/index.mjs"],
+  "test:e2e": ["caits e2e"],
+  "test:mutation": ["caits mutation"],
   check: ["caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"],
   "test:unit": ["vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'"],
   "test:contracts": ["vitest run --config quality/vite.config.ts /infra/"],

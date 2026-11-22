@@ -11,7 +11,6 @@ import { TimerController } from "../messaging/TimerController.js";
 import { Token } from "../Token.js";
 import { bind } from "./Container.js";
 import { createBackend, type Schedule } from "./createBackend.js";
-import { DataDirectory } from "./DataDirectory.js";
 import type { BackendModules } from "./discover.js";
 import type { RequestContext } from "./RequestContext.js";
 import type { Request } from "../messaging/Request.js";
@@ -237,25 +236,6 @@ class FetchController extends Controller<Fetch, string> {
   protected toDto(request: Request): Fetch { return new Fetch(new URL(request.url).pathname.slice(1)); }
   protected toResponse(output: string): Response { return new Response(output); }
 }
-// Two contexts that keep files: one binds its own folder, the other reads the folder that shared binds.
-class Where {}
-class Elsewhere {}
-class WhereHandler {
-  constructor(private directory: DataDirectory) {}
-  execute(_input: Where): string { return this.directory; }
-}
-class ElsewhereHandler {
-  constructor(private directory: DataDirectory) {}
-  execute(_input: Elsewhere): string { return this.directory; }
-}
-const keepingFiles = (): BackendModules => ({
-  shared: [bind(DataDirectory).toValue("shared-folder")],
-  contexts: {
-    notes: { bindings: [bind(DataDirectory).toValue("notes-folder")], useCases: [{ input: Where, handler: WhereHandler }], controllers: [], map: [] },
-    files: { bindings: [], useCases: [{ input: Elsewhere, handler: ElsewhereHandler }], controllers: [], map: [] }
-  }
-});
-
 const fetching = (handler: BackendModules["contexts"][string]["useCases"][number]["handler"] = FetchHandler): BackendModules => ({
   shared: [],
   contexts: { fetcher: { bindings: [bind(Store).to(CachedStore)], useCases: [{ input: Fetch, handler }], controllers: [FetchController, BusController], map: [] } }
@@ -417,13 +397,6 @@ describe("a backend built from the bindings of its contexts", () => {
     expect(backend.get(Greeting)).toBe("Hi");
     const greeter = createBackend(modules(), { replace: { shared: [bind(Greeting).toValue("Hi")], greeter: [bind(Greeting).toValue("Hey")] } });
     expect(await greeter.send(new Greet("Ada"))).toBe("Hey Ada");
-  });
-
-  test("the data folder that the options give takes the place of the one that shared or a context binds, in every context", async () => {
-    const own = createBackend(keepingFiles());
-    expect([await own.send(new Where()), await own.send(new Elsewhere()), own.get(DataDirectory)]).toEqual(["notes-folder", "shared-folder", "shared-folder"]);
-    const test = createBackend(keepingFiles(), { dataDirectory: "/tmp/the-test" });
-    expect([await test.send(new Where()), await test.send(new Elsewhere()), test.get(DataDirectory)]).toEqual(["/tmp/the-test", "/tmp/the-test", "/tmp/the-test"]);
   });
 
   test("a shared dependency is built once, for every context", async () => {

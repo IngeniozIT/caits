@@ -20,10 +20,10 @@ function newFolder(): string {
 }
 
 describe("kernel: what the development server watches", () => {
-  test("not the reports of the checks, nor the sandbox of the mutation tests, given by a plugin: the configuration has no server", () => {
+  test("not the reports of the checks, nor the output of the tests, given by a plugin: the configuration has no server", () => {
     const watch = kernel().find(plugin => plugin.name === "kernel-watch") as Plugin;
 
-    expect((watch.config as () => unknown)()).toEqual({ server: { watch: { ignored: ["**/reports/**", "**/.stryker-tmp/**"] } } });
+    expect((watch.config as () => unknown)()).toEqual({ server: { watch: { ignored: ["**/reports/**", "**/tmp/tests/**"] } } });
   });
 });
 
@@ -99,6 +99,7 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     ["a handler comes", "add", "/project/src/backend/notes/query/count-notes/count-notes.handler.ts"],
     ["a controller goes", "unlink", "/project/src/backend/notes/query/count-notes/count-notes.http.controller.ts"],
     ["the di.ts of a new context comes", "add", "/project/src/backend/notes/di.ts"],
+    ["the di.<environment>.ts of a context comes", "add", "/project/src/backend/notes/di.dev.ts"],
     ["the context map of a context comes", "add", "/project/src/backend/notes/context-map.ts"]
   ])("when %s, Vite finds the files again, and Vitest runs again the tests that use them", ([, event, file]) => {
     const { watcher, changed, invalidated } = serverWithTheContexts();

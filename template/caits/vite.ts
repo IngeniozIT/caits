@@ -35,7 +35,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts", "src/frontend/*/di.ts"],
+      // The bindings of the app (di.ts, di.<environment>.ts) too: the end-to-end tests run them, out of Vitest.
+      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts", "src/*/*/di.ts", "src/backend/*/di.*.ts"],
       reporter: ["text-summary", "text", "html"],
       reportsDirectory: "reports/coverage",
       thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 }

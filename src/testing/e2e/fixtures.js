@@ -4,15 +4,14 @@
 
 /** @import { Fixtures, PlaywrightTestArgs, PlaywrightTestOptions, PlaywrightWorkerArgs, PlaywrightWorkerOptions } from "@playwright/test" */
 /** @import { EndToEndServer } from "./endToEndServer.js" */
-/** @import { EndToEndOptions, EndToEndTestFixtures } from "../e2e.types.js" */
+/** @import { EndToEndOptions } from "../e2e.types.js" */
 
 /**
  * The fixtures of the end-to-end tests. Each worker starts a server of the app of its own, with the variables of `serverEnv`, an option of
- * the worker, and stops it at its end. Before each test, even one that loads no page, the backend boots again on a new data folder, with
- * the `files` of the test, an option of the test; when the test fails, what the server printed during it goes with its report. The pages
- * and the requests of the test reach the server once its backend booted.
+ * the worker, and stops it at its end. Before each test, even one that loads no page, the backend boots again; when the test fails, what
+ * the server printed during it goes with its report. The pages and the requests of the test reach the server once its backend booted.
  * @param {(env: Readonly<Record<string, string>>) => Promise<EndToEndServer>} start starts the server of a worker, with these variables
- * @returns {Fixtures<EndToEndTestFixtures, EndToEndOptions & { server: EndToEndServer }, PlaywrightTestArgs & PlaywrightTestOptions, PlaywrightWorkerArgs & PlaywrightWorkerOptions>}
+ * @returns {Fixtures<{ backend: void }, EndToEndOptions & { server: EndToEndServer }, PlaywrightTestArgs & PlaywrightTestOptions, PlaywrightWorkerArgs & PlaywrightWorkerOptions>}
  */
 export function endToEndFixtures(start) {
   return {
@@ -22,12 +21,12 @@ export function endToEndFixtures(start) {
       await use(server);
       await server.stop();
     }, { scope: "worker" }],
-    files: [{}, { option: true }],
-    dataDirectory: [async ({ server, files }, use, testInfo) => {
-      await use(await server.reboot(files));
+    backend: [async ({ server }, use, testInfo) => {
+      await server.reboot();
+      await use();
       if (testInfo.status !== testInfo.expectedStatus) await testInfo.attach("server", { body: server.output(), contentType: "text/plain" });
     }, { auto: true }],
     // The backend of the test boots before its pages and its requests reach the server.
-    baseURL: async ({ server, dataDirectory: _booted }, use) => { await use(server.url); }
+    baseURL: async ({ server, backend: _booted }, use) => { await use(server.url); }
   };
 }

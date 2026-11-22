@@ -48,6 +48,12 @@ import { InMemoryNoteRepository } from "./infra/note-repository/in-memory-note-r
 
 export default [bind(NoteRepository).to(InMemoryNoteRepository)];
 `,
+  "src/backend/notes/di.e2e.ts": `import { bind } from "@ingenioz-it/caits/di/Container";
+import { NoteRepository } from "./domain/port/note-repository/NoteRepository.js";
+import { InMemoryNoteRepository } from "./infra/note-repository/in-memory-note-repository.js";
+
+export default [bind(NoteRepository).to(InMemoryNoteRepository)];
+`,
   "src/backend/notes/domain/entity/Note.ts": `import { InvalidNoteError } from "#context/domain/error/InvalidNoteError.js";
 
 export class Note {
@@ -1098,19 +1104,13 @@ export class AddNoteHttpController extends Controller {
     ] },
 
   { rule: "sides-hold-contexts", branch: "a context map of the whole backend", files: { "src/backend/context-map.ts": "export default [];\n" }, expected: [
-      ["src/backend/context-map.ts", undefined, "src/backend/context-map.ts is not in a context, but src/backend holds only its contexts, and the integration tests of the whole backend (*.integration.test.ts). Move each of its lines into the context map of the context that reacts, src/backend/{context}/context-map.ts."]
-    ] },
-  { rule: "sides-hold-contexts", branch: "a test of the whole backend", files: { "src/backend/notes.test.ts": "test();\n" }, expected: [
-      ["src/backend/notes.test.ts", undefined, "notes.test.ts is a test of the whole backend, but its name does not say so. Rename it notes.integration.test.ts, or move it into the context that it tests."]
+      ["src/backend/context-map.ts", undefined, "src/backend/context-map.ts is not in a context, but src/backend holds only its contexts. Move each of its lines into the context map of the context that reacts, src/backend/{context}/context-map.ts."]
     ] },
   { rule: "sides-hold-contexts", branch: "another file of the backend", files: { "src/backend/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/backend/helpers.ts", undefined, "helpers.ts is in src/backend but in no context: src/backend holds only its contexts, and the integration tests of the whole backend (*.integration.test.ts). Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/."]
+      ["src/backend/helpers.ts", undefined, "helpers.ts is in src/backend but in no context: src/backend holds only its contexts. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/."]
     ] },
   { rule: "sides-hold-contexts", branch: "a file of the frontend", files: { "src/frontend/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/frontend/helpers.ts", undefined, "helpers.ts is in src/frontend but in no context: src/frontend holds only its contexts, and the integration tests of the whole frontend (*.integration.test.ts). Move it into the context that it belongs to, such as src/frontend/notes/ or src/frontend/shared/."]
-    ] },
-  { rule: "sides-hold-contexts", branch: "a test of the whole frontend", files: { "src/frontend/notes.test.ts": "test();\n" }, expected: [
-      ["src/frontend/notes.test.ts", undefined, "notes.test.ts is a test of the whole frontend, but its name does not say so. Rename it notes.integration.test.ts, or move it into the context that it tests."]
+      ["src/frontend/helpers.ts", undefined, "helpers.ts is in src/frontend but in no context: src/frontend holds only its contexts. Move it into the context that it belongs to, such as src/frontend/notes/ or src/frontend/shared/."]
     ] },
   { rule: "sides-hold-contexts", branch: "a file of src out of the sides and the routes", files: { "src/lib/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/lib/helpers.ts", undefined, "src/lib/helpers.ts is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/ or src/frontend/notes/ or src/frontend/shared/."]
@@ -1122,7 +1122,13 @@ export class AddNoteHttpController extends Controller {
       ["src/tags/evil.marko", undefined, "src/tags/evil.marko is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. A template that the views of several contexts place is a component of src/frontend/shared/presentation/component/, which they place by its tag; one that only the pages place goes in src/routes/_frontend/component/."]
     ] },
   { rule: "context-content", branch: "a file in no folder of a backend context", files: { "src/backend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, its di.<environment>.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+    ] },
+  { rule: "context-content", branch: "a di.<environment>.ts whose environment has a dot, in the backend", files: { "src/backend/notes/di.e2e.local.ts": "export default [];\n" }, expected: [
+      ["src/backend/notes/di.e2e.local.ts", undefined, "di.e2e.local.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, its di.<environment>.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+    ] },
+  { rule: "context-content", branch: "a di.<environment>.ts in the frontend, which reads none", files: { "src/frontend/notes/di.e2e.ts": "export default [];\n" }, expected: [
+      ["src/frontend/notes/di.e2e.ts", undefined, "di.e2e.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
   { rule: "context-content", branch: "a file in no folder of a frontend context", files: { "src/frontend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
@@ -1284,10 +1290,10 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "This test of backend/notes reads backend/alerts, but a test reads only its context and shared: each context is tested alone. Split it: test in backend/notes what its context map shares, and in backend/alerts what its context map does with that event of shared."]
     ] },
   {
-    rule: "tests-in-one-context", branch: "an integration test of two contexts",
-    files: { "src/backend/backend.integration.test.ts": 'import { AddNoteCommand } from "./notes/command/add-note/add-note.dto.js";\nimport { RaiseCommand } from "./alerts/command/raise/raise.dto.js";\n\ntest(() => [AddNoteCommand, RaiseCommand]);\n' },
+    rule: "tests-in-one-context", branch: "a test out of src of two contexts",
+    files: { "test/e2e/notes.spec.ts": 'import { AddNoteCommand } from "#backend/notes/command/add-note/add-note.dto.js";\nimport { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => [AddNoteCommand, RaiseCommand]);\n' },
     expected: [
-      ["src/backend/backend.integration.test.ts", 2, "This test reads backend/notes and backend/alerts, but a test outside the contexts reads one context at most, and the context shared of its side. Split it into one test per context."]
+      ["test/e2e/notes.spec.ts", 2, "This test reads backend/notes and backend/alerts, but a test outside the contexts reads one context at most, and the context shared of its side. Split it into one test per context."]
     ]
   },
   { rule: "sides-apart", branch: "the frontend imports the backend", files: { [store]: 'import { AddNoteCommand } from "#backend/notes/command/add-note/add-note.dto.js";\n\nexport default { send: () => new AddNoteCommand() };\n' }, expected: [
@@ -1659,7 +1665,6 @@ describe("the exceptions", () => {
 describe("the tests", () => {
   const applicationTest = "src/backend/notes/command/add-note/add-note.application.test.ts";
   const viewTest = "src/frontend/notes/presentation/view/notes-block/NotesBlock.presentation.test.ts";
-  const integrationTest = "src/backend/backend.integration.test.ts";
 
   test("a test of a context reads its context and the context shared of its side", () => {
     expect(violationsWith({ [applicationTest]: 'import { Note } from "#context/domain/entity/Note.js";\nimport { NotePosted } from "#shared/domain/event/NotePosted.js";\n\ntest(() => [Note, NotePosted]);\n' })).toEqual([]);
@@ -1671,11 +1676,6 @@ describe("the tests", () => {
 
   test("a test of a view builds the frontend of its context: testPresentation and mountView take no context", () => {
     expect(violationsWith({ [viewTest]: 'test(() => [testPresentation(), mountView(NotesBlock)]);\n' })).toEqual([]);
-  });
-
-  test("an integration test reads one context at most: two contexts break tests-in-one-context", () => {
-    expect(violationsWith({ [integrationTest]: 'import { AddNoteCommand } from "./notes/command/add-note/add-note.dto.js";\nimport { NotePosted } from "#shared/domain/event/NotePosted.js";\n\ntest(() => [AddNoteCommand, NotePosted]);\n' })).toEqual([]);
-    expect(violationsWith({ [integrationTest]: 'import { AddNoteCommand } from "./notes/command/add-note/add-note.dto.js";\nimport { RaiseCommand } from "./alerts/command/raise/raise.dto.js";\n\ntest(() => [AddNoteCommand, RaiseCommand]);\n' })).toEqual([["tests-in-one-context", integrationTest]]);
   });
 
   test("a test out of src/ reads one context at most, and the context shared of its side", () => {
@@ -1908,14 +1908,12 @@ describe("the context maps of the frontend", () => {
     expect(violationsWith({ [contextMap]: `import "#backend/alerts/command/raise/raise.dto.js";\n${project[contextMap]}` })).toEqual([["contexts-isolated", contextMap]]);
   });
 
-  test("the backend has no context map of its whole: src/backend holds the contexts, and the integration tests of the whole backend", () => {
+  test("the backend has no context map of its whole: src/backend holds the contexts", () => {
     expect(violationsWith({ "src/backend/context-map.ts": "export default [];\n" })).toEqual([["sides-hold-contexts", "src/backend/context-map.ts"]]);
-    expect(violationsWith({ "src/backend/backend.integration.test.ts": "test();\n" })).toEqual([]);
   });
 
-  test("the frontend has no context map of its whole either: src/frontend holds the contexts, and the integration tests of the whole frontend", () => {
+  test("the frontend has no context map of its whole either: src/frontend holds the contexts", () => {
     expect(violationsWith({ "src/frontend/context-map.ts": "export default [];\n" })).toEqual([["sides-hold-contexts", "src/frontend/context-map.ts"]]);
-    expect(violationsWith({ "src/frontend/frontend.integration.test.ts": "test();\n" })).toEqual([]);
   });
 
   test("the context shared of the backend has no context map either", () => {

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // The command of CAITS. Without installing CAITS first: npx @ingenioz-it/caits init my-app
 import { existsSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { commandOf, painterOf } from "../quality/terminal.mjs";
-import { loadPorts, portOf } from "../src/server/ports.js";
+import { ENV_FILE, envFileIn, loadVariables, portOf } from "../src/server/ports.js";
 import { defaultsVersions, DEFAULTS_FOLDER, EXAMPLE_SOURCE, init, install, missingPackages, otherVersions, SOURCE, update, updatePackage, VERSION } from "./init.js";
 
 const USAGE = `Usage: caits <command>
@@ -26,7 +26,7 @@ const USAGE = `Usage: caits <command>
                        --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.
   e2e                  Builds the app, then runs the end-to-end tests on the production build: a server for each worker of
-                       Playwright, on a free port, whose backend boots again, empty, before each test.
+                       Playwright, on a free port, whose backend boots again before each test.
   mutation             Runs the mutation tests (Stryker), then gives the score of each file, the mutants that survived, and those
                        that the clock stopped. Stryker tests again only the mutants whose code or tests changed, and those that it
                        did not kill; all of them when the dependencies or the configuration changed, or with --force. Its exit
@@ -38,18 +38,23 @@ const USAGE = `Usage: caits <command>
   --help, -h           Shows this help, also after a command (caits init --help).
   --version            Shows the version of CAITS.
 
-The commands read the variables that they use in the .env file of the project, when the environment does not give them: \`caits dev\`
-reads PORT, the port of the app (3000; 0 for any free port), and HMR_PORT, the port that sends the changes of the code to the browser
-(24678); \`caits mutation\` reads MUTATION_CONCURRENCY, how many processes test the mutants at once: a number (8), or a share of the cores
-of the processor (50%, by default);
-\`npm start\` reads PORT. \`caits dev\` reads them when it starts: after a change of .env, start it again.`;
+\`caits dev\`, \`caits e2e\` and \`caits mutation\` read the variables that they use in a file of variables, when the environment does not
+give them: that of --env <file> (--env .infra/dev.env), else the .env file of the project. \`caits dev\` reads PORT, the port of the app
+(3000; 0 for any free port), HMR_PORT, the port that sends the changes of the code to the browser (24678), and ENVIRONMENT, the
+environment of the backend, whose di.<environment>.ts files go over the di.ts files; \`caits e2e\` reads ENVIRONMENT, which goes to the
+servers of the tests; \`caits mutation\` reads MUTATION_CONCURRENCY, how many processes test the mutants at once: a number (8), or a
+share of the cores of the processor (50%, by default). \`npm start\` reads PORT and ENVIRONMENT, with --env too (node dist/index.mjs --env
+.infra/prod.env). \`caits dev\` reads them when it starts: after a change of the file, start it again.`;
 
 /**
- * The commands that run a tool of quality/, whose code is in the folder quality/ of CAITS, and the ports that each one reads: those of
- * the others stay as they are, even wrong.
- * @type {Map<string, readonly import("../src/server/ports.js").PortName[]>}
+ * The commands that run a tool of quality/, whose code is in the folder quality/ of CAITS, and the variables that each one reads in its file
+ * of variables (--env, else .env): those of the others stay as they are, even wrong. A command without variables reads no file, and its
+ * --env goes to its tool.
+ * @type {Map<string, readonly import("../src/server/ports.js").Variable[]>}
  */
-const TOOLS = new Map([["dev", ["PORT", "HMR_PORT"]], ["check", []], ["architecture", []], ["e2e", []], ["mutation", []], ["mutation-summary", []]]);
+const TOOLS = new Map([
+  ["dev", ["PORT", "HMR_PORT", "ENVIRONMENT"]], ["check", []], ["architecture", []], ["e2e", ["ENVIRONMENT"]], ["mutation", ["MUTATION_CONCURRENCY"]], ["mutation-summary", []]
+]);
 
 /** The options of `caits init`. */
 const INIT_OPTIONS = /** @type {const} */ ({ caits: { type: "string" }, example: { type: "boolean" }, "example-source": { type: "string" }, "no-install": { type: "boolean" } });
@@ -100,13 +105,14 @@ async function main(command, args) {
   }
   if (command === "init") return runInit(args);
   if (command === "update") return runUpdate(args);
-  const ports = TOOLS.get(command);
-  if (ports) {
-    loadPorts(process.cwd(), ports);
+  const variables = TOOLS.get(command);
+  if (variables) {
+    const { file, rest } = variables.length > 0 ? envFileIn(args) : { file: ENV_FILE, rest: args };
+    loadVariables(file, variables);
     warnOfOldDefaults(process.cwd());
     // The tools load Vite, Marko and the other packages of the project: only the command that runs imports its code.
     const tool = /** @type {{ run: (args: string[]) => Promise<number | void> }} */ (await importTool(command));
-    return tool.run(args);
+    return tool.run(rest);
   }
   throw new UsageError(command.startsWith("-") ? `Unknown option: ${command}.` : `Unknown command: ${command}.`);
 }
@@ -180,12 +186,12 @@ function runInit(args) {
 }
 
 /**
- * Where `npm run dev` serves the app: on the port that the environment gives, or the .env file of the project.
+ * Where `npm run dev` serves the app: on the port that the environment gives, or the file of variables of dev, .infra/dev.env.
  * @param {string} root
  */
 function placeOf(root) {
   const environment = { ...process.env };
-  loadPorts(root, ["PORT"], environment);
+  loadVariables(join(root, ".infra/dev.env"), ["PORT"], environment);
   const port = portOf("PORT", environment);
   return port === 0 ? "on a free port, which it gives" : `on http://localhost:${port}`;
 }

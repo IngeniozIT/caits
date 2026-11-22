@@ -5,9 +5,9 @@
 
 /**
  * The kinds of tests, each with the files of its tests. A side and a layer: the tests of the domain, of the use cases (application), of
- * the controllers, the views and the components (presentation), of the adapters (infra), of the context maps, and the integration tests of
- * the whole side ({name}.integration.test.ts), of the backend or of the frontend. Then the tests of the rules of the project in quality/.
- * Together, they hold each test that Vitest runs: the architecture refuses a test of another name.
+ * the controllers, the views and the components (presentation), of the adapters (infra), and of the context maps, of the backend or of
+ * the frontend. Then the tests of the rules of the project in quality/. Together, they hold each test that Vitest runs: the architecture
+ * refuses a test of another name.
  */
 export const TEST_KINDS = Object.freeze({
   "back:domain": "src/backend/**/*.domain.test.ts",
@@ -15,13 +15,11 @@ export const TEST_KINDS = Object.freeze({
   "back:presentation": "src/backend/**/*.presentation.test.ts",
   "back:infra": "src/backend/**/*.infra.test.ts",
   "back:context-map": "src/backend/*/context-map.test.ts",
-  "back:integration": "src/backend/*.integration.test.ts",
   "front:domain": "src/frontend/**/*.domain.test.ts",
   "front:application": "src/frontend/**/*.application.test.ts",
   "front:presentation": "src/frontend/**/*.presentation.test.ts",
   "front:infra": "src/frontend/**/*.infra.test.ts",
   "front:context-map": "src/frontend/*/context-map.test.ts",
-  "front:integration": "src/frontend/*.integration.test.ts",
   quality: "quality/**/*.test.mjs"
 });
 
@@ -36,8 +34,8 @@ export function testProjects() {
 }
 
 /**
- * The npm script of each kind of test, `test:<kind>`, which runs its project with this configuration of Vite. After the integration
- * tests of a side, the script of the side, `test:back` or `test:front`, runs every kind of the side.
+ * The npm script of each kind of test, `test:<kind>`, which runs its project with this configuration of Vite. After the tests of the
+ * context maps of a side, the script of the side, `test:back` or `test:front`, runs every kind of the side.
  * @param {string} config
  * @returns {Record<string, string>}
  */
@@ -47,7 +45,7 @@ export function testScripts(config) {
     const [side, layer] = kind.split(":");
     /** @type {[string, string][]} */
     const scripts = [[`test:${kind}`, run(kind)]];
-    if (layer === "integration") scripts.push([`test:${side}`, run(`'${side}:*'`)]);
+    if (layer === "context-map") scripts.push([`test:${side}`, run(`'${side}:*'`)]);
     return scripts;
   }));
 }

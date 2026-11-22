@@ -1,11 +1,14 @@
 import { createBackend, type Backend, type BackendOptions } from "./createBackend.js";
-import { discovered } from "./discovered.js";
+import { discoveredIn } from "./discovered.js";
 
 let current: Backend | undefined;
 
-/** Starts the backend that serves the requests, with the bindings given replacing those of the contexts. */
+/**
+ * Starts the backend that serves the requests, in the environment that ENVIRONMENT names (its di.<environment>.ts over the di.ts of each
+ * context), with the bindings given replacing those of the contexts.
+ */
 export function startBackend(options: BackendOptions = {}): Backend {
-  return current = createBackend(discovered, options);
+  return current = createBackend(discoveredIn(process.env.ENVIRONMENT), options);
 }
 
 /**

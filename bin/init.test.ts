@@ -45,7 +45,7 @@ describe("init", () => {
     const report = init(root, "github:owner/caits#v9");
 
     expect(report.written).toEqual(expect.arrayContaining([
-      ".gitignore", ".nvmrc", ".env.example", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
+      ".gitignore", ".nvmrc", ".infra/.env.example", ".infra/dev.env", ".infra/prod.env", ".infra/e2e.env", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
     ]));
     expect(report).toMatchObject({ kept: [], ignored: [], values: [] });
     expect(existsSync(join(root, "src/backend"))).toBe(true);
@@ -94,10 +94,8 @@ describe("init", () => {
 
     expect(Object.keys(packageOf(root).scripts)).toEqual([
       "dev", "build", "start", "typecheck", "lint", "lint:code", "lint:architecture", "test",
-      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map",
-      "test:back:integration", "test:back",
-      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map",
-      "test:front:integration", "test:front",
+      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map", "test:back",
+      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:front",
       "test:quality",
       "test:e2e", "test:coverage", "test:mutation", "tdd", "check"
     ]);
@@ -209,7 +207,7 @@ describe("init", () => {
       { key: "dependencies.marko", project: "^5.0.0", caits: SUGGESTED.dependencies.marko }
     ]);
     const written = packageOf(root);
-    expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev" } });
+    expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev --env .infra/dev.env" } });
     expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws, zod: SUGGESTED.dependencies.zod });
     expect(written.devDependencies.marko).toBe("^5.0.0");
   });
@@ -359,7 +357,11 @@ describe("update", () => {
     test("gives a script that still has the value of a former CAITS the value of this one, or removes it when CAITS gives it no more", () => {
       const root = newFolder();
       write(root, "package.json", JSON.stringify({ scripts: {
+        dev: "caits dev",
+        start: "node dist/index.mjs",
         test: "vitest run --config quality/vite.config.ts",
+        "test:e2e": "caits e2e",
+        "test:mutation": "caits mutation",
         "test:unit": "vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'",
         "test:contracts": "vitest run --config quality/vite.config.ts /infra/",
         "test:integration": "vitest run --config quality/vite.config.ts .integration.test.ts",
@@ -368,8 +370,14 @@ describe("update", () => {
 
       const { replaced, removed } = updatePackage(root);
 
-      expect({ replaced, removed }).toEqual({ replaced: ["check"], removed: ["test:unit", "test:contracts", "test:integration"] });
-      expect(packageOf(root).scripts.check).toBe("caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation");
+      expect({ replaced, removed }).toEqual({ replaced: ["dev", "start", "test:e2e", "test:mutation", "check"], removed: ["test:unit", "test:contracts", "test:integration"] });
+      expect(packageOf(root).scripts).toMatchObject({
+        dev: "caits dev --env .infra/dev.env",
+        start: "node dist/index.mjs --env .infra/prod.env",
+        "test:e2e": "caits e2e --env .infra/e2e.env",
+        "test:mutation": "caits mutation --env .infra/dev.env",
+        check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
+      });
     });
 
     test("keeps the values that the project chose: a script of CAITS that it changed, and a former one that it changed", () => {

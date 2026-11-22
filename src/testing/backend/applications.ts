@@ -1,16 +1,8 @@
-/// <reference path="../../virtual-modules.d.ts" />
-import { bindings as testDi } from "virtual:kernel/backend-test";
-import type { Binding } from "../../di/Container.js";
 import { createBackend } from "../../di/createBackend.js";
 import { discovered } from "../../di/discovered.js";
 import type { DomainEvent } from "../../DomainEvent.js";
 import type { Published } from "../../messaging/BackendEventBus.js";
-
-/** The test.di.ts of each context, and of shared: the bindings that replace, in tests, those that reach outside the process. */
-const testBindings: Record<string, readonly Binding[]> = Object.fromEntries(
-  Object.entries(testDi)
-    .map(([path, bindings]) => [/backend\/([^/]+)\//.exec(path)![1], bindings])
-);
+import { testBindings } from "./testBindings.js";
 
 type EventType<E extends DomainEvent> = abstract new (...args: never[]) => E;
 

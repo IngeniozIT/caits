@@ -11,7 +11,7 @@ export { testProjects } from "./testKinds.js";
 /** @import { Plugin } from "vite" */
 /** @import { KernelOptions } from "./vite.types.js" */
 
-/** The name of this package: the app imports the tokens of the kernel (EventPublisher, DataDirectory, Fetcher…) with it. */
+/** The name of this package: the app imports the tokens of the kernel (EventPublisher, Fetcher, MessageBus…) with it. */
 const KERNEL = "@ingenioz-it/caits";
 
 /** The folder of the kernel: its classes and its tokens need the same code (a Controller gets its MessageBus, a token its name). */
@@ -32,16 +32,17 @@ export function kernel({ source = "src" } = {}) {
 }
 
 /**
- * The checks write their reports while the development server runs: a report is not a file of the app, and reloads no page. The sandbox
- * of the mutation tests (.stryker-tmp/) copies the project, its tsconfig.json too: the server would empty its cache at each copy, and lose
- * the dependencies that it optimized. A plugin says it, not the configuration of Vite: `caits dev` gives the port of HMR in `server.hmr`,
- * which Vite merges with a warning into a `server` of the configuration.
+ * The checks write their reports while the development server runs: a report is not a file of the app, and reloads no page. The tests
+ * write their output in tmp/tests/, out of the folder of Playwright that Vite ignores by default (test-results/). The sandbox of the
+ * mutation tests (tmp/tests/stryker-sandboxes/) copies the project, its tsconfig.json too: the server would empty its cache at each copy,
+ * and lose the dependencies that it optimized. A plugin says it, not the configuration of Vite: `caits dev` gives the port of HMR in
+ * `server.hmr`, which Vite merges with a warning into a `server` of the configuration.
  * @returns {Plugin}
  */
 function unwatched() {
   return {
     name: "kernel-watch",
-    config: () => ({ server: { watch: { ignored: ["**/reports/**", "**/.stryker-tmp/**"] } } })
+    config: () => ({ server: { watch: { ignored: ["**/reports/**", "**/tmp/tests/**"] } } })
   };
 }
 
@@ -88,12 +89,14 @@ function dependencies(source) {
 
 /**
  * The modules that find the contexts: each export of a module is a pattern of files, from the source folder, and whether it takes only
- * the default export of each file. The test.di.ts files have modules of their own: the production code never reads them.
+ * the default export of each file. The di.<environment>.ts files go with the di.ts files: the backend chooses that of its environment when
+ * it starts. The test.di.ts files have modules of their own: the production code never reads them.
  * @type {Record<string, [name: string, pattern: string, onlyDefault?: boolean][]>}
  */
 const CONTEXT_MODULES = {
   "virtual:kernel/backend": [
     ["bindings", "backend/*/di.ts", true],
+    ["environments", "backend/*/di.*.ts", true],
     ["handlers", "backend/*/{command,query}/*/*.handler.ts"],
     ["controllers", "backend/*/{command,query}/*/*.controller.ts"],
     ["maps", "backend/*/context-map.ts", true]

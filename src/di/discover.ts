@@ -13,6 +13,8 @@ export type BackendModules = { shared: readonly Binding[]; contexts: Record<stri
 type Modules = Record<string, Record<string, unknown>>;
 
 const contextOf = (path: string) => /backend\/([^/]+)\//.exec(path)![1];
+/** The environment of a di.<environment>.ts file. */
+const environmentOf = (path: string) => /\/di\.(.+)\.ts/.exec(path)![1];
 export const classesOf = (module: Record<string, unknown>) => Object.values(module).filter((value): value is Class => typeof value === "function");
 
 export function single<T>(found: T[], what: string): T {
@@ -56,9 +58,13 @@ const isTranslation = ({ kind, event, inputs, events }: Partial<Record<string, u
 /**
  * Turns the modules found in the backend folder (src/backend by default) into the contexts of the backend: a handler serves the input
  * DTO that its execute takes, and the context map of a context gives the events of shared that it hears, and those of its own that it
- * shares or reacts to.
+ * shares or reacts to. In an environment, as "dev", the bindings of the di.dev.ts of each context come after those of its di.ts, and
+ * replace them: a context without a di.dev.ts keeps those of its di.ts.
  */
-export function discover(found: { bindings: Record<string, readonly Binding[]>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> }): BackendModules {
+export function discover(
+  found: { bindings: Record<string, readonly Binding[]>; environments: Record<string, readonly Binding[]>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> },
+  environment?: string
+): BackendModules {
   const contexts: Record<string, ContextModules> = {};
   const context = (path: string) => contexts[contextOf(path)] ??= { bindings: [], useCases: [], controllers: [], map: [] };
   let shared: readonly Binding[] = [];
@@ -66,6 +72,11 @@ export function discover(found: { bindings: Record<string, readonly Binding[]>; 
   for (const [path, bindings] of Object.entries(found.bindings)) {
     if (contextOf(path) === "shared") shared = bindings;
     else context(path).bindings = bindings;
+  }
+  for (const [path, bindings] of Object.entries(found.environments)) {
+    if (environmentOf(path) !== environment) continue;
+    if (contextOf(path) === "shared") shared = [...shared, ...bindings];
+    else context(path).bindings = [...context(path).bindings, ...bindings];
   }
   for (const [path, module] of Object.entries(found.handlers)) context(path).useCases.push(useCaseOf(path, module));
   for (const [path, module] of Object.entries(found.controllers)) context(path).controllers.push(...classesOf(module));

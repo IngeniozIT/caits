@@ -1,10 +1,10 @@
 // `caits dev`: starts the development server, as `marko-run dev` does, on the port PORT (3000 when not set, 0 for any free port), which
-// the environment gives, or the .env file of the project. It reads the ports when it starts: a change of .env restarts Vite, but the
-// ports stay those of the start. Start the command again to take a new port.
+// the environment gives, or the file of variables of the command (--env, else .env). It reads the variables when it starts: start the
+// command again to take a new port.
 // Before it starts, `marko-run dev` connects to the port of the server and to the port of HMR to find out whether they are free, and
 // it waits for an answer with no time limit. With WSL `networkingMode=mirrored`, a connection to a closed port of 127.0.0.1 gets no
 // answer, so `marko-run dev` never starts. This command gives both ports, so @marko/run does not check them: PORT, and HMR_PORT
-// (24678 when not set), also in .env. Two projects can run their servers at the same time, each with its two ports.
+// (24678 when not set), also in the file. Two projects can run their servers at the same time, each with its two ports.
 // If a port is already in use, the server stops with EADDRINUSE.
 // It uses the Vite configuration of the project, quality/vite.config.ts: Marko, and the plugin of CAITS. The server is that of the adapter
 // of CAITS: it boots the backend, boots it again when its code changes, and stops it, and the command, on SIGTERM, on SIGINT (Ctrl+C), or
@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { loadConfigFromFile } from "vite";
 import { adapter } from "../src/adapter.js";
-import { portOf } from "../src/server/ports.js";
+import { ADDRESS, portOf } from "../src/server/ports.js";
 import { stopOnSignalsAndErrors } from "../src/server/serve.js";
 import { painterOf } from "./terminal.mjs";
 
@@ -56,8 +56,8 @@ export async function run(args) {
         root: process.cwd(),
         configFile: VITE_CONFIG,
         build: { outDir: OUT_DIR },
-        // Vite reads the port of HMR in server.ws. @marko/run reads it in server.hmr, and else looks for a free port.
-        server: { ws: { port: hmrPort }, hmr: { port: hmrPort } },
+        // Vite reads the port and the address of HMR in server.ws. @marko/run reads the port in server.hmr, and else looks for a free port.
+        server: { ws: { port: hmrPort, host: ADDRESS }, hmr: { port: hmrPort } },
         plugins: [restartsTakenBy(server => {
           vite = server;
           server.restart = restart;

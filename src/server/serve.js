@@ -4,6 +4,7 @@ import { createServer, STATUS_CODES } from "node:http";
 import { finished } from "node:stream";
 import { inspect } from "node:util";
 import { WebSocketServer } from "ws";
+import { ADDRESS } from "./ports.js";
 
 /** @import { IncomingMessage, ServerResponse } from "node:http" */
 /** @import { AddressInfo } from "node:net" */
@@ -75,19 +76,21 @@ async function answer(connection, response) {
 
 /**
  * Turns the connection of a request into a WebSocket, as the socket controller of its route asks: nothing when the client left, or when
- * its request is not a WebSocket, which ws answers itself.
+ * its request is not a WebSocket, which ws answers itself. The WebSocket stays in `sockets` until it closes.
  * @param {IncomingMessage} incoming
  * @param {Duplex} connection
  * @param {Buffer} head
  * @param {Connection} wanted
+ * @param {Set<WebSocket>} sockets
  * @returns {Socket | undefined}
  */
-function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose }) {
+function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose }, sockets) {
   /** @type {WebSocket | undefined} */
   let socket;
   new WebSocketServer({ noServer: true, maxPayload: maxSize }).handleUpgrade(incoming, connection, head, opened => { socket = opened; });
   if (socket === undefined) return undefined;
   const ws = socket;
+  sockets.add(ws);
   // A client that did not answer the last ping is gone: its connection closes.
   let alive = true;
   const pings = setInterval(() => {
@@ -106,6 +109,7 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
   // A connection that fails closes: its close tells it.
   ws.onerror = () => {};
   ws.once("close", () => {
+    sockets.delete(ws);
     clearInterval(pings);
     onClose();
   });
@@ -136,6 +140,12 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
   let reboots = Promise.resolve();
   /** @type {Promise<void> | undefined} */
   let closing;
+  /**
+   * The WebSockets that are open: the server counts their connections no more once it upgraded them, and its close does not wait for
+   * them.
+   * @type {Set<WebSocket>}
+   */
+  const sockets = new Set();
   const server = createServer((request, response) => {
     if (closing) {
       response.writeHead(503, { connection: "close" }).end();
@@ -163,7 +173,7 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     const upgrade = {
       accept: wanted => {
         upgraded = true;
-        return open(incoming, connection, head, wanted);
+        return open(incoming, connection, head, wanted, sockets);
       }
     };
     /** The response of the route, which the server writes unless the route took the upgrade. */
@@ -188,7 +198,7 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     });
   });
   try {
-    await new Promise((resolve, reject) => { server.once("error", reject).listen(port, () => { resolve(undefined); }); });
+    await new Promise((resolve, reject) => { server.once("error", reject).listen(port, ADDRESS, () => { resolve(undefined); }); });
   } catch (error) {
     await stop(Promise.resolve(), AbortSignal.abort());
     throw error;
@@ -217,10 +227,14 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     /** @returns {Promise<void>} */
     close: () => (closing ??= (async () => {
       await reboots;
-      const requestsDone = new Promise(resolve => { server.close(() => { resolve(undefined); }); });
+      const requestsDone = Promise.all([
+        new Promise(resolve => { server.close(() => { resolve(undefined); }); }),
+        ...[...sockets].map(ws => new Promise(resolve => { ws.once("close", resolve); }))
+      ]);
       const graceOver = new AbortController();
       const cut = setTimeout(() => {
         server.closeAllConnections();
+        for (const ws of sockets) ws.terminate();
         graceOver.abort();
       }, grace);
       await stop(requestsDone, graceOver.signal);
@@ -290,26 +304,22 @@ export function stopOnSignalsAndErrors(close, { events = process, exit = code =>
 
 /**
  * The server that the end-to-end tests start, one for each worker of Playwright, with an IPC channel (`@ingenioz-it/caits/testing/e2e`):
- * it says on which port it listens, then, before each test, boots the backend again, empty, on the data folder that the test gives, and
- * says when the backend booted, or why its boot failed. A project that reads DATA_DIR itself reads that folder too. A server without the
- * channel, as that of `npm start` in production, does nothing of it: no request can reboot it.
+ * it says on which port it listens, then, before each test, boots the backend again, when the test asks it with "reboot", and says when
+ * the backend booted, or why its boot failed. A server without the channel, as that of `npm start` in production, does nothing of it: no
+ * request can reboot it.
  * @param {{ port: number; reboot: () => Promise<unknown> }} served
- * @param {(dataDirectory: string) => void} useDataDirectory gives the folder to the next boot of the backend
- * @param {{ channel?: TestsChannel; env?: Record<string, string | undefined> }} [options]
+ * @param {TestsChannel} [channel]
  */
-export function answerTheEndToEndTests(served, useDataDirectory, { channel = process, env = process.env } = {}) {
+export function answerTheEndToEndTests(served, channel = process) {
   const { send } = channel;
   if (!send) return;
   /** @param {object} message */
   const tell = message => { if (channel.connected) send.call(channel, message); };
   tell({ port: served.port });
   channel.on("message", message => {
-    const dataDirectory = typeof message === "object" && message !== null && "dataDirectory" in message ? message.dataDirectory : undefined;
-    if (typeof dataDirectory !== "string") return;
-    env.DATA_DIR = dataDirectory;
-    useDataDirectory(dataDirectory);
+    if (message !== "reboot") return;
     void served.reboot().then(error => {
-      tell(error === undefined ? { rebooted: dataDirectory } : { failed: error instanceof Error ? error.message : inspect(error) });
+      tell(error === undefined ? { rebooted: true } : { failed: error instanceof Error ? error.message : inspect(error) });
     });
   });
 }

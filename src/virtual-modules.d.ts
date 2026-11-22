@@ -4,6 +4,7 @@ declare module "virtual:kernel/backend" {
   import type { Translation } from "@ingenioz-it/caits/messaging/ContextMap";
   type Modules = Record<string, Record<string, unknown>>;
   export const bindings: Record<string, readonly Binding[]>;
+  export const environments: Record<string, readonly Binding[]>;
   export const handlers: Modules;
   export const controllers: Modules;
   export const maps: Record<string, Translation[]>;

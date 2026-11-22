@@ -25,7 +25,7 @@ const root = join(import.meta.dirname, "../..");
 await writeRouteTypes(root);
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", ".marko-run/**", ".stryker-tmp/**", "coverage/**", "reports/**", "test-results/**", "quality/**/*.{js,mjs}", "**/*.marko"] },
+  { ignores: ["dist/**", "node_modules/**", ".marko-run/**", "tmp/**", "coverage/**", "reports/**", "quality/**/*.{js,mjs}", "**/*.marko"] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
@@ -94,11 +94,11 @@ export default tseslint.config(
   },
   // A test that runs in the process (the domain, a use case, a controller, a view, an adapter in memory, a contract) waits for no time:
   // it waits for the promises, or moves a FakeScheduler. A wait of 10 ms proves only that nothing happened in 10 ms: on a loaded computer,
-  // as during the mutation tests, the test passes when it should fail, or fails at random, and it is slow. The test of a real adapter, and
-  // an integration test, meet another program, the disk or the network: they wait for an event of it.
+  // as during the mutation tests, the test passes when it should fail, or fails at random, and it is slow. The test of a real adapter meets
+  // another program, the disk or the network: it waits for an event of it.
   { files: ["src/**/*.test.ts", "src/**/*.contract.ts"], rules: NO_TIME_RULES },
   {
-    files: ["src/**/*.infra.test.ts", "src/**/*.integration.test.ts"],
+    files: ["src/**/*.infra.test.ts"],
     ignores: ["src/**/in-memory-*.infra.test.ts"],
     rules: Object.fromEntries(Object.keys(NO_TIME_RULES).map(rule => [rule, "off"]))
   },

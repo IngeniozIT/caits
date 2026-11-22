@@ -12,13 +12,11 @@ describe("the kinds of tests", () => {
     ["src/backend/notes/command/add-note/add-note.http.presentation.test.ts", "back:presentation"],
     ["src/backend/notes/infra/note-repository/file-note-repository.infra.test.ts", "back:infra"],
     ["src/backend/notes/context-map.test.ts", "back:context-map"],
-    ["src/backend/backend.integration.test.ts", "back:integration"],
     ["src/frontend/notes/domain/value-object/Title.domain.test.ts", "front:domain"],
     ["src/frontend/notes/query/list-notes/list-notes.application.test.ts", "front:application"],
     ["src/frontend/notes/presentation/view/note-board/NoteBoard.presentation.test.ts", "front:presentation"],
     ["src/frontend/notes/infra/notes-gateway/http-notes-gateway.infra.test.ts", "front:infra"],
     ["src/frontend/notes/context-map.test.ts", "front:context-map"],
-    ["src/frontend/frontend.integration.test.ts", "front:integration"],
     ["quality/architecture.test.mjs", "quality"]
   ])("the test %s is of one kind: %s", ([path, kind]) => {
     expect(kindsOf(path)).toEqual([kind]);
@@ -31,12 +29,12 @@ describe("the kinds of tests", () => {
   test("each kind is a project of Vitest, which takes the configuration of the project, and runs the tests of its kind", () => {
     expect(testProjects()).toEqual(Object.entries(TEST_KINDS).map(([name, files]) => ({ extends: true, test: { name, include: [files] } })));
     expect(testProjects().map(project => project.test.name)).toEqual([
-      "back:domain", "back:application", "back:presentation", "back:infra", "back:context-map", "back:integration",
-      "front:domain", "front:application", "front:presentation", "front:infra", "front:context-map", "front:integration", "quality"
+      "back:domain", "back:application", "back:presentation", "back:infra", "back:context-map",
+      "front:domain", "front:application", "front:presentation", "front:infra", "front:context-map", "quality"
     ]);
   });
 
-  test("each kind has its npm script, test:<kind>, which runs its project, and each side its script, after its integration tests", () => {
+  test("each kind has its npm script, test:<kind>, which runs its project, and each side its script, after the tests of its context maps", () => {
     const run = (projects: string) => `vitest run --config quality/vite.config.ts --project ${projects}`;
 
     expect(testScripts("quality/vite.config.ts")).toStrictEqual({
@@ -45,21 +43,19 @@ describe("the kinds of tests", () => {
       "test:back:presentation": run("back:presentation"),
       "test:back:infra": run("back:infra"),
       "test:back:context-map": run("back:context-map"),
-      "test:back:integration": run("back:integration"),
       "test:back": run("'back:*'"),
       "test:front:domain": run("front:domain"),
       "test:front:application": run("front:application"),
       "test:front:presentation": run("front:presentation"),
       "test:front:infra": run("front:infra"),
       "test:front:context-map": run("front:context-map"),
-      "test:front:integration": run("front:integration"),
       "test:front": run("'front:*'"),
       "test:quality": run("quality")
     });
     expect(Object.keys(testScripts("quality/vite.config.ts"))).toEqual([
-      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map",
-      "test:back:integration", "test:back", "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra",
-      "test:front:context-map", "test:front:integration", "test:front", "test:quality"
+      "test:back:domain", "test:back:application", "test:back:presentation", "test:back:infra", "test:back:context-map", "test:back",
+      "test:front:domain", "test:front:application", "test:front:presentation", "test:front:infra", "test:front:context-map", "test:front",
+      "test:quality"
     ]);
   });
 });

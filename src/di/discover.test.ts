@@ -14,7 +14,7 @@ class AddForm {}
 class Added extends DomainEvent {}
 const rules = [when(Added, () => []), share(Added, () => []), react(Added, () => [])];
 
-const nothing = { bindings: {}, handlers: {}, controllers: {}, maps: {} };
+const nothing = { bindings: {}, environments: {}, handlers: {}, controllers: {}, maps: {} };
 const root = "../../backend";
 
 describe("discovering the backend", () => {
@@ -38,6 +38,36 @@ describe("discovering the backend", () => {
     const found = discover({ ...nothing, bindings: { [`${root}/shared/di.ts`]: shared, [`${root}/notes/di.ts`]: notes } });
     expect(found.shared).toBe(shared);
     expect(found.contexts.notes.bindings).toBe(notes);
+  });
+
+  describe("in an environment", () => {
+    const binding = (name: string) => ({ key: new Token(name), value: name });
+    const [shared, sharedDev, notes, notesDev, notesE2e, tagsDev] = ["shared", "shared dev", "notes", "notes dev", "notes e2e", "tags dev"].map(binding);
+    const files = {
+      ...nothing,
+      bindings: { [`${root}/shared/di.ts`]: [shared], [`${root}/notes/di.ts`]: [notes] },
+      environments: {
+        [`${root}/notes/di.e2e.ts`]: [notesE2e],
+        [`${root}/shared/di.dev.ts`]: [sharedDev],
+        [`${root}/notes/di.dev.ts`]: [notesDev],
+        [`${root}/tags/di.dev.ts`]: [tagsDev]
+      }
+    };
+
+    test("the bindings of the di.<environment>.ts of each context come after those of its di.ts, which they replace; those of the other environments stay out", () => {
+      const found = discover(files, "dev");
+
+      expect(found.shared).toEqual([shared, sharedDev]);
+      expect(found.contexts.notes.bindings).toEqual([notes, notesDev]);
+      expect(found.contexts.tags.bindings).toEqual([tagsDev]);
+    });
+
+    test.for([undefined, ""])("without an environment (%j), the contexts have the bindings of their di.ts only", environment => {
+      const found = discover(files, environment);
+
+      expect(found.shared).toEqual([shared]);
+      expect(found.contexts).toEqual({ notes: { bindings: [notes], useCases: [], controllers: [], map: [] } });
+    });
   });
 
   test("each context brings its context map: the events of shared that it hears, and those of its own that it shares or reacts to", () => {

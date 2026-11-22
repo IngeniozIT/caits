@@ -9,9 +9,10 @@ export { expect } from "@playwright/test";
 
 /**
  * The `test` of the end-to-end tests, which run on the production build. Each worker of Playwright starts a server of the app of its own,
- * on a free port; before each test, its backend boots again, empty, on a new data folder in tmp, with the files of the test. Each test thus
- * starts from an empty app: no test depends on what another did, nor on their order, and the tests run at once. The pages and the requests
- * of the test reach its server. When a test fails, what the server printed during it goes with its report. Playwright makes a new context
- * of the browser for each test too: its cookies and its storage start empty.
+ * on a free port, in the environment of the tests (ENVIRONMENT); before each test, its backend boots again, and builds each of its
+ * dependencies again: a di.<environment>.ts that gives each backend a new data folder starts each test from an empty app. No test then
+ * depends on what another did, nor on their order, and the tests run at once. The pages and the requests of the
+ * test reach its server. When a test fails, what the server printed during it goes with its report. Playwright makes a new context of the
+ * browser for each test too: its cookies and its storage start empty.
  */
 export const test = base.extend(endToEndFixtures(env => startEndToEndServer({ root: process.cwd(), env })));

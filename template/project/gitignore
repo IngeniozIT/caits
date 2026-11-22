@@ -6,14 +6,13 @@ dist/
 .marko-run/
 tsconfig.tsbuildinfo
 
-# The ports of this computer: .env.example shows them
+# The variables of this computer, one file per environment: .infra/.env.example shows them
 .env
+.infra/*.env
 
-# Data that the app writes while it runs
+# Data that the app writes while it runs, and the output of the tests (tmp/tests/)
 tmp/
 
 # Test, coverage and mutation output
 reports/
-test-results/
-.stryker-tmp/
 playwright-report/

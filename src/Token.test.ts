@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { DataDirectory } from "./di/DataDirectory.js";
 import { Fetcher } from "./di/Fetcher.js";
 import { RequestContext } from "./di/RequestContext.js";
 import { EventPublisher } from "./messaging/EventPublisher.js";
@@ -17,8 +16,8 @@ describe("a token", () => {
   });
 
   test("the tokens that the kernel gives to the contexts get their names from the build too: the errors of the containers show them", () => {
-    expect([DataDirectory, Fetcher, RequestContext, MessageBus, EventPublisher, ReportError].map(token => token.name))
-      .toEqual(["DataDirectory", "Fetcher", "RequestContext", "MessageBus", "EventPublisher", "ReportError"]);
+    expect([Fetcher, RequestContext, MessageBus, EventPublisher, ReportError].map(token => token.name))
+      .toEqual(["Fetcher", "RequestContext", "MessageBus", "EventPublisher", "ReportError"]);
   });
 
   test("created anywhere else without a name, has an empty name", () => {

@@ -9,8 +9,12 @@ import { MessageBus } from "../../messaging/MessageBus.js";
 import { RequestEvents } from "../../messaging/RequestEvents.js";
 import type { TimerController } from "../../messaging/TimerController.js";
 import { FakeMessageBus } from "../shared/FakeMessageBus.js";
+import { testBindings } from "./testBindings.js";
 
-/** The real routes and controllers, over a bus that only records: each test says what the application answers. */
+/**
+ * The real routes and controllers, over a bus that only records: each test says what the application answers. Each context has its
+ * test.di.ts over its di.ts, as in the application tests.
+ */
 export function startPresentationApplication() {
   // The events that the application publishes, as the test says: the controllers that stream hear them, of their request and of their context.
   const listeners = new Set<(event: DomainEvent) => void>();
@@ -25,7 +29,9 @@ export function startPresentationApplication() {
   const messageBus = new FakeMessageBus(event => { for (const listener of [...listeners]) listener(event); });
   const reportedErrors: unknown[] = [];
   const reportError = (error: unknown) => { reportedErrors.push(error); };
-  startBackend({ reportError, replace: { shared: [bind(MessageBus).toValue(messageBus), bind(RequestEvents).toValue(events), bind(ContextEvents).toValue(events)] } });
+  // The handlers never run, but the backend checks what they need as it starts: the test.di.ts of each context gives it, from in the process.
+  const shared = [...testBindings.shared ?? [], bind(MessageBus).toValue(messageBus), bind(RequestEvents).toValue(events), bind(ContextEvents).toValue(events)];
+  startBackend({ reportError, replace: { ...testBindings, shared } });
 
   return {
     messageBus,
