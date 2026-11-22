@@ -45,7 +45,7 @@ describe("init", () => {
     const report = init(root, "github:owner/caits#v9");
 
     expect(report.written).toEqual(expect.arrayContaining([
-      ".gitignore", ".nvmrc", ".infra/.env.example", ".infra/dev.env", ".infra/prod.env", ".infra/e2e.env", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
+      ".gitignore", ".nvmrc", ".infra/.env.example", ".infra/dev.env", ".infra/prod.env", ".infra/e2e.env", ".infra/test.env", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
     ]));
     expect(report).toMatchObject({ kept: [], ignored: [], values: [] });
     expect(existsSync(join(root, "src/backend"))).toBe(true);
@@ -375,7 +375,7 @@ describe("update", () => {
         dev: "caits dev --env .infra/dev.env",
         start: "node dist/index.mjs --env .infra/prod.env",
         "test:e2e": "caits e2e --env .infra/e2e.env",
-        "test:mutation": "caits mutation --env .infra/dev.env",
+        "test:mutation": "caits mutation --env .infra/test.env",
         check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
       });
     });

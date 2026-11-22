@@ -1,6 +1,6 @@
 import type { Line } from "../messaging/FrontendContextMap.js";
 import type { StoreDefinition } from "../state/createStore.js";
-import type { Binding } from "./Container.js";
+import type { Binding } from "./FrontendContainer.js";
 import { linesIn, useCaseOf, type UseCase } from "./discover.js";
 
 /**

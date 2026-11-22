@@ -1,7 +1,7 @@
 import type { DomainEvent } from "../DomainEvent.js";
 
-/** What a bus adds to an event it carries: an id of its own, and the correlation id of the request that published it. */
-export type Envelope = { readonly eventId: string; readonly correlationId: string };
+/** What a bus adds to an event it carries: an id of its own. A broker that delivers twice gives the same id twice. */
+export type Envelope = { readonly eventId: string };
 
 type EventClass<E> = abstract new (...args: never[]) => E;
 
@@ -35,9 +35,8 @@ export function share<E extends DomainEvent>(event: EventClass<E>, events: (even
 
 /**
  * A line that reacts to the context itself: when a handler of the context publishes this event of its own, the handlers of the same
- * context execute these input DTOs, as for an event of shared: later, each in a request of its own, and the publisher never waits for
- * them. The event never leaves the context: a handler that a step must follow publishes its event, and the step lives in a use case of
- * its own.
+ * context execute these input DTOs, as for an event of shared: later, and the publisher never waits for them. The event never leaves
+ * the context: a handler that a step must follow publishes its event, and the step lives in a use case of its own.
  */
 export function react<E extends DomainEvent>(event: EventClass<E>, inputs: (event: E, envelope: Envelope) => object[]): Translation {
   return { kind: "reacts", event, inputs: (published, envelope) => published instanceof event ? inputs(published, envelope) : [] };
@@ -64,5 +63,10 @@ export class ContextMap {
   /** Whether a line reacts to this event of the context: the kernel carries to the context only the events that it reacts to. */
   reactsTo(event: DomainEvent): boolean {
     return this.translations.some(translation => translation.kind === "reacts" && event instanceof translation.event);
+  }
+
+  /** Whether a line hears this event: it is an event of shared, which the kernel carries on the shared bus. */
+  hears(event: DomainEvent): boolean {
+    return this.translations.some(translation => translation.kind === "hears" && event instanceof translation.event);
   }
 }

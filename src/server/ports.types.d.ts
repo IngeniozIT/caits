@@ -23,9 +23,12 @@ export declare function envFileOf(file: string): Record<string, string | undefin
  */
 export declare function envFileIn(args: readonly string[]): { file: string; rest: string[] };
 
+/** The variables that a file of variables sets, and that the environment does not set itself: an empty one counts as none. */
+export declare function fileVariables(file: string, environment?: Record<string, string | undefined>): Record<string, string | undefined>;
+
 /**
- * Gives the environment the variables that a file of variables sets, and that the environment does not set itself: only those that the
- * command asks for. A value that breaks the rule of its variable is an error.
+ * Gives the environment the variables that a file of variables sets, and that the environment does not set itself. It checks those that
+ * the command reads: a value that breaks the rule of its variable is an error.
  */
 export declare function loadVariables(file: string, names: readonly Variable[], environment?: Record<string, string | undefined>): void;
 

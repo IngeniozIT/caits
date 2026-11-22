@@ -14,6 +14,11 @@
  * @typedef {{ name: string | null; kind: string; from: string | null; line: number }} Export
  */
 /** @typedef {{ name: string | null; readonly: boolean; value: string | null; asConst: boolean; line: number }} Property a property of a class */
+/**
+ * A property that the constructor of a class declares with a parameter (`private readonly notes: NoteRepository`), and whether it is
+ * readonly.
+ * @typedef {{ name: string | null; readonly: boolean; line: number }} ParameterProperty
+ */
 /** @typedef {{ name: string | null; text: string }} TypeName a type that a signature names: its name when it is a name (`Note`), and its text */
 /**
  * A method of a class, or a property whose value is a function (`execute = async (): Promise<A> => …`), and what it returns: each type of
@@ -23,10 +28,11 @@
 /**
  * A class: its name; whether the file exports it, where it declares it, in a list (`export { A }`) or by default; the name of its parent
  * (`Base` for `extends Base` and `extends K.Base`) and the name that its parent starts from (`K` for `extends K.Base`, `Base` for
- * `extends Base`), or null; the interfaces that it implements, its properties, its methods, and its line.
+ * `extends Base`), or null; the interfaces that it implements, its properties, those that its constructor declares with its parameters,
+ * its methods, and its line.
  * @typedef {{
  *   name: string | null; exported: boolean; extends: string | null; extendsRoot: string | null; implements: string[]; properties: Property[];
- *   methods: Method[]; line: number
+ *   parameterProperties: ParameterProperty[]; methods: Method[]; line: number
  * }} Class
  */
 /**
@@ -41,8 +47,12 @@
  */
 /**
  * A call: the name that it calls, the name that its chain starts from (`test` for `test.skip(…)`), the properties that the call reads after
- * that name, up to the call (only and each for `test.only.each(…)`), its arguments that are strings, and its line.
- * @typedef {{ name: string | null; root: string | null; properties: string[]; args: (string | null)[]; line: number }} Call
+ * that name, up to the call (only and each for `test.only.each(…)`), its arguments that are strings, the name that it takes first
+ * (`container.setLazy(Greeter, …)` takes Greeter) or null, the text of what it takes first, and its line.
+ * @typedef {{
+ *   name: string | null; root: string | null; properties: string[]; args: (string | null)[]; subject: string | null; first: string | null;
+ *   line: number
+ * }} Call
  */
 /**
  * A pattern of `import.meta.glob(…)`, which the imports hold too, and the patterns of the same call that start with !, without the !: the
@@ -57,7 +67,8 @@
 /**
  * What the rules read in a file: see factsOf.
  * @typedef {{
- *   imports: string[]; imported: Imported[]; exports: Export[]; defaultArray: Item[] | null; classes: Class[]; constructed: (string | null)[];
+ *   imports: string[]; imported: Imported[]; exports: Export[]; defaultArray: Item[] | null; defaultFunction: boolean; classes: Class[];
+ *   constructed: (string | null)[];
  *   typeReferences: string[]; calls: Call[]; objectTypes: string[]; strings: string[]; tags: string[]; globs: Glob[];
  *   stylesheetImports: string[]; comments: string[]; lines: Lines
  * }} Facts
@@ -196,6 +207,10 @@ const classOf = (node, exported, lineOf, text) => ({
     asConst: member.value?.type === "TSAsExpression" && member.value.typeAnnotation?.typeName?.name === "const",
     line: lineOf(member)
   })),
+  parameterProperties: node.body.body.filter((/** @type {Node} */ member) => member.kind === "constructor")
+    .flatMap((/** @type {Node} */ member) => (member.value ?? member).params)
+    .filter((/** @type {Node} */ parameter) => parameter.type === "TSParameterProperty")
+    .map((/** @type {Node} */ { parameter, readonly }) => ({ name: (parameter.left ?? parameter).name ?? null, readonly: Boolean(readonly), line: lineOf(parameter) })),
   methods: node.body.body.filter((/** @type {Node} */ member) => !member.static && !member.computed
     && (((member.type === "MethodDefinition" || member.type === "ClassMethod") && member.kind === "method")
       || ((member.type === "PropertyDefinition" || member.type === "ClassProperty") && isFunction(member.value))))
@@ -226,13 +241,14 @@ export function stylesOf(node) {
  *   it comes from when the file exports it from another one;
  * - defaultArray: the items of `export default [ … ]`, with the calls of each item (`bind(X).to(Y)` calls bind, to), the name that the first
  *   call takes first (X), and the classes that the item builds, or null;
- * - classes: the classes, whether the file exports them, what they extend and implement, their properties, and the return types of their
- *   methods (a property whose value is a function counts as one);
+ * - defaultFunction: whether the file exports a function by default (`export default (container: Container) => { … }`);
+ * - classes: the classes, whether the file exports them, what they extend and implement, their properties, those that their constructor
+ *   declares with its parameters, and the return types of their methods (a property whose value is a function counts as one);
  * - constructed: the class of each `new X(…)`;
  * - typeReferences: the name of each type that the file names (`Note`, `globalThis.Request`), its arguments too (`Map<string, Note>` names Map
  *   and Note);
- * - calls: each call, with the properties that it reads after the name that it starts from, and the value of its arguments that are strings
- *   (null for the others);
+ * - calls: each call, with the properties that it reads after the name that it starts from, the value of its arguments that are strings
+ *   (null for the others), and what it takes first: its name when it is a name, and its text;
  * - objectTypes: the value of each `type: "…"` of an object literal;
  * - strings: every string of the code (comments and import paths aside: those of the imports, of `import(…)`, of the types that import, and
  *   the patterns of `import.meta.glob(…)`);
@@ -253,7 +269,8 @@ export function factsOf(program, text, comments = []) {
   const lineOf = node => node.loc?.start?.line ?? lineAt(node.start ?? 0);
   /** @type {Facts} */
   const facts = {
-    imports: [], imported: [], exports: [], defaultArray: null, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [],
+    imports: [], imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [],
+    objectTypes: [], strings: [],
     tags: [], globs: [], stylesheetImports: [], comments: comments.map(({ value }) => value),
     lines: { imports: [], constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: comments.map(({ start }) => lineAt(start)) }
   };
@@ -312,6 +329,7 @@ export function factsOf(program, text, comments = []) {
         for (const specifier of node.specifiers) listed.add(nameOf(specifier.local));
       }
       if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "Identifier") listed.add(node.declaration.name);
+      if (node.type === "ExportDefaultDeclaration" && (isFunction(node.declaration) || node.declaration.type === "FunctionDeclaration")) facts.defaultFunction = true;
       if (node.type === "ExportDefaultDeclaration" && node.declaration.type === "ArrayExpression") {
         facts.defaultArray = node.declaration.elements.map((/** @type {Node} */ element) => {
           /** @type {Item} */
@@ -335,7 +353,11 @@ export function factsOf(program, text, comments = []) {
       facts.lines.typeReferences.push(lineOf(node));
     }
     if (node.type === "CallExpression") {
-      facts.calls.push({ name: nameOf(node.callee), root: rootOf(node.callee), properties: propertiesOf(node.callee), args: node.arguments.map(stringOf), line: lineOf(node) });
+      const [first] = node.arguments;
+      facts.calls.push({
+        name: nameOf(node.callee), root: rootOf(node.callee), properties: propertiesOf(node.callee), args: node.arguments.map(stringOf),
+        subject: first?.type === "Identifier" ? first.name : null, first: first ? text.slice(first.start, first.end) : null, line: lineOf(node)
+      });
     }
     if (node.type === "ObjectExpression") {
       for (const property of node.properties) {

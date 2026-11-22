@@ -38,18 +38,19 @@ const USAGE = `Usage: caits <command>
   --help, -h           Shows this help, also after a command (caits init --help).
   --version            Shows the version of CAITS.
 
-\`caits dev\`, \`caits e2e\` and \`caits mutation\` read the variables that they use in a file of variables, when the environment does not
-give them: that of --env <file> (--env .infra/dev.env), else the .env file of the project. \`caits dev\` reads PORT, the port of the app
-(3000; 0 for any free port), HMR_PORT, the port that sends the changes of the code to the browser (24678), and ENVIRONMENT, the
-environment of the backend, whose di.<environment>.ts files go over the di.ts files; \`caits e2e\` reads ENVIRONMENT, which goes to the
-servers of the tests; \`caits mutation\` reads MUTATION_CONCURRENCY, how many processes test the mutants at once: a number (8), or a
-share of the cores of the processor (50%, by default). \`npm start\` reads PORT and ENVIRONMENT, with --env too (node dist/index.mjs --env
-.infra/prod.env). \`caits dev\` reads them when it starts: after a change of the file, start it again.`;
+\`caits dev\`, \`caits e2e\` and \`caits mutation\` read the variables of a file of variables, when the environment does not give them:
+that of --env <file> (--env .infra/dev.env), else the .env file of the project. The app gets every variable of the file: a di.ts reads
+one with container.env("NAME"). ENVIRONMENT, the environment of the backend, must be set: a di.ts gives the entries of one with
+container.inEnvironment. \`caits dev\` reads PORT too, the port of the app (3000; 0 for any free port), and HMR_PORT, the port that sends
+the changes of the code to the browser (24678); the variables of \`caits e2e\` go to the servers of the tests; \`caits mutation\` reads
+MUTATION_CONCURRENCY, how many processes test the mutants at once: a number (8), or a share of the cores of the processor (50%, by
+default). \`npm start\` reads its variables with --env too (node dist/index.mjs --env .infra/prod.env). \`caits dev\` reads them when it
+starts: after a change of the file, start it again. The tests of Vitest read .infra/test.env.`;
 
 /**
- * The commands that run a tool of quality/, whose code is in the folder quality/ of CAITS, and the variables that each one reads in its file
- * of variables (--env, else .env): those of the others stay as they are, even wrong. A command without variables reads no file, and its
- * --env goes to its tool.
+ * The commands that run a tool of quality/, whose code is in the folder quality/ of CAITS, and the variables that each one checks in its
+ * file of variables (--env, else .env): the others go to the environment as they are, for the app. A command without variables reads
+ * no file, and its --env goes to its tool.
  * @type {Map<string, readonly import("../src/server/ports.js").Variable[]>}
  */
 const TOOLS = new Map([

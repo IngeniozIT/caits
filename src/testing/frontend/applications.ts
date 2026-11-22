@@ -1,6 +1,6 @@
 /// <reference path="../../virtual-modules.d.ts" />
 import { bindings as testDi } from "virtual:kernel/frontend-test";
-import type { Binding } from "../../di/Container.js";
+import type { Binding } from "../../di/FrontendContainer.js";
 import { createFrontendWithBus } from "../../di/createFrontend.js";
 import { discoveredFrontends } from "../../di/discoveredFrontends.js";
 import type { Fetcher } from "../../di/Fetcher.js";

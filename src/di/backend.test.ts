@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { flushPromises } from "../testing/shared/time.js";
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A fresh backend module, with the controller class of the same fresh modules. */
 const fresh = async () => {
   vi.resetModules();
@@ -13,32 +12,33 @@ const greet = (name: string) => new Request(`http://localhost/api/greet?name=${n
 describe("the backend that serves the routes", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  test("starts on the first request, with the bindings of the di.ts of the contexts", async () => {
+  test("starts on the first request, with the entries of the di.ts of the contexts", async () => {
     const { controller, GreetHttpController } = await fresh();
 
     expect(await (await controller(GreetHttpController).handle(greet("Ada"))).json()).toEqual({ greeting: "Hello, Ada" });
   });
 
-  test("starts in the environment that ENVIRONMENT names: the di.<environment>.ts of each context over its di.ts", async () => {
+  test("starts in the environment that the variable ENVIRONMENT names: the entries of the environment replace the others", async () => {
     vi.stubEnv("ENVIRONMENT", "dev");
     const { controller, GreetHttpController } = await fresh();
 
     expect(await (await controller(GreetHttpController).handle(greet("Ada"))).json()).toEqual({ greeting: "Hi, Ada" });
   });
 
-  test("serves each request with a controller of its own, and a fresh correlation id", async () => {
-    const { controller, startBackend, GreetHttpController } = await fresh();
-    const backend = startBackend();
-    const correlations: string[] = [];
-    backend.subscribe(({ envelope }) => correlations.push(envelope.correlationId));
+  test("starts with the options given, as the variables that its container reads, and serves the requests from then on", async () => {
+    const { backend, controller, startBackend, GreetHttpController } = await fresh();
 
-    expect(controller(GreetHttpController)).not.toBe(controller(GreetHttpController));
-    await controller(GreetHttpController).handle(greet("Ada"));
-    await controller(GreetHttpController).handle(greet("Grace"));
-    await backend.settled();
+    const started = startBackend({ variables: { ENVIRONMENT: "dev" } });
 
-    expect(correlations).toEqual([expect.stringMatching(uuid), expect.stringMatching(uuid)]);
-    expect(new Set(correlations).size).toBe(2);
+    expect(backend()).toBe(started);
+    expect(await (await controller(GreetHttpController).handle(greet("Ada"))).json()).toEqual({ greeting: "Hi, Ada" });
+  });
+
+  test("gives a route its controller, which the backend builds once: one controller serves every request", async () => {
+    const { backend, controller, GreetHttpController } = await fresh();
+
+    expect(controller(GreetHttpController)).toBe(controller(GreetHttpController));
+    expect(controller(GreetHttpController)).toBe(backend().controller(GreetHttpController));
   });
 
   test("a request that comes while the backend stops gets it, not a new backend that nothing would stop", async () => {
@@ -59,10 +59,10 @@ describe("the backend that serves the routes", () => {
     await stopBackend();
   });
 
-  test("stops, then starts again on the next use: a new backend, with new instances", async () => {
-    const { backend, stopBackend, startBackend } = await fresh();
+  test("stops once the requests that the server still serves ended, then starts again on the next use: a new backend, with new instances", async () => {
+    const { backend, controller, stopBackend, startBackend, GreetHttpController } = await fresh();
     const first = startBackend();
-    expect(backend()).toBe(first);
+    const served = controller(GreetHttpController);
     let requestsEnd: () => void = () => {};
     let stopped = false;
     const stopping = stopBackend(new Promise<void>(resolve => { requestsEnd = resolve; })).then(() => { stopped = true; });
@@ -71,7 +71,17 @@ describe("the backend that serves the routes", () => {
     requestsEnd();
     await stopping;
     expect(backend()).not.toBe(first);
+    expect(controller(GreetHttpController)).not.toBe(served);
     await stopBackend();
     await stopBackend();
+  });
+
+  test("stops once the grace ended, even when a request still runs", async () => {
+    const { backend, stopBackend, startBackend } = await fresh();
+    const first = startBackend();
+
+    await stopBackend(new Promise(() => {}), AbortSignal.abort());
+
+    expect(backend()).not.toBe(first);
   });
 });

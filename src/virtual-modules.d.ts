@@ -1,18 +1,11 @@
 /** The modules of the kernel's Vite plugin (vite.js): the files of the contexts, by their path from the root of the project. */
 declare module "virtual:kernel/backend" {
-  import type { Binding } from "@ingenioz-it/caits/di/Container";
   import type { Translation } from "@ingenioz-it/caits/messaging/ContextMap";
   type Modules = Record<string, Record<string, unknown>>;
-  export const bindings: Record<string, readonly Binding[]>;
-  export const environments: Record<string, readonly Binding[]>;
+  export const definitions: Record<string, unknown>;
   export const handlers: Modules;
   export const controllers: Modules;
   export const maps: Record<string, Translation[]>;
-}
-
-declare module "virtual:kernel/backend-test" {
-  import type { Binding } from "@ingenioz-it/caits/di/Container";
-  export const bindings: Record<string, readonly Binding[]>;
 }
 
 declare module "virtual:kernel/frontend" {

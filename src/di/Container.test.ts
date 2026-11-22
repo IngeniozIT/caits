@@ -1,18 +1,16 @@
 import { describe, expect, test, vi } from "vitest";
 import { Token } from "../Token.js";
-import { bind, Container, type Binding } from "./Container.js";
+import { Container, type Definition } from "./Container.js";
 
 interface Clock { now(): string }
 const Clock = new Token<Clock>();
 class FixedClock implements Clock {
   now(): string { return "noon"; }
 }
+const midnight: Clock = { now: () => "midnight" };
 class Engine {}
 class Car {
   constructor(readonly engine: Engine, readonly clock: Clock) {}
-}
-class Greeter {
-  constructor(readonly greeting: string, readonly clock: Clock) {}
 }
 class Garage {
   constructor(readonly car: Car, readonly opening = "9:00") {}
@@ -25,6 +23,9 @@ type Limit = number;
 export const Limit = 3; // exported: only the code that the plugin writes after Gauge reads it
 class Gauge {
   constructor(readonly limit: Limit) {}
+}
+class Greeter {
+  constructor(readonly greeting: string, readonly clock: Clock) {}
 }
 class Chicken {
   constructor(readonly egg: Egg) {}
@@ -40,15 +41,10 @@ class FileShelf implements Shelf {
   put(): void {}
 }
 class Recorder {
-  constructor(readonly binding: Binding) {}
+  constructor(readonly definition: Definition) {}
 }
-class Counted {
-  static made = 0;
-  constructor() { Counted.made++; }
-}
-class Shop {
-  constructor(readonly counted: Counted, readonly clock: Clock) {}
-}
+const Dawn = new Token<Clock>();
+const Dusk = new Token<Clock>();
 /** What the resources released, in order. */
 const released: string[] = [];
 class Pool implements AsyncDisposable {
@@ -62,215 +58,203 @@ class Server implements AsyncDisposable {
   constructor(readonly cache: Cache) {}
   async [Symbol.asyncDispose](): Promise<void> { released.push("server"); }
 }
-/** Needs the clock of a request: a scope that binds a clock builds it for itself. */
-class Session implements Disposable {
-  constructor(readonly clock: Clock) {}
-  [Symbol.dispose](): void { released.push("session"); }
-}
-class Visit implements AsyncDisposable {
-  constructor(readonly session: Session) {}
-  async [Symbol.asyncDispose](): Promise<void> { released.push("visit"); }
-}
-/** Two engines, which nobody binds: one, built once. */
-class Pair {
-  constructor(readonly left: Engine, readonly right: Engine) {}
-}
-/** Takes the clock of a request when there is one. */
-class Watch {
-  constructor(readonly clock?: Clock) {}
-}
 type Socket = { readonly [Symbol.asyncDispose]: () => Promise<void> };
 const Socket = new Token<Socket>();
 const socket = (name: string): Socket => ({ [Symbol.asyncDispose]: async () => { released.push(name); } });
 const broken = (message: string) => ({ [Symbol.asyncDispose]: async () => { throw new Error(message); } });
 
 describe("a container", () => {
-  test.for([["a text", "Stryker was here", '"Stryker was here"'], ["nothing", undefined, "undefined"], ["an object without a key", {}, "{}"]])(
-    "refuses %s in place of a binding: a di.ts that gives one would lose it without a word",
-    ([, entry, shown]) => {
-      expect(() => new Container([entry] as never)).toThrow(`A di.ts gives bindings, made with bind(Key).to(…), .toValue(…) or .toFactory(…): ${shown as string} is not one`);
-    }
-  );
-
-  test("builds a class with its dependencies, and with the dependencies of these", () => {
-    const car = new Container([bind(Clock).to(FixedClock)]).get(Car);
-    expect(car.engine).toBeInstanceOf(Engine);
-    expect(car.clock.now()).toBe("noon");
-  });
-
-  test("gives a value bound to a token", () => {
-    const clock = { now: () => "midnight" };
-    expect(new Container([bind(Clock).toValue(clock)]).get(Clock)).toBe(clock);
-  });
-
-  test("gives the values of some parameters by their names, after a class or on the class itself", () => {
-    const container = new Container([
-      bind(Clock).to(FixedClock),
-      bind(Greeter).with({ greeting: "Hello" }).with({ greeting: "Hi" }),
-      bind(Garage).to(Garage).with({ opening: "8:00" })
-    ]);
-    expect(container.get(Greeter).greeting).toBe("Hi");
-    expect(container.get(Garage).opening).toBe("8:00");
-  });
-
-  test("makes a value the first time something needs it, then keeps it; a check makes nothing", () => {
-    const make = vi.fn(() => ({ now: () => "dawn" }));
-    const container = new Container([bind(Clock).toFactory(make)]);
-    container.check(Car);
-    expect(make).not.toHaveBeenCalled();
-    expect(container.get(Car).clock.now()).toBe("dawn");
-    expect(container.get(Clock)).toBe(container.get(Car).clock);
-    expect(make).toHaveBeenCalledTimes(1);
-  });
-
-  test("the last binding of a key wins", () => {
-    const clock = { now: () => "midnight" };
-    expect(new Container([bind(Clock).to(FixedClock), bind(Clock).toValue(clock)]).get(Clock)).toBe(clock);
-  });
-
-  test("gives one instance for each key, and a new instance each time it creates a class", () => {
-    const container = new Container([bind(Clock).to(FixedClock)]);
-    expect(container.get(Car)).toBe(container.get(Car));
-    expect(container.get(Clock)).toBe(container.get(Clock));
-    const created = container.create(Car);
-    expect(created).not.toBe(container.create(Car));
-    expect(created).not.toBe(container.get(Car));
-    expect(created.engine).toBe(container.get(Engine));
-  });
-
-  test("an optional parameter keeps its default value when its type has no token, or when nothing is bound to its token", () => {
-    const container = new Container();
-    expect(container.get(Radio).clock.now()).toBe("default");
-    expect(container.get(Radio).station).toBeUndefined();
-    expect(new Container([bind(Clock).to(FixedClock)]).get(Radio).clock.now()).toBe("noon");
-    expect(new Container([bind(Clock).to(FixedClock)]).get(Garage).opening).toBe("9:00");
-  });
-
-  test("a class without a constructor of its own is built with the dependencies of its parent", () => {
-    expect(new Container([bind(Clock).to(FixedClock)]).get(Truck).engine).toBeInstanceOf(Engine);
-  });
-
-  test("checks that it can build a class, without building anything", () => {
-    const container = new Container([bind(Clock).to(FixedClock)]);
-    container.check(Shop);
-    expect(Counted.made).toBe(0);
-    expect(container.get(Shop).counted).toBeInstanceOf(Counted);
-    expect(Counted.made).toBe(1);
-    expect(() => new Container().check(Shop)).toThrow("Nothing is bound to Shop → Clock");
-  });
-
-  test("tells which keys a binding covers", () => {
-    const container = new Container([bind(Clock).to(FixedClock)]);
-    expect(container.has(Clock)).toBe(true);
-    expect(container.has(Car)).toBe(false);
-  });
-
-  test("uses the value it is given for a key from now on, even after it built its own", () => {
-    const container = new Container([bind(Clock).to(FixedClock)]);
-    expect(container.get(Clock).now()).toBe("noon");
-    const clock = { now: () => "midnight" };
-    expect(container.use(Clock, clock)).toBe(clock);
-    expect(container.get(Clock)).toBe(clock);
-    expect(container.create(Car).clock).toBe(clock);
-    expect(container.has(Clock)).toBe(true);
-  });
-
-  describe("a child container, for a narrower life", () => {
-    test("asks its parent for what it does not bind: the parent builds it once for all its children", () => {
-      const parent = new Container([bind(Clock).to(FixedClock)]);
-      const first = parent.child([bind(Greeter).with({ greeting: "Hi" })]);
-      const second = parent.child([]);
-      expect(first.get(Greeter).clock).toBe(parent.get(Clock));
-      expect(second.get(Clock)).toBe(parent.get(Clock));
-      expect([first.has(Clock), first.has(Greeter), parent.has(Greeter)]).toEqual([true, true, false]);
+  describe("gives what an entry says", () => {
+    test("a value", () => {
+      const container = new Container();
+      container.setValue(Clock, midnight);
+      expect(container.get(Clock)).toBe(midnight);
     });
 
-    test("its own bindings come first", () => {
-      const clock = { now: () => "midnight" };
-      const parent = new Container([bind(Clock).to(FixedClock)]);
-      expect(parent.child([bind(Clock).toValue(clock)]).get(Car).clock).toBe(clock);
-      expect(parent.get(Clock).now()).toBe("noon");
+    test("another entry, by its key", () => {
+      const container = new Container();
+      container.setValue(Dawn, midnight);
+      container.setAlias(Clock, Dawn);
+      expect(container.get(Clock)).toBe(midnight);
     });
 
-    test("builds and keeps for itself a class that nobody binds", () => {
-      const parent = new Container([bind(Clock).to(FixedClock)]);
-      const child = parent.child([]);
-      expect(child.get(Engine)).toBe(child.get(Engine));
-      expect(child.get(Engine)).not.toBe(parent.get(Engine));
+    test("a class that it builds, once: the key and the class give the same instance", () => {
+      const container = new Container();
+      container.setAlias(Clock, FixedClock);
+      expect(container.get(Clock).now()).toBe("noon");
+      expect(container.get(Clock)).toBe(container.get(FixedClock));
     });
 
-    test("sees what its parent uses from now on", () => {
-      const parent = new Container([bind(Clock).to(FixedClock)]);
-      const child = parent.child([]);
-      const clock = parent.use(Clock, { now: () => "midnight" });
-      expect(child.get(Clock)).toBe(clock);
+    test("what a function makes the first time that something needs it, with the container: it keeps the value", () => {
+      const container = new Container();
+      const make = vi.fn((given: Container) => new Car(given.get(Engine), midnight));
+      container.setLazy(Car, make);
+      expect(make).not.toHaveBeenCalled();
+      const car = container.get(Car);
+      expect(car.engine).toBe(container.get(Engine));
+      expect(container.get(Car)).toBe(car);
+      expect(make).toHaveBeenCalledTimes(1);
+      expect(make).toHaveBeenCalledWith(container);
     });
 
-    test("what the parent binds never depends on what only the child binds", () => {
-      const child = new Container([bind(Car).to(Car)]).child([bind(Clock).to(FixedClock)]);
-      expect(() => child.get(Car)).toThrow("Nothing is bound to Car → Clock");
-      expect(() => child.check(Shop)).not.toThrow();
+    test("what a function makes each time that something needs it, with the container", () => {
+      const container = new Container();
+      const make = vi.fn((given: Container) => new Car(given.get(Engine), midnight));
+      container.setDynamic(Car, make);
+      const car = container.get(Car);
+      expect(container.get(Car)).not.toBe(car);
+      expect(container.get(Car).engine).toBe(car.engine);
+      expect(make).toHaveBeenCalledTimes(3);
+      expect(make).toHaveBeenCalledWith(container);
+    });
+
+    test("the last entry of a key replaces the one before it, whatever they are", () => {
+      const container = new Container();
+      container.setValue(Clock, midnight);
+      container.setAlias(Clock, FixedClock);
+      expect(container.get(Clock).now()).toBe("noon");
+
+      const other = new Container();
+      other.setLazy(Clock, () => new FixedClock());
+      other.setDynamic(Clock, () => midnight);
+      other.setValue(Clock, { now: () => "dusk" });
+      expect(other.get(Clock).now()).toBe("dusk");
     });
   });
 
-  describe("the scope of a request, a child that lives as long as its request", () => {
-    test("asks its parent for a class that nobody binds, when the class needs nothing that the scope binds: one instance for every request", () => {
-      const parent = new Container([bind(Pool).to(Pool)]);
-      const first = parent.scope([bind(Clock).to(FixedClock)]);
-      const second = parent.scope([]);
-      expect(first.get(Engine)).toBe(second.get(Engine));
-      expect(first.get(Server)).toBe(parent.get(Server));
-      expect(first.create(Garage).car.engine).toBe(parent.get(Engine));
-      // A parameter without a token, and a class that two parameters need, ask nothing of the scope.
-      const third = parent.scope([]);
-      expect(third.get(Radio)).toBe(second.get(Radio));
-      expect(first.get(Pair)).toBe(second.get(Pair));
-      // What the parent binds is the parent's, whatever it needs.
-      const session = new Session(new FixedClock());
-      const given = new Container([bind(Session).toValue(session)]);
-      expect(given.scope([bind(Clock).to(FixedClock)]).get(Visit)).toBe(given.scope([bind(Clock).to(FixedClock)]).get(Visit));
+  describe("builds a class that no entry gives", () => {
+    test("with its dependencies, and with the dependencies of these: one instance for each key", () => {
+      const container = new Container();
+      container.setAlias(Clock, FixedClock);
+      const car = container.get(Car);
+      expect(car.engine).toBeInstanceOf(Engine);
+      expect(car.clock.now()).toBe("noon");
+      expect(container.get(Car)).toBe(car);
+      expect(container.get(Garage).car).toBe(car);
+      expect(container.get(Engine)).toBe(car.engine);
     });
 
-    test("builds and keeps for itself a class that needs what the scope binds, itself or through a class that nobody binds, even as an optional parameter", () => {
-      const parent = new Container();
-      const first = parent.scope([bind(Clock).to(FixedClock)]);
-      const second = parent.scope([bind(Clock).to(FixedClock)]);
-      expect(first.get(Session)).toBe(first.get(Session));
-      expect(first.get(Session)).not.toBe(second.get(Session));
-      expect(first.get(Visit)).not.toBe(second.get(Visit));
-      expect(first.get(Car).engine).toBe(parent.get(Engine));
-      expect(first.get(Watch).clock).toBe(first.get(Clock));
-      expect(parent.get(Watch).clock).toBeUndefined();
+    test("a class without a constructor of its own is built with the dependencies of its parent", () => {
+      const container = new Container();
+      container.setAlias(Clock, FixedClock);
+      expect(container.get(Truck).engine).toBeInstanceOf(Engine);
     });
 
-    test("tells what is wrong as the container would: a token that nothing binds, a class without a token for its parameter, classes that need each other", () => {
-      expect(() => new Container().scope([]).get(Car)).toThrow("Nothing is bound to Car → Clock");
-      expect(() => new Container().scope([]).get(Gauge)).toThrow("Gauge needs a value for its parameter limit");
-      expect(() => new Container([bind(Clock).to(FixedClock)]).scope([]).get(Greeter)).toThrow("Greeter needs a value for its parameter greeting");
-      expect(() => new Container().scope([]).check(Chicken)).toThrow("Circular dependency: Chicken → Egg → Chicken");
+    test("an optional parameter keeps its default value when its type has no token, or when nothing defines its token", () => {
+      const container = new Container();
+      expect(container.get(Radio).clock.now()).toBe("default");
+      expect(container.get(Radio).station).toBeUndefined();
+      const withClock = new Container();
+      withClock.setAlias(Clock, FixedClock);
+      expect(withClock.get(Radio).clock.now()).toBe("noon");
+      expect(withClock.get(Garage).opening).toBe("9:00");
+    });
+  });
+
+  describe("in an environment", () => {
+    test("runs the entries of the environment that ENVIRONMENT names, with the container: they replace those written before", () => {
+      const container = new Container({ ENVIRONMENT: "test" });
+      container.setAlias(Clock, FixedClock);
+      const define = vi.fn((given: Container) => { given.setValue(Clock, midnight); });
+      container.inEnvironment("test", define);
+      expect(define).toHaveBeenCalledWith(container);
+      expect(container.get(Clock)).toBe(midnight);
     });
 
-    test("releases what it built and what it created, the last first, never what its parent built; then builds them again for what needs them", async () => {
-      released.length = 0;
-      const parent = new Container([bind(Pool).to(Pool)]);
-      const scope = parent.scope([bind(Clock).to(FixedClock)]);
-      const visit = scope.create(Visit);
-      scope.get(Server);
-      await scope.dispose();
-      expect(released).toEqual(["visit", "session"]);
-
-      expect(scope.create(Visit).session).not.toBe(visit.session);
-      await parent.dispose();
-      expect(released).toEqual(["visit", "session", "server", "cache", "pool"]);
+    test("leaves the entries of another environment, and all of them without ENVIRONMENT", () => {
+      const define = vi.fn();
+      new Container({ ENVIRONMENT: "prod" }).inEnvironment("test", define);
+      new Container().inEnvironment("test", define);
+      expect(define).not.toHaveBeenCalled();
     });
 
-    test("a plain child keeps for itself the classes that nobody binds, and releases none that it created", async () => {
-      released.length = 0;
-      const parent = new Container([bind(Clock).to(FixedClock)]);
-      const child = parent.child([]);
-      child.create(Visit);
-      await child.dispose();
-      expect(released).toEqual(["session"]);
+    test("gives the value of a variable of the environment", () => {
+      expect(new Container({ DATA_DIRECTORY: ".data/dev" }).env("DATA_DIRECTORY")).toBe(".data/dev");
+    });
+
+    test("refuses a variable that is absent or empty, by its name", () => {
+      const refusal = "The variable DATA_DIRECTORY is not set: give it in the file of variables of the environment, or in the environment itself";
+      expect(() => new Container().env("DATA_DIRECTORY")).toThrow(refusal);
+      expect(() => new Container({ DATA_DIRECTORY: "" }).env("DATA_DIRECTORY")).toThrow(refusal);
+    });
+
+    test("a function reads a variable only when something needs its value", () => {
+      const container = new Container({ ENVIRONMENT: "test" });
+      container.setLazy(Shelf, given => new FileShelf(given.env("SHELF_FILE")));
+      container.inEnvironment("test", given => { given.setValue(Shelf, { put: () => {} }); });
+      expect(() => container.get(Shelf)).not.toThrow();
+    });
+  });
+
+  describe("runs the di.ts of each context", () => {
+    test("with the container", () => {
+      const container = new Container();
+      const define = vi.fn((given: Container) => { given.setValue(Clock, midnight); });
+      container.load("src/backend/time/di.ts", define);
+      expect(define).toHaveBeenCalledWith(container);
+      expect(container.get(Clock)).toBe(midnight);
+    });
+
+    test("refuses a key that two di.ts define, and names the key and both files", () => {
+      const container = new Container({ ENVIRONMENT: "test" });
+      container.load("src/backend/time/di.ts", given => { given.setAlias(Clock, FixedClock); });
+      const refusal = "Clock is defined by src/backend/time/di.ts and by src/backend/shop/di.ts: one di.ts defines a key. Keep its entry in one of them: in the di.ts of shared for a key that the contexts share.";
+      expect(() => { container.load("src/backend/shop/di.ts", given => { given.setValue(Clock, midnight); }); }).toThrow(refusal);
+      expect(() => { container.load("src/backend/shop/di.ts", given => { given.inEnvironment("test", inside => { inside.setLazy(Clock, () => midnight); }); }); }).toThrow(refusal);
+      expect(container.get(Clock).now()).toBe("noon");
+    });
+
+    test("a di.ts replaces its own entries: below in the file, or in an environment", () => {
+      const container = new Container({ ENVIRONMENT: "test" });
+      container.load("src/backend/time/di.ts", given => {
+        given.setAlias(Clock, FixedClock);
+        given.setValue(Clock, { now: () => "dusk" });
+        given.inEnvironment("test", inside => { inside.setValue(Clock, midnight); });
+      });
+      expect(container.get(Clock)).toBe(midnight);
+    });
+
+    test("an entry written out of a di.ts belongs to no file: a di.ts replaces it, and each di.ts once", () => {
+      const container = new Container();
+      container.setAlias(Clock, FixedClock);
+      container.load("src/backend/shared/di.ts", given => { given.setValue(Clock, midnight); });
+      expect(container.get(Clock)).toBe(midnight);
+
+      const after = new Container();
+      after.load("src/backend/time/di.ts", () => {});
+      after.setAlias(Clock, FixedClock);
+      expect(() => { after.load("src/backend/shop/di.ts", given => { given.setValue(Clock, midnight); }); }).not.toThrow();
+    });
+
+    test("a di.ts that fails keeps no entry written after it", () => {
+      const container = new Container();
+      expect(() => { container.load("src/backend/time/di.ts", () => { throw new Error("broken di.ts"); }); }).toThrow("broken di.ts");
+      container.setAlias(Clock, FixedClock);
+      expect(() => { container.load("src/backend/shop/di.ts", given => { given.setValue(Clock, midnight); }); }).not.toThrow();
+    });
+  });
+
+  describe("replaces a dependency for a test", () => {
+    test("gives the value from now on, and gives it back", () => {
+      const container = new Container();
+      container.load("src/backend/time/di.ts", given => { given.setAlias(Clock, FixedClock); });
+      expect(container.replace(Clock, midnight)).toBe(midnight);
+      expect(container.get(Car).clock).toBe(midnight);
+    });
+
+    test.for([
+      ["the test asked for", (container: Container) => { container.get(Clock); }],
+      ["another key stands for", (container: Container) => { container.get(Dawn); }],
+      ["a class needs", (container: Container) => { container.get(Car); }],
+      ["a function read", (container: Container) => { container.get(Dusk); }]
+    ] as const)("refuses a key that %s already: what the container built keeps the former dependency", ([, use]) => {
+      const container = new Container();
+      container.setValue(Clock, new FixedClock());
+      container.setAlias(Dawn, Clock);
+      container.setLazy(Dusk, given => given.get(Clock));
+      use(container);
+      expect(() => container.replace(Clock, midnight)).toThrow("Clock is used already, and what the container built keeps it. Replace a dependency at the start of the test, before the app uses it; or keep the fake that the test gave, and change it.");
+      expect(container.get(Clock).now()).toBe("noon");
     });
   });
 
@@ -283,17 +267,23 @@ describe("a container", () => {
       expect(released).toEqual(["server", "cache", "pool"]);
     });
 
-    test("what a factory made, but not a value that a binding gives: the value belongs to whoever made it", async () => {
+    test("what a function made once, but neither a value nor what a function makes each time: they belong to whoever made them", async () => {
       released.length = 0;
-      const container = new Container([bind(Socket).toFactory(() => socket("made")), bind(Clock).toValue(socket("given") as unknown as Clock)]);
+      const container = new Container();
+      container.setLazy(Socket, () => socket("made once"));
+      container.setValue(Dawn, socket("given") as unknown as Clock);
+      container.setDynamic(Dusk, () => socket("made each time") as unknown as Clock);
       container.get(Socket);
-      container.get(Clock);
+      container.get(Dawn);
+      container.get(Dusk);
       await container.dispose();
-      expect(released).toEqual(["made"]);
+      expect(released).toEqual(["made once"]);
     });
 
-    test("what a factory made that holds nothing, as null or a number, it lets go", async () => {
-      const container = new Container([bind(Socket).toFactory(() => null as unknown as Socket), bind(Clock).toFactory(() => 3 as unknown as Clock)]);
+    test("what a function made that holds nothing, as null or a number, it lets go", async () => {
+      const container = new Container();
+      container.setLazy(Socket, () => null as unknown as Socket);
+      container.setLazy(Clock, () => 3 as unknown as Clock);
       container.get(Socket);
       container.get(Clock);
       await expect(container.dispose()).resolves.toBeUndefined();
@@ -309,18 +299,11 @@ describe("a container", () => {
       expect(container.get(Pool)).not.toBe(first);
     });
 
-    test("a child releases what it built, never what its parent built", async () => {
-      released.length = 0;
-      const parent = new Container([bind(Pool).to(Pool)]);
-      const child = parent.child([]);
-      expect(child.get(Server).cache.pool).toBe(parent.get(Pool));
-      await child.dispose();
-      expect(released).toEqual(["server", "cache"]);
-    });
-
     test("an instance that fails does not keep the others: the errors come together, after", async () => {
       released.length = 0;
-      const container = new Container([bind(Socket).toFactory(() => broken("socket stuck")), bind(Clock).toFactory(() => broken("clock stuck") as unknown as Clock)]);
+      const container = new Container();
+      container.setLazy(Socket, () => broken("socket stuck"));
+      container.setLazy(Clock, () => broken("clock stuck") as unknown as Clock);
       container.get(Pool);
       container.get(Socket);
       container.get(Clock);
@@ -332,44 +315,58 @@ describe("a container", () => {
     });
 
     test("one failure: its message says one", async () => {
-      const container = new Container([bind(Socket).toFactory(() => broken("socket stuck"))]);
+      const container = new Container();
+      container.setLazy(Socket, () => broken("socket stuck"));
       container.get(Socket);
       await expect(container.dispose()).rejects.toThrow("1 instance failed to release");
     });
   });
 
   describe("says what is wrong", () => {
-    test("a token that nothing is bound to, and the way to it", () => {
-      expect(() => new Container().get(Clock)).toThrow("Nothing is bound to Clock");
-      expect(() => new Container().get(Car)).toThrow("Nothing is bound to Car → Clock");
+    test("a token that nothing defines, and the way to it", () => {
+      const how = "define it in the di.ts of its context, with container.setAlias, setLazy, setDynamic or setValue";
+      expect(() => new Container().get(Clock)).toThrow(`Nothing defines Clock: ${how}`);
+      expect(() => new Container().get(Car)).toThrow(`Nothing defines Car → Clock: ${how}`);
+      const container = new Container();
+      container.setAlias(Dawn, Clock);
+      expect(() => container.get(Dawn)).toThrow(`Nothing defines Dawn → Clock: ${how}`);
     });
 
     test("a parameter whose type has no token, and how to give its value", () => {
-      expect(() => new Container([bind(Clock).to(FixedClock)]).get(Greeter)).toThrow("Greeter needs a value for its parameter greeting: give it with bind(Greeter).with({ greeting: … })");
-      expect(() => new Container().get(Gauge)).toThrow("Gauge needs a value for its parameter limit: its type Limit has no token (export const Limit = new Token<Limit>()), or give it with bind(Gauge).with({ limit: … })");
-      expect(new Container([bind(Gauge).with({ limit: 5 })]).get(Gauge).limit).toBe(5);
+      const container = new Container();
+      container.setAlias(Clock, FixedClock);
+      expect(() => container.get(Greeter)).toThrow("Greeter needs a value for its parameter greeting: build the class in a di.ts, with container.setLazy(Greeter, c => new Greeter(…))");
+      expect(() => container.get(Gauge)).toThrow("Gauge needs a value for its parameter limit: its type Limit has no token (export const Limit = new Token<Limit>()), or build the class in a di.ts, with container.setLazy(Gauge, c => new Gauge(…))");
     });
 
-    test("a parameter of the class bound to a port: its value goes after the binding of the port", () => {
-      expect(() => new Container([bind(Shelf).to(FileShelf)]).get(Shelf)).toThrow("Shelf needs a value for its parameter fileName: give it with bind(Shelf).to(FileShelf).with({ fileName: … })");
-      expect(new Container([bind(Shelf).to(FileShelf).with({ fileName: "shelf.json" })]).get(Shelf)).toEqual(new FileShelf("shelf.json"));
+    test("a parameter of the class that stands for a port: the way to the class", () => {
+      const container = new Container();
+      container.setAlias(Shelf, FileShelf);
+      expect(() => container.get(Shelf)).toThrow("Shelf → FileShelf needs a value for its parameter fileName: build the class in a di.ts, with container.setLazy(FileShelf, c => new FileShelf(…))");
     });
 
     test("a type whose module declares no token, as a port without its token: the error names the type", () => {
-      expect(() => new Container().get(Recorder)).toThrow("Recorder needs a value for its parameter binding: its type Binding has no token (export const Binding = new Token<Binding>()), or give it with bind(Recorder).with({ binding: … })");
+      expect(() => new Container().get(Recorder)).toThrow("Recorder needs a value for its parameter definition: its type Definition has no token (export const Definition = new Token<Definition>()), or build the class");
     });
 
-    test("a value for a parameter that the class does not have", () => {
-      expect(() => new Container([bind(Engine).with({ power: 1 })]).get(Engine)).toThrow("Engine has no parameter named power");
-      expect(() => new Container([bind(Clock).to(FixedClock), bind(Car).with({ engine: new Engine(), wheels: 4 })]).get(Car)).toThrow("Car has no parameter named wheels");
-    });
-
-    test("classes that need each other", () => {
+    test("classes that need each other, entries that read each other, a key that stands for itself", () => {
       expect(() => new Container().get(Chicken)).toThrow("Circular dependency: Chicken → Egg → Chicken");
+      const container = new Container();
+      container.setLazy(Dawn, given => given.get(Dusk));
+      container.setDynamic(Dusk, given => given.get(Dawn));
+      container.setAlias(Clock, Clock);
+      expect(() => container.get(Dawn)).toThrow("Circular dependency: Dawn → Dusk → Dawn");
+      expect(() => container.get(Clock)).toThrow("Circular dependency: Clock → Clock");
     });
 
     test("a class whose dependencies the build did not write", () => {
-      expect(() => new Container().create(hidden())).toThrow("Hidden declares no dependencies: the build must run the dependencies plugin");
+      expect(() => new Container().get(hidden())).toThrow("Hidden declares no dependencies: the build must run the dependencies plugin");
+    });
+
+    test("after an error, the way to the next key starts again", () => {
+      const container = new Container();
+      expect(() => container.get(Chicken)).toThrow("Circular dependency");
+      expect(() => container.get(Clock)).toThrow("Nothing defines Clock: define it");
     });
   });
 });

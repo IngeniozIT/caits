@@ -7,9 +7,9 @@ export type Published = { readonly event: DomainEvent; readonly envelope: Envelo
 const nextTurn = () => new Promise(resolve => { setTimeout(resolve, 0); });
 
 /**
- * A bus of the backend: carries events to the lines that turn them into input DTOs, and each input goes to its context. The shared bus
- * carries the events of shared to the lines of the context maps that hear them; the bus of a context carries its own events to the lines
- * of its map that react to them. The publisher never waits for the reactions; every failure is reported.
+ * A bus of the backend: carries events to the lines that turn them into input DTOs, and each input goes to its handler. The shared bus
+ * carries the events of shared to the lines of the context maps that hear them; the bus of the contexts carries the events of a context
+ * to the lines of its map that react to them. The publisher never waits for the reactions; every failure is reported.
  */
 export class BackendEventBus {
   private inFlight = new Set<Promise<void>>();
@@ -23,8 +23,8 @@ export class BackendEventBus {
     reportError: ReportError;
   }) {}
 
-  publish(event: DomainEvent, request: { readonly correlationId: string }): void {
-    this.redeliver(event, { eventId: this.options.nextEventId(), correlationId: request.correlationId });
+  publish(event: DomainEvent): void {
+    this.redeliver(event, { eventId: this.options.nextEventId() });
   }
 
   /** Carries an event again, in the envelope it was first published in: what a broker does when it delivers twice. */

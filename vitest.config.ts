@@ -15,6 +15,8 @@ export default defineConfig({
   test: {
     // The tests of the architecture check the engine of quality/ with the default rules, which `caits update` writes in a project.
     include: ["bin/**/*.test.ts", "quality/**/*.test.mjs", "src/**/*.test.ts"],
+    // The environment of the backend of the sample project: an app gives it in .infra/test.env.
+    env: { ENVIRONMENT: "test" },
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,js}"],

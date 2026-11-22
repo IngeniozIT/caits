@@ -1,11 +1,13 @@
 import { expect } from "vitest";
+import type { DomainEvent } from "../../DomainEvent.js";
 import type { TimerController } from "../../messaging/TimerController.js";
 import type { ServerSentEvent } from "../../messaging/sse.js";
 import { offerUpgrade, type Connection } from "../../messaging/upgrades.js";
 import { flushPromises } from "../shared/time.js";
-import type { startPresentationApplication } from "./presentationApplication.js";
+import type { RoomMessage, startPresentationApplication } from "./presentationApplication.js";
 
-type PresentationApplication = ReturnType<typeof startPresentationApplication>;
+/** What a scenario reads of the application of the presentation tests: a test gives its fakes to `use` itself. */
+type PresentationApplication = Omit<ReturnType<typeof startPresentationApplication>, "use">;
 
 /** The body of a request, and its type: a form, a text as it is, or JSON. */
 function bodyOf(body: unknown): RequestInit {
@@ -82,6 +84,9 @@ export class PresentationScenario {
   /** The client of the request: it leaves when the test has read the start of a stream. */
   private readonly client = new AbortController();
   private timer: (abstract new (...args: never[]) => TimerController<object>) | undefined;
+  private event: DomainEvent | undefined;
+  /** The messages that the rooms receive once the stream or the socket of the request is open. */
+  private readonly roomMessages: RoomMessage[] = [];
   /** The errors that the controller reports, as the test expects them: none by default. */
   private reported: readonly Error[] = [];
 
@@ -131,10 +136,10 @@ export class PresentationScenario {
   }
 
   /**
-   * Opens the socket, sends the messages of the client, then reads what the socket writes, as many messages as the test expects, and no
-   * more: then the client leaves. A message is the value of its JSON, `{ event, data }`; a string is the text of a message as it is. The
-   * socket stays open until then, and the controller reports no error, but those of `expectItToReport`. The signal that went with each
-   * DTO aborts when the client leaves: the handlers see it leave. A socket that writes on, as a feed, passes with its first messages.
+   * Opens the socket, gives the rooms their messages, sends the messages of the client, then reads what the socket writes, as many
+   * messages as the test expects, and no more: then the client leaves. A message is the value of its JSON, `{ event, data }`; a string
+   * is the text of a message as it is. The socket stays open until then, and the controller reports no error, but those of
+   * `expectItToReport`.
    */
   async expectTheSocketToReceive(...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToReceive");
@@ -151,9 +156,9 @@ export class PresentationScenario {
   }
 
   /**
-   * Opens the socket, sends the messages of the client, then lets the socket run, all its turns: the server writes these messages, then
-   * closes the socket with this code, 1011 when the controller fails. A message is the value of its JSON, a string the text of a message
-   * as it is. The signal that went with each DTO aborts then. The errors that the controller reported are in `app.reportedErrors`.
+   * Opens the socket, gives the rooms their messages, sends the messages of the client, then lets the socket run, all its turns: the
+   * server writes these messages, then closes the socket with this code, 1011 when the controller fails. A message is the value of its
+   * JSON, a string the text of a message as it is. The errors that the controller reported are in `app.reportedErrors`.
    */
   async expectTheSocketToClose(code: number, ...messages: unknown[]): Promise<void> {
     const { client, connection } = await this.openTheSocket("expectTheSocketToClose");
@@ -163,23 +168,27 @@ export class PresentationScenario {
     await this.leave(connection);
   }
 
-  /** Opens the socket of the request, then sends the messages of the client. */
+  /** Opens the socket of the request, gives the rooms their messages, then sends the messages of the client. */
   private async openTheSocket(step: string): Promise<{ client: SocketClient; connection: Connection }> {
     const client = this.socket;
     if (client === undefined || this.request === undefined) throw new Error(`PresentationScenario: call givenTheSocket(...) before ${step}(...).`);
     const response = await this.app.fetch(this.request);
     const { connection } = client;
     if (connection === undefined) throw new Error(`The socket did not open: the controller answered ${response.status} ${await response.text()}`);
+    this.giveTheRoomsTheirMessages();
     for (const text of client.sends) connection.onMessage(text);
     return { client, connection };
   }
 
-  /** The connection ends, as the client leaves, or as the close that the server asked ends: the signal of each DTO aborted. */
+  /** The connection ends, as the client leaves, or as the close that the server asked ends. */
   private async leave(connection: Connection): Promise<void> {
     connection.onClose();
     await flushPromises();
     this.app.messageBus.verify();
-    this.app.messageBus.verifyLeft();
+  }
+
+  private giveTheRoomsTheirMessages(): void {
+    for (const { room, event, data } of this.roomMessages) this.app.rooms.to(room).emit(event, data);
   }
 
   /** The timer controller whose turn the test runs, instead of a request. */
@@ -198,15 +207,18 @@ export class PresentationScenario {
     return this;
   }
 
-  /** The events that the application publishes when it receives the last message, before it answers: a stream writes them. */
-  givenTheApplicationPublishes(...events: object[]): this {
-    this.app.messageBus.publishTheLast(events);
+  /**
+   * A message that a room receives once the stream or the socket of the request is open, as an event controller writes it: the client
+   * gets it when the controller joined the room.
+   */
+  givenTheRoomReceives(room: string, event: string, data: unknown): this {
+    this.roomMessages.push({ room, event, data });
     return this;
   }
 
-  /** The application never answers the last message: its handler keeps running, while a stream writes what it published. */
-  givenTheApplicationKeepsRunning(): this {
-    this.app.messageBus.keepTheLastRunning();
+  /** The event that a handler publishes, instead of a request: the event controllers hear it. */
+  givenTheEvent(event: DomainEvent): this {
+    this.event = event;
     return this;
   }
 
@@ -217,7 +229,7 @@ export class PresentationScenario {
 
   /**
    * The errors that the controller reports, in their order, as one that fails in a way that it does not expect answers a problem of 500,
-   * and reports its error: `expectTheSocketToReceive` checks them, instead of no error.
+   * and reports its error: `expectTheSocketToReceive` and `expectTheRoomToReceive` check them, instead of no error.
    */
   expectItToReport(...errors: Error[]): this {
     this.reported = errors;
@@ -233,22 +245,21 @@ export class PresentationScenario {
   }
 
   /**
-   * Reads the whole stream of the response: its status, its headers (null for a header that it does not have), and its events, as a
-   * browser reads them, `{ event, id, data }`, with the value of the JSON of their data. A string is the text of the stream as it is, with
-   * its comments.
+   * Gives the event to the event controllers: this room receives these messages, `{ event, data }`, in their order, and no room receives
+   * another one. The event controllers report no error, but those of `expectItToReport`.
    */
-  async expectTheStreamToBe(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
-    const text = await (await this.stream(status, headers)).text();
-    if (typeof events === "string") expect(text).toBe(events);
-    else expect(eventsOf(text)).toEqual(events);
-    this.app.messageBus.verify();
+  expectTheRoomToReceive(room: string, ...messages: readonly { readonly event: string; readonly data: unknown }[]): void {
+    if (this.event === undefined) throw new Error("PresentationScenario: call givenTheEvent(...) before expectTheRoomToReceive(...).");
+    this.app.hear(this.event);
+    expect(this.app.rooms.received).toEqual(messages.map(message => ({ room, ...message })));
+    expect(this.app.reportedErrors, "the errors that the event controllers reported").toEqual(this.reported);
   }
 
   /**
-   * Reads the start of the stream of the response, as many events as the test expects, or as long as the text, then the client leaves:
-   * the test of a feed, or of a client that leaves. An event is `{ event, id, data }`, with the value of the JSON of its data; a string is
-   * the text of the start of the stream as it is, with its comments. The signal that went with each DTO aborts then: the handler sees the
-   * client leave.
+   * Reads the start of the stream of the response, as many events as the test expects, or as long as the text, then the client leaves: a
+   * stream of the rooms has no end. The rooms get their messages once the response came. The status and the headers of the response are
+   * checked (null for a header that it does not have). An event is `{ event, id, data }`, as a browser reads it, with the value of the
+   * JSON of its data; a string is the text of the start of the stream as it is, with its comments.
    */
   async expectTheStreamToStartWith(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
     const reader = (await this.stream(status, headers)).body!.getReader();
@@ -266,7 +277,6 @@ export class PresentationScenario {
     await reader.cancel();
     await flushPromises();
     this.app.messageBus.verify();
-    this.app.messageBus.verifyLeft();
   }
 
   private async stream(status: number, headers: Record<string, string | null>): Promise<Response> {
@@ -274,6 +284,7 @@ export class PresentationScenario {
     const response = await this.app.fetch(this.request);
     expect(response.status).toBe(status);
     for (const [name, value] of Object.entries(headers)) expect(response.headers.get(name), `header ${name}`).toBe(value);
+    this.giveTheRoomsTheirMessages();
     return response;
   }
 

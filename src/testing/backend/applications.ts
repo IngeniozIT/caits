@@ -2,17 +2,15 @@ import { createBackend } from "../../di/createBackend.js";
 import { discovered } from "../../di/discovered.js";
 import type { DomainEvent } from "../../DomainEvent.js";
 import type { Published } from "../../messaging/BackendEventBus.js";
-import { testBindings } from "./testBindings.js";
 
 type EventType<E extends DomainEvent> = abstract new (...args: never[]) => E;
 
-/** The whole backend, built from the bindings of its contexts with their test.di.ts over them, and predictable ids. For the tests of the context maps. */
+/** The whole backend, built from the di.ts of its contexts in the environment of the tests, with predictable ids. For the tests of the context maps. */
 export function createTestBackendApplication() {
   const reportedErrors: unknown[] = [];
   const published: Published[] = [];
   let eventIds = 0;
   const backend = createBackend(discovered, {
-    replace: testBindings,
     reportError: error => { reportedErrors.push(error); },
     nextEventId: () => `evt-${++eventIds}`
   });
@@ -29,25 +27,25 @@ export function createTestBackendApplication() {
 }
 
 /**
- * Every context, built from its di.ts with its test.di.ts over it, but alone: no context map hears, shares or reacts to an event. A test
- * sends input DTOs and reads the events of their context that the handlers published.
+ * Every context, built from its di.ts in the environment of the tests, but alone: no context map hears, shares or reacts to an event. A
+ * test sends input DTOs and reads the events of their context that the handlers published. It starts no timer and no event controller.
  */
 export function createTestApplication() {
   const published: DomainEvent[] = [];
   const reportedErrors: unknown[] = [];
   const alone = Object.fromEntries(Object.entries(discovered.contexts).map(([name, context]) => [name, { ...context, map: [] }]));
-  const backend = createBackend({ ...discovered, contexts: alone }, { replace: testBindings, reportError: error => { reportedErrors.push(error); } });
+  const backend = createBackend({ ...discovered, contexts: alone }, { reportError: error => { reportedErrors.push(error); } });
   backend.subscribeToContexts(event => { published.push(event); });
 
   return {
-    /**
-     * Sends an input DTO to the message bus of the context that handles it: with the signal of a client, `send(dto, { signal })`, its
-     * handler sees the client leave when the test aborts it.
-     */
+    /** Sends an input DTO to its handler. */
     send: backend.send,
-    /** The dependency with this token, built now if no handler needed it before. */
+    /** What a key stands for, built now if no handler needed it before: the Fake that the di.ts gives in the environment of the tests. */
     get: backend.get,
-    /** Gives the dependency that the app uses from now on: a test builds its own Fake, and keeps it to arrange and check it. */
+    /**
+     * Gives the dependency that the app uses in place of that of the di.ts: a test builds its own Fake, and keeps it to arrange and check
+     * it. It comes at the start of the test: the container refuses to replace what the app used already.
+     */
     use: backend.use,
     /** Every event the handlers published, in the order they published them. */
     published,

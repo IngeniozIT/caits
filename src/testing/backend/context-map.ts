@@ -10,7 +10,7 @@ export { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, t
 export { ContextMap } from "../../messaging/ContextMap.js";
 export type { TestBackendApplication } from "./applications.js";
 
-/** A test of a flow, with `app`: it connects the contexts with the context map, and uses the Fakes of the test.di.ts files. */
+/** A test of a flow, with `app`: it connects the contexts with the context map, and uses the Fakes of the environment of the tests. */
 export const backendTest = base.extend<{ app: TestBackendApplication }>({
   app: async ({}, use) => { await use(createTestBackendApplication()); }
 });

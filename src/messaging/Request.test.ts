@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, MAX_BODY_SIZE, Request, UnsupportedMediaTypeError } from "./Request.js";
+import { answered, BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, MAX_BODY_SIZE, Request, UnsupportedMediaTypeError, whenAnswered } from "./Request.js";
 
 /** A request of CAITS around a request of the web, which POSTs a body. */
 const post = (body: BodyInit | null, headers: Record<string, string> = {}) => new Request(new globalThis.Request("http://localhost/", { method: "POST", body, headers }));
@@ -170,5 +170,49 @@ describe("Request", () => {
     const error = new InvalidInputError("not a number", { input: "abc" });
     expect(error).toMatchObject({ name: "InvalidInputError", message: "not a number", details: { input: "abc" } });
     expect(error).toBeInstanceOf(Error);
+  });
+
+  describe("the answer of its controller", () => {
+    const asked = () => new Request(new globalThis.Request("http://localhost/"));
+
+    test("runs what waits for it, in the order that it came: nothing runs before the answer", () => {
+      const request = asked();
+      const steps: string[] = [];
+      whenAnswered(request, () => { steps.push("first"); });
+      whenAnswered(request, () => { steps.push("second"); });
+      expect(steps).toEqual([]);
+
+      answered(request);
+
+      expect(steps).toEqual(["first", "second"]);
+    });
+
+    test("runs each one once: a second answer runs only what came after the first", () => {
+      const request = asked();
+      const steps: string[] = [];
+      whenAnswered(request, () => { steps.push("first"); });
+      answered(request);
+
+      whenAnswered(request, () => { steps.push("second"); });
+      answered(request);
+      answered(request);
+
+      expect(steps).toEqual(["first", "second"]);
+    });
+
+    test("runs only what waits for this request", () => {
+      const [request, other] = [asked(), asked()];
+      const steps: string[] = [];
+      whenAnswered(request, () => { steps.push("this request"); });
+      whenAnswered(other, () => { steps.push("another request"); });
+
+      answered(request);
+
+      expect(steps).toEqual(["this request"]);
+    });
+
+    test("runs nothing when nothing waits for it", () => {
+      expect(() => { answered(asked()); }).not.toThrow();
+    });
   });
 });

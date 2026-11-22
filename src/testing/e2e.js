@@ -10,7 +10,7 @@ export { expect } from "@playwright/test";
 /**
  * The `test` of the end-to-end tests, which run on the production build. Each worker of Playwright starts a server of the app of its own,
  * on a free port, in the environment of the tests (ENVIRONMENT); before each test, its backend boots again, and builds each of its
- * dependencies again: a di.<environment>.ts that gives each backend a new data folder starts each test from an empty app. No test then
+ * dependencies again: a di.ts that gives each backend a new data folder in this environment starts each test from an empty app. No test then
  * depends on what another did, nor on their order, and the tests run at once. The pages and the requests of the
  * test reach its server. When a test fails, what the server printed during it goes with its report. Playwright makes a new context of the
  * browser for each test too: its cookies and its storage start empty.

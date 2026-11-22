@@ -13,8 +13,8 @@ import { ADDRESS } from "./ports.js";
 /** @import { Connection, Socket, Upgrade } from "../messaging/upgrades.js" */
 
 /**
- * What stops the backend: its feeds and its timers, then, once the requests that the server serves are done (the promise), what its
- * containers built. The signal aborts when the grace ends: the backend waits for its turns and its reactions until then at most.
+ * What stops the backend: its rooms and its timers, then, once the requests that the server serves are done (the promise), what its
+ * container built. The signal aborts when the grace ends: the backend waits for its turns and its reactions until then at most.
  * @typedef {(requestsDone: Promise<unknown>, graceOver: AbortSignal) => Promise<void>} Stop
  */
 

@@ -57,6 +57,6 @@ describe("the scenario of an application test", () => {
 
   test("a handler that gives an output fails a test that expects an error, and tells the output", async ({ app }) => {
     await expect(applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectTheErrorToBe(new Error("no voice")))
-      .rejects.toThrow('The message bus gave an output instead of an error: {"greeting":"Hello, Ada"}');
+      .rejects.toThrow(new Error('The message bus gave an output instead of an error: {"greeting":"Hello, Ada"}'));
   });
 });

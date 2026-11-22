@@ -147,8 +147,8 @@ describe("the command caits", () => {
 
   describe("the variables of the file of variables of the project", () => {
     /**
-     * A project whose Stryker and Playwright are fakes: each says the ports, the environment and the arguments that it gets, and another
-     * variable of the .env file. Its end-to-end tests have no server.
+     * A project whose Stryker and Playwright are fakes: each says the ports, the environment and the arguments that it gets, and a
+     * variable of the app in the .env file. Its end-to-end tests have no server.
      */
     function projectWithEnv(env: string) {
       const folder = newFolder();
@@ -167,11 +167,17 @@ describe("the command caits", () => {
     /** No port in the environment, nor ENVIRONMENT, nor DATA_DIR: an empty variable counts as none. */
     const none = { PORT: "", HMR_PORT: "", ENVIRONMENT: "", DATA_DIR: "" };
 
-    test("a command gives its tool only the variables of the file that it reads: the end-to-end tests take any free port, in the environment of the file", () => {
+    test("a command gives its tool every variable of the file, for the app: those that the command does not read too", () => {
       const folder = projectWithEnv("PORT=3177\nHMR_PORT=24777\nENVIRONMENT=e2e\nDATA_DIR=/data\n");
 
-      expect(run(false, folder, ["e2e"], none).stdout).toContain("playwright: port none, hmr none, environment e2e, data none, test --config quality/playwright.config.ts\n");
-      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr none, environment none, data none, run quality/stryker.config.mjs\n");
+      expect(run(false, folder, ["e2e"], none).stdout).toContain("playwright: port 3177, hmr 24777, environment e2e, data /data, test --config quality/playwright.config.ts\n");
+      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port 3177, hmr 24777, environment e2e, data /data, run quality/stryker.config.mjs\n");
+    });
+
+    test("a variable of the environment wins over the file", () => {
+      const folder = projectWithEnv("ENVIRONMENT=e2e\nDATA_DIR=/data\n");
+
+      expect(run(false, folder, ["e2e"], { ...none, DATA_DIR: "/other" }).stdout).toContain("playwright: port none, hmr none, environment e2e, data /other, test --config quality/playwright.config.ts\n");
     });
 
     test("--env gives the file of variables: the command reads its variables there, not in .env, and its tool gets the other arguments", () => {
@@ -181,7 +187,7 @@ describe("the command caits", () => {
 
       expect(run(false, folder, ["e2e", "--env", ".infra/e2e.env", "--grep", "notes"], none).stdout)
         .toContain("playwright: port none, hmr none, environment e2e, data none, test --config quality/playwright.config.ts --grep notes\n");
-      expect(run(false, folder, ["mutation", "--env=.infra/e2e.env"], none).stdout).toContain("stryker: port none, hmr none, environment none, data none, run quality/stryker.config.mjs --concurrency 6\n");
+      expect(run(false, folder, ["mutation", "--env=.infra/e2e.env"], none).stdout).toContain("stryker: port none, hmr none, environment e2e, data none, run quality/stryker.config.mjs --concurrency 6\n");
     });
 
     test("a file that --env gives and that is missing stops the command before its tool, and says why", () => {
@@ -213,7 +219,7 @@ describe("the command caits", () => {
       expect(status).toBe(1);
       expect(stdout).toBe("");
       expect(stderr).toBe('HMR_PORT is "43a1" in .env: a port is a whole number from 1 to 65535.\n');
-      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr none, environment none, data none, run quality/stryker.config.mjs\n");
+      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr 43a1, environment none, data none, run quality/stryker.config.mjs\n");
     });
   });
 

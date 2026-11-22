@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import marko from "@marko/run/vite";
 import { defineConfig } from "vitest/config";
-import { adapter, kernel, testProjects, wholeRouteTypes } from "@ingenioz-it/caits/vite";
+import { adapter, kernel, testProjects, testVariables, wholeRouteTypes } from "@ingenioz-it/caits/vite";
 
 /**
  * The folder of the stylesheets of the app. Sass looks in it after the folder of a stylesheet: each stylesheet of the routes loads the
@@ -30,13 +30,15 @@ export default defineConfig({
     // One project of Vitest per kind of test, which the name of each test says, as back:domain or front:presentation: each npm script
     // test:<kind> runs one (`npm run test:back:infra`), and test:back and test:front those of a side.
     projects: testProjects(),
+    // The variables of .infra/test.env: its ENVIRONMENT is the environment of the backend of each test. A variable of the terminal wins.
+    env: testVariables(),
     // A new project has no test yet. The coverage asks for the tests of the code as soon as there is code.
     passWithNoTests: true,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      // The bindings of the app (di.ts, di.<environment>.ts) too: the end-to-end tests run them, out of Vitest.
-      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts", "src/*/*/di.ts", "src/backend/*/di.*.ts"],
+      // The di.ts of each context too: the end-to-end tests run the entries of their environment, out of Vitest.
+      exclude: ["src/**/*.test.ts", "src/**/*.contract.ts", "src/**/test.di.ts", "src/*/*/di.ts"],
       reporter: ["text-summary", "text", "html"],
       reportsDirectory: "reports/coverage",
       thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 }

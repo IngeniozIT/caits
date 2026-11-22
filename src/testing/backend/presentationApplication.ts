@@ -2,41 +2,62 @@
 import "virtual:marko-run/__marko-run__router.js";
 import { fetch } from "@marko/run/router";
 import { controller, startBackend } from "../../di/backend.js";
-import { bind } from "../../di/Container.js";
+import { discovered } from "../../di/discovered.js";
 import type { DomainEvent } from "../../DomainEvent.js";
-import { ContextEvents } from "../../messaging/ContextEvents.js";
+import { EventController } from "../../messaging/EventController.js";
 import { MessageBus } from "../../messaging/MessageBus.js";
-import { RequestEvents } from "../../messaging/RequestEvents.js";
+import { Rooms } from "../../messaging/Rooms.js";
 import type { TimerController } from "../../messaging/TimerController.js";
 import { FakeMessageBus } from "../shared/FakeMessageBus.js";
-import { testBindings } from "./testBindings.js";
+
+type EventControllerClass = abstract new (...args: never[]) => EventController;
+
+/** A message that a room received: its room, the name of its event and its data. */
+export type RoomMessage = { readonly room: string; readonly event: string; readonly data: unknown };
+
+/** The rooms of the backend, which also keep each message that a room receives: the test of an event controller reads them. */
+class RecordingRooms extends Rooms {
+  readonly received: RoomMessage[] = [];
+
+  override to(room: string) {
+    const connections = super.to(room);
+    return {
+      emit: (event: string, data: unknown) => {
+        this.received.push({ room, event, data });
+        connections.emit(event, data);
+      }
+    };
+  }
+}
 
 /**
- * The real routes and controllers, over a bus that only records: each test says what the application answers. Each context has its
- * test.di.ts over its di.ts, as in the application tests.
+ * The real routes and controllers, over a bus that only records: each test says what the application answers. The handlers never run, and
+ * nothing starts: no timer, and no event controller hears the handlers. A test gives an event to the event controllers (`hear`).
  */
 export function startPresentationApplication() {
-  // The events that the application publishes, as the test says: the controllers that stream hear them, of their request and of their context.
-  const listeners = new Set<(event: DomainEvent) => void>();
-  // They never end: a feed ends when the client of the test leaves.
-  const events: ContextEvents = {
-    subscribe: listener => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    signal: new AbortController().signal
-  };
-  const messageBus = new FakeMessageBus(event => { for (const listener of [...listeners]) listener(event); });
   const reportedErrors: unknown[] = [];
   const reportError = (error: unknown) => { reportedErrors.push(error); };
-  // The handlers never run, but the backend checks what they need as it starts: the test.di.ts of each context gives it, from in the process.
-  const shared = [...testBindings.shared ?? [], bind(MessageBus).toValue(messageBus), bind(RequestEvents).toValue(events), bind(ContextEvents).toValue(events)];
-  startBackend({ reportError, replace: { ...testBindings, shared } });
+  const backend = startBackend({ reportError });
+  const messageBus = backend.use(MessageBus, new FakeMessageBus());
+  const rooms = backend.use(Rooms, new RecordingRooms(reportError));
+  const eventControllers = Object.values(discovered.contexts).flatMap(context => context.controllers)
+    .filter((type): type is EventControllerClass => type.prototype instanceof EventController);
 
   return {
     messageBus,
     reportedErrors,
-    /** Runs one turn of a timer controller, as the kernel does while the server runs, in a request of its own. Gives its rhythm. */
+    /**
+     * The dependency that the controllers get from now on, in place of the one that its entry gives: a test gives it before it uses the
+     * app, and keeps the fake that `use` gives back, as a FakeScheduler that it moves forward.
+     */
+    use: backend.use,
+    /** The rooms of the backend: a test writes a message to a room, as an event controller does, and reads what each room received. */
+    rooms,
+    /** Gives an event to each event controller, as the kernel does when a handler publishes it. */
+    hear(event: DomainEvent): void {
+      for (const type of eventControllers) controller(type).hear(event);
+    },
+    /** Runs one turn of a timer controller, as the kernel does while the server runs. Gives its rhythm. */
     async tick(timer: abstract new (...args: never[]) => TimerController<object>): Promise<number> {
       const turn = controller(timer);
       await turn.tick();

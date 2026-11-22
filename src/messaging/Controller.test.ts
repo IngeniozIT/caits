@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from "vitest";
 import { Controller, InvalidInputError, MAX_BODY_SIZE, problem } from "./Controller.js";
 import type { MessageBus } from "./MessageBus.js";
-import type { Request } from "./Request.js";
+import { whenAnswered, type Request } from "./Request.js";
+import { flushPromises } from "../testing/shared/time.js";
 
 class Double {
   constructor(readonly value: number) {}
@@ -28,30 +29,71 @@ class DoublingController extends Controller<Double, number> {
 
 const ask = (text: string) => new globalThis.Request("http://localhost/", { method: "POST", body: text, headers: { "content-type": "application/json" } });
 
+/** A controller over a bus whose handler the test writes: `received` holds all that the bus got with each DTO. */
 function busDoing(execute: (dto: Double) => Promise<number>) {
-  const received: Double[] = [];
+  const received: object[][] = [];
   const reported: unknown[] = [];
-  const bus: MessageBus = { send: (dto: object) => { received.push(dto as Double); return execute(dto as Double); } };
+  const bus: MessageBus = { send: (...sent: object[]) => { received.push(sent); return execute(sent[0] as Double); } };
   return { received, reported, controller: new DoublingController(bus, error => reported.push(error)) };
 }
 
 describe("Controller", () => {
-  test("gives the bus the DTO made from the request, and turns the output into the response", async () => {
+  test("gives the bus the DTO made from the request, alone, and turns the output into the response", async () => {
     const { received, controller } = busDoing(dto => Promise.resolve(dto.value * 2));
     const response = await controller.handle(ask("21"));
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("21 doubled is 42");
-    expect(received).toStrictEqual([new Double(21)]);
+    expect(received).toStrictEqual([[new Double(21)]]);
   });
 
-  test("gives the bus the signal of its request with the DTO: the handler sees its client leave", async () => {
-    const signals: (AbortSignal | undefined)[] = [];
-    const controller = new DoublingController({ send: (_dto, sending) => { signals.push(sending?.signal); return Promise.resolve(2); } });
-    const client = new AbortController();
-    await controller.handle(new globalThis.Request("http://localhost/", { method: "POST", body: "1", headers: { "content-type": "application/json" }, signal: client.signal }));
-    expect(signals.map(signal => signal?.aborted)).toEqual([false]);
-    client.abort();
-    expect(signals.map(signal => signal?.aborted)).toEqual([true]);
+  describe("tells that it answered the request, once it has the response", () => {
+    /** Writes each step of its answer, and the moment when CAITS knows that it answered. */
+    function telling(execute: (dto: Double) => Promise<number>, explain?: (error: unknown) => Response) {
+      const steps: string[] = [];
+      class TellingController extends DoublingController {
+        protected override toDto(request: Request): Promise<Double> {
+          whenAnswered(request, () => { steps.push("answered"); });
+          return super.toDto(request);
+        }
+
+        protected override async toResponse(output: number, request: Request): Promise<Response> {
+          await flushPromises();
+          steps.push("response");
+          return super.toResponse(output, request);
+        }
+
+        protected override async toErrorResponse(error: unknown, request: Request): Promise<Response> {
+          await flushPromises();
+          steps.push("error response");
+          return explain ? explain(error) : super.toErrorResponse(error, request);
+        }
+      }
+      return { steps, controller: new TellingController({ send: dto => execute(dto as Double) }, () => {}) };
+    }
+
+    test("the response to the output", async () => {
+      const { steps, controller } = telling(dto => Promise.resolve(dto.value * 2));
+      expect(await (await controller.handle(ask("21"))).text()).toBe("21 doubled is 42");
+      expect(steps).toEqual(["response", "answered"]);
+    });
+
+    test("the response to an error of the application", async () => {
+      const { steps, controller } = telling(() => Promise.reject(new RangeError("too big")));
+      expect((await controller.handle(ask("1"))).status).toBe(400);
+      expect(steps).toEqual(["error response", "answered"]);
+    });
+
+    test("the response to a request that cannot become a DTO", async () => {
+      const { steps, controller } = telling(() => Promise.reject(new Error("never called")));
+      expect((await controller.handle(ask('"abc"'))).status).toBe(422);
+      expect(steps).toEqual(["error response", "answered"]);
+    });
+
+    test("the internal error of a response that it cannot build", async () => {
+      const { steps, controller } = telling(() => Promise.reject(new Error("disk full")), () => { throw new TypeError("could not explain"); });
+      expect((await controller.handle(ask("1"))).status).toBe(500);
+      expect(steps).toEqual(["error response", "answered"]);
+    });
   });
 
   test("a request that cannot become a DTO is refused before the bus, and the controller says what that means", async () => {

@@ -1,6 +1,6 @@
 import type { MessageBus } from "./MessageBus.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
-import { BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, Request, UnsupportedMediaTypeError } from "./Request.js";
+import { answered, BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, Request, UnsupportedMediaTypeError } from "./Request.js";
 
 // The errors of a request that a controller reads, which its toErrorResponse answers.
 export { BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, MAX_BODY_SIZE, UnsupportedMediaTypeError } from "./Request.js";
@@ -31,12 +31,12 @@ export function errorResponseOf(error: unknown, reportError: ReportError): Respo
 }
 
 /**
- * Turns a request into an input DTO, sends it to the message bus of the request, and turns the output or the error into a response. It
- * reads the request through the Request of CAITS, which gives the content of the body at each call, and gives the bus the signal of the
- * request with the DTO: its handler sees its client leave.
+ * Turns a request into an input DTO, sends it to the message bus, and turns the output or the error into a response. It reads the
+ * request through the Request of CAITS, which gives the content of the body at each call. The kernel builds it once, for every request:
+ * what belongs to one request stays in its methods. A client that leaves stops no handler: a stop is a use case of its own.
  */
 export abstract class Controller<Dto extends object, Output> {
-  constructor(private bus: MessageBus, protected readonly reportError: ReportError = reportToConsole) {}
+  constructor(private readonly bus: MessageBus, protected readonly reportError: ReportError = reportToConsole) {}
 
   protected abstract toDto(request: Request): Dto | Promise<Dto>;
 
@@ -58,13 +58,15 @@ export abstract class Controller<Dto extends object, Output> {
     try {
       let output: Output;
       try {
-        output = await this.bus.send(await this.toDto(request), { signal: request.signal }) as Output;
+        output = await this.bus.send(await this.toDto(request)) as Output;
       } catch (error) {
         return await this.toErrorResponse(error, request);
       }
       return await this.toResponse(output, request);
     } catch (failure) {
       return errorResponseOf(failure, this.reportError);
+    } finally {
+      answered(request);
     }
   }
 }

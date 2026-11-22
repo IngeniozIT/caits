@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseSync } from "vite";
 import { describe, expect, test } from "vitest";
 import { declareDependencies } from "./declareDependencies.js";
@@ -146,5 +148,29 @@ export { a as b };
 export default function () {}
 class Plain {}`)).toBeUndefined();
     expect(written("export default class { constructor(name: string) {} }")).toBeUndefined();
+  });
+});
+
+describe("the classes of the kernel", () => {
+  const kernel = join(import.meta.dirname, "..");
+  /** The modules that the build of an app holds: the test tools stay out of it. */
+  const modules = readdirSync(kernel, { recursive: true, encoding: "utf8" })
+    .filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith(".d.ts") && !file.startsWith("testing/"));
+  const declaresValue = (code: string, name: string) => new RegExp(`^export (?:abstract )?(?:const|class|function|enum) ${name}\\b`, "m").test(code);
+
+  test("name in their constructors only the types that have a value: the build of an app warns of a token that no module exports", () => {
+    const withoutValue = modules.flatMap(file => {
+      const path = join(kernel, file);
+      const lines = declareDependencies(readFileSync(path, "utf8"), path, parseSync, [])?.split("\n") ?? [];
+      const sources = new Map(lines.flatMap(line => {
+        const imported = /^import \* as (\w+) from "(.+)\.js";$/.exec(line);
+        return imported ? [[imported[1], join(dirname(path), `${imported[2]}.ts`)] as const] : [];
+      }));
+      return [...lines.join("\n").matchAll(/(__dependencies_\d+)\["(\w+)"\]/g)]
+        .filter(([, alias, name]) => !declaresValue(readFileSync(sources.get(alias) ?? "", "utf8"), name))
+        .map(([, , name]) => `${file}: ${name}`);
+    });
+
+    expect(withoutValue).toEqual([]);
   });
 });

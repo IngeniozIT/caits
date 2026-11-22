@@ -1,5 +1,7 @@
 import { Token } from "../Token.js";
 
+export { bind, type Binding } from "./FrontendContainer.js";
+
 /** What the build writes next to each class: the parameters of its constructor, in order. */
 export const DEPENDENCIES = Symbol.for("kernel.dependencies");
 
@@ -12,34 +14,21 @@ export type Dependency = { readonly name: string; readonly type?: string; readon
 export type Concrete<T = unknown> = new (...args: never[]) => T;
 export type Key<T = unknown> = Token<T> | (abstract new (...args: never[]) => T);
 
-/** How the container gets what a key stands for: it builds a class, it gives a value, or it makes the value when something needs it. */
-export type Binding =
-  | { readonly key: Key; readonly to: Concrete; readonly values: Readonly<Record<string, unknown>> }
-  | { readonly key: Key; readonly value: unknown }
-  | { readonly key: Key; readonly make: () => unknown };
+/** What the di.ts of a context exports: the function that defines the entries of the context. */
+export type Definition = (container: Container) => void;
 
-type ClassBinding<T> = Binding & {
-  /** The values of some parameters of the class, by their names. */
-  with(values: Readonly<Record<string, unknown>>): ClassBinding<T>;
-};
-
-const toClass = <T>(key: Key<T>, to: Concrete, values: Readonly<Record<string, unknown>>): ClassBinding<T> =>
-  ({ key, to, values, with: more => toClass(key, to, { ...values, ...more }) });
-
-/**
- * Says what a key stands for: `bind(Port).to(Adapter)`, `bind(Token).toValue(value)`, `bind(Token).toFactory(() => value)`,
- * `bind(SomeClass).with({ parameter: value })`.
- */
-export function bind<T>(key: Key<T>) {
-  return {
-    to: <I extends T>(implementation: Concrete<I>): ClassBinding<T> => toClass(key, implementation, {}),
-    toValue: (value: T): Binding => ({ key, value }),
-    toFactory: (make: () => T): Binding => ({ key, make }),
-    with: (values: Readonly<Record<string, unknown>>): ClassBinding<T> => toClass(key, key as Concrete, values)
-  };
-}
+/** How the container gets what a key stands for: a value, another key, or a function that makes the value, once or at each get. */
+type Entry =
+  | { readonly value: unknown }
+  | { readonly alias: Key }
+  | { readonly make: (container: Container) => unknown; readonly kept: boolean };
 
 const describe = (route: readonly Key[]) => route.map(key => key.name).join(" → ");
+
+export const isKey = (value: unknown): value is Key => value instanceof Token || typeof value === "function";
+
+export const dependenciesOf = (type: Concrete): readonly Dependency[] | undefined =>
+  (type as unknown as { [DEPENDENCIES]?: readonly Dependency[] })[DEPENDENCIES];
 
 /** Releases an instance that holds a resource: with Symbol.asyncDispose, else Symbol.dispose. Another instance holds none. */
 async function release(instance: unknown): Promise<void> {
@@ -47,74 +36,93 @@ async function release(instance: unknown): Promise<void> {
   if (typeof asyncDispose === "function") await asyncDispose.call(instance);
   else if (typeof dispose === "function") dispose.call(instance);
 }
-const isKey = (value: unknown): value is Key => value instanceof Token || typeof value === "function";
 
 /**
- * Builds a class with its dependencies, and the dependencies of its dependencies. A key without a binding is built if it is a class.
- * Each key gives one instance; `create` gives a new instance of a class each time. A child container (for a context) has bindings of
- * its own, and asks its parent for the others: what the parent builds never depends on what only the child binds. The scope of a
- * request is a child too, which asks its parent even for a class that nobody binds, unless the class needs what the scope binds.
+ * Gives what each key stands for. A di.ts defines the entries: a value (`setValue`), another key (`setAlias`), a function that makes
+ * the value once (`setLazy`) or at each get (`setDynamic`). The function gets the container: it reads other entries, and the variables
+ * of the environment (`env`). A class without an entry is built with its dependencies, once. In a file, an entry replaces the entry of
+ * the same key written before it; `inEnvironment` writes the entries of one environment.
  */
 export class Container {
-  private readonly bindings = new Map<Key, Binding>();
+  private readonly entries = new Map<Key, Entry>();
+  /** The di.ts that defined each key. */
+  private readonly files = new Map<Key, string>();
+  /** The di.ts that runs. */
+  private file: string | undefined;
   private readonly built = new Map<Key, unknown>();
-  /** What it made, in order: what it built, and, for a scope, what it created. Its release goes the other way. */
+  /** What it made, in order. Its release goes the other way. */
   private readonly made = new Set<unknown>();
+  /** The keys that something asked for: what the container built holds what they gave. */
+  private readonly used = new Set<Key>();
+  /** The keys that it resolves now, in order: a key that comes twice is a cycle. */
+  private readonly resolving: Key[] = [];
 
-  constructor(bindings: readonly Binding[] = [], private readonly parent?: Container, private readonly isScope = false) {
-    for (const binding of bindings) {
-      // A di.ts that gives something else would lose it without a word: the kernel refuses it when it starts.
-      if (!isKey((binding as { key?: unknown } | undefined)?.key)) throw new Error(`A di.ts gives bindings, made with bind(Key).to(…), .toValue(…) or .toFactory(…): ${JSON.stringify(binding) ?? typeof binding} is not one`);
-      this.bindings.set(binding.key, binding);
-    }
+  constructor(private readonly variables: Readonly<Record<string, string | undefined>> = {}) {}
+
+  /** This value stands for the key. */
+  setValue<T>(key: Key<T>, value: T): void {
+    this.set(key, { value });
   }
 
-  /** A container whose bindings come first, and which asks this container for the others. */
-  child(bindings: readonly Binding[]): Container {
-    return new Container(bindings, this);
+  /** The other key stands for the key: its entry, or the class itself, which the container builds. */
+  setAlias<T>(key: Key<T>, other: Key<T>): void {
+    this.set(key, { alias: other });
+  }
+
+  /** The function makes the value the first time that something needs it. The container keeps the value. */
+  setLazy<T>(key: Key<T>, make: (container: Container) => T): void {
+    this.set(key, { make, kept: true });
+  }
+
+  /** The function makes a value each time that something needs it. */
+  setDynamic<T>(key: Key<T>, make: (container: Container) => T): void {
+    this.set(key, { make, kept: false });
+  }
+
+  /** Runs the function only in the environment of this name, the one that the variable ENVIRONMENT gives. */
+  inEnvironment(name: string, define: Definition): void {
+    if (this.variables.ENVIRONMENT === name) define(this);
+  }
+
+  /** The value of a variable of the environment. A variable that is absent or empty is an error. */
+  env(name: string): string {
+    const value = this.variables[name];
+    if (!value) throw new Error(`The variable ${name} is not set: give it in the file of variables of the environment, or in the environment itself`);
+    return value;
+  }
+
+  /** What the key stands for. */
+  get<T>(key: Key<T>): T {
+    return this.resolve(key) as T;
   }
 
   /**
-   * The container of a request, whose bindings come first. A class that nobody binds is built once, by this container, for every
-   * request: the scope builds it for itself only when the class needs what the scope binds, itself or through the classes that nobody
-   * binds. Its release releases what the scope built and the instances that it created.
+   * Runs the function of a di.ts, and remembers the file of each key that it defines. A key that another di.ts defined is refused:
+   * one value would win for the whole app, without a word.
    */
-  scope(bindings: readonly Binding[]): Container {
-    return new Container(bindings, this, true);
+  load(file: string, define: Definition): void {
+    this.file = file;
+    try {
+      define(this);
+    } finally {
+      this.file = undefined;
+    }
   }
 
-  /** Tells if a binding of this container, or of its parents, says what this key stands for. */
-  has(key: Key): boolean {
-    return this.bindings.has(key) || this.parent?.has(key) === true;
-  }
-
-  /** The instance of a key: built the first time something needs it, then kept. */
-  get<T>(key: Key<T>): T {
-    return this.resolve(key, [], true) as T;
-  }
-
-  /** A new instance of a class, with its dependencies: a scope releases it with what it built. */
-  create<T>(type: Concrete<T>): T {
-    const instance = this.build(type, {}, [type], true) as T;
-    if (this.isScope) this.made.add(instance);
-    return instance;
-  }
-
-  /** Makes sure that the container can build a class: each dependency has a binding, a value or a default. It builds nothing. */
-  check(type: Concrete): void {
-    this.build(type, {}, [type], false);
-  }
-
-  /** From now on, this value stands for the key. */
-  use<T, Given extends T>(key: Key<T>, value: Given): Given {
-    this.bindings.set(key, { key, value });
+  /**
+   * From now on, this value stands for the key: a test gives its own fake. A key that something asked for already is refused: what the
+   * container built would keep the former value.
+   */
+  replace<T, Given extends T>(key: Key<T>, value: Given): Given {
+    if (this.used.has(key)) throw new Error(`${key.name} is used already, and what the container built keeps it. Replace a dependency at the start of the test, before the app uses it; or keep the fake that the test gave, and change it.`);
+    this.entries.set(key, { value });
     return value;
   }
 
   /**
    * Releases what this container built, the last built first, so a dependency outlives what needs it: each instance with
-   * Symbol.asyncDispose or Symbol.dispose. A value that a binding gives belongs to whoever made it, and what the parent built to the
-   * parent. Every instance is released, even when another fails: the errors come together, after. What it released, it builds again if
+   * Symbol.asyncDispose or Symbol.dispose. A value that setValue gives, and what a setDynamic function makes, belong to whoever made them.
+   * Every instance is released, even when another fails: the errors come together, after. What it released, it builds again if
    * something needs it.
    */
   async dispose(): Promise<void> {
@@ -132,55 +140,48 @@ export class Container {
     if (errors.length > 0) throw new AggregateError(errors, `${errors.length} instance${errors.length === 1 ? "" : "s"} failed to release`);
   }
 
-  private resolve(key: Key, path: readonly Key[], make: boolean): unknown {
-    const binding = this.bindings.get(key);
-    if (!binding && this.parent?.has(key)) return this.parent.resolve(key, path, make);
-    // A token that nobody binds is the parent's error too.
-    if (!binding && this.isScope && !this.needsOwn(key as Concrete, new Set())) return this.parent!.resolve(key, path, make);
-    if (binding && "value" in binding) return binding.value;
+  private set(key: Key, entry: Entry): void {
+    if (this.file !== undefined) {
+      const other = this.files.get(key);
+      if (other !== undefined && other !== this.file) throw new Error(`${key.name} is defined by ${other} and by ${this.file}: one di.ts defines a key. Keep its entry in one of them: in the di.ts of shared for a key that the contexts share.`);
+      this.files.set(key, this.file);
+    }
+    this.entries.set(key, entry);
+  }
+
+  private resolve(key: Key): unknown {
+    this.used.add(key);
+    const entry = this.entries.get(key);
+    if (entry && "value" in entry) return entry.value;
     if (this.built.has(key)) return this.built.get(key);
-    const route = [...path, key];
-    if (path.includes(key)) throw new Error(`Circular dependency: ${describe(route)}`);
-    if (!binding && key instanceof Token) throw new Error(`Nothing is bound to ${describe(route)}`);
-    const instance = !binding ? this.build(key as Concrete, {}, route, make)
-      : "make" in binding ? (make ? binding.make() : undefined)
-      : this.build(binding.to, binding.values, route, make);
-    if (make) {
-      this.built.set(key, instance);
-      this.made.add(instance);
+    const route = [...this.resolving, key];
+    if (this.resolving.includes(key)) throw new Error(`Circular dependency: ${describe(route)}`);
+    if (!entry && key instanceof Token) throw new Error(`Nothing defines ${describe(route)}: define it in the di.ts of its context, with container.setAlias, setLazy, setDynamic or setValue`);
+    this.resolving.push(key);
+    try {
+      if (entry && "alias" in entry) return this.resolve(entry.alias);
+      const instance = entry ? entry.make(this) : this.build(key as Concrete);
+      if (!entry || entry.kept) {
+        this.built.set(key, instance);
+        this.made.add(instance);
+      }
+      return instance;
+    } finally {
+      this.resolving.pop();
     }
-    return instance;
   }
 
-  /** Whether a class needs what this container binds: itself, or through the classes that nobody binds. */
-  private needsOwn(type: Concrete, seen: Set<Key>): boolean {
-    const dependencies = (type as unknown as { [DEPENDENCIES]?: readonly Dependency[] })[DEPENDENCIES] ?? [];
-    return dependencies.some(({ token }) => {
-      const key = token?.();
-      if (!isKey(key) || seen.has(key)) return false;
-      seen.add(key);
-      // A token holds no dependencies: only a class that nobody binds leads further.
-      return this.bindings.has(key) || (!this.has(key) && this.needsOwn(key as Concrete, seen));
-    });
-  }
-
-  private build(type: Concrete, values: Readonly<Record<string, unknown>>, path: readonly Key[], make: boolean): unknown {
-    const dependencies = (type as unknown as { [DEPENDENCIES]?: readonly Dependency[] })[DEPENDENCIES];
+  private build(type: Concrete): unknown {
+    const dependencies = dependenciesOf(type);
     if (!dependencies && type.length > 0) throw new Error(`${type.name} declares no dependencies: the build must run the dependencies plugin`);
-    for (const name of Object.keys(values)) {
-      if (!dependencies?.some(dependency => dependency.name === name)) throw new Error(`${type.name} has no parameter named ${name}`);
-    }
     const args = (dependencies ?? []).map(({ name, type: typeName, token, optional }) => {
-      if (Object.hasOwn(values, name)) return values[name];
       const key = token?.();
-      // An optional parameter keeps its default value when its type has no token, or when nothing is bound to its token.
-      if (optional && (!isKey(key) || (key instanceof Token && !this.has(key)))) return undefined;
-      if (isKey(key)) return this.resolve(key, path, make);
-      const bound = path[path.length - 1];
-      const binding = bound === type ? `bind(${type.name})` : `bind(${bound.name}).to(${type.name})`;
+      // An optional parameter keeps its default value when its type has no token, or when nothing defines its token.
+      if (optional && (!isKey(key) || (key instanceof Token && !this.entries.has(key)))) return undefined;
+      if (isKey(key)) return this.resolve(key);
       const noToken = typeName ? `its type ${typeName} has no token (export const ${typeName} = new Token<${typeName}>()), or ` : "";
-      throw new Error(`${describe(path)} needs a value for its parameter ${name}: ${noToken}give it with ${binding}.with({ ${name}: … })`);
+      throw new Error(`${describe(this.resolving)} needs a value for its parameter ${name}: ${noToken}build the class in a di.ts, with container.setLazy(${type.name}, c => new ${type.name}(…))`);
     });
-    return make ? new type(...(args as never[])) : undefined;
+    return new type(...(args as never[]));
   }
 }

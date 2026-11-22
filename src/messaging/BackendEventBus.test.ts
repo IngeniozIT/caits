@@ -28,14 +28,22 @@ function eventBus(send: (input: object, envelope: Envelope) => Promise<unknown> 
 describe("a shared bus", () => {
   test("sends the inputs the map makes of an event, in an envelope of its own", async () => {
     const { bus, sent } = eventBus();
-    bus.publish(new Rang(2), { correlationId: "c1" });
+    bus.publish(new Rang(2));
     await bus.settled();
-    expect(sent).toEqual([[new Listen(2), { eventId: "e1", correlationId: "c1" }], [new Write("rang 2"), { eventId: "e1", correlationId: "c1" }]]);
+    expect(sent).toEqual([[new Listen(2), { eventId: "e1" }], [new Write("rang 2"), { eventId: "e1" }]]);
+  });
+
+  test("gives each event that it publishes a new id", async () => {
+    const { bus, sent } = eventBus();
+    bus.publish(new Rang(1));
+    bus.publish(new Rang(2));
+    await bus.settled();
+    expect(sent.map(([input, envelope]) => [input, envelope.eventId])).toEqual([[new Listen(1), "e1"], [new Write("rang 1"), "e1"], [new Listen(2), "e2"], [new Write("rang 2"), "e2"]]);
   });
 
   test("never makes the publisher wait for the reactions to start", async () => {
     const { bus, sent } = eventBus();
-    bus.publish(new Rang(1), { correlationId: "c1" });
+    bus.publish(new Rang(1));
     await Promise.resolve();
     expect(sent).toEqual([]);
     await bus.settled();
@@ -44,14 +52,14 @@ describe("a shared bus", () => {
 
   test("an event the map says nothing about goes nowhere", async () => {
     const { bus, sent } = eventBus();
-    bus.publish(new Fell(), { correlationId: "c1" });
+    bus.publish(new Fell());
     await bus.settled();
     expect(sent).toEqual([]);
   });
 
   test("reports every failure, and still sends the other inputs", async () => {
     const { bus, reported, sent } = eventBus(async input => { if (input instanceof Listen) throw new Error("listener down"); return "written"; });
-    bus.publish(new Rang(1), { correlationId: "c1" });
+    bus.publish(new Rang(1));
     await bus.settled();
     expect(sent).toHaveLength(2);
     expect(reported).toEqual([new Error("listener down")]);
@@ -59,7 +67,7 @@ describe("a shared bus", () => {
 
   test("a map that fails is reported too", async () => {
     const { bus, reported, sent } = eventBus();
-    bus.publish(new Explode(), { correlationId: "c1" });
+    bus.publish(new Explode());
     await bus.settled();
     expect(reported).toEqual([new Error("map down")]);
     expect(sent).toEqual([]);
@@ -67,29 +75,29 @@ describe("a shared bus", () => {
 
   test("delivers an event again in the envelope it was first published in", async () => {
     const { bus, sent } = eventBus();
-    bus.redeliver(new Rang(1), { eventId: "first", correlationId: "c0" });
+    bus.redeliver(new Rang(1), { eventId: "first" });
     await bus.settled();
-    expect(sent.map(([, envelope]) => envelope)).toEqual([{ eventId: "first", correlationId: "c0" }, { eventId: "first", correlationId: "c0" }]);
+    expect(sent.map(([, envelope]) => envelope)).toEqual([{ eventId: "first" }, { eventId: "first" }]);
   });
 
   test("lets anyone watch what is published, until they stop", () => {
     const { bus } = eventBus();
     const seen: unknown[] = [];
     const stop = bus.subscribe(published => seen.push(published));
-    bus.publish(new Fell(), { correlationId: "c1" });
+    bus.publish(new Fell());
     stop();
-    bus.publish(new Fell(), { correlationId: "c2" });
-    expect(seen).toEqual([{ event: new Fell(), envelope: { eventId: "e1", correlationId: "c1" } }]);
+    bus.publish(new Fell());
+    expect(seen).toEqual([{ event: new Fell(), envelope: { eventId: "e1" } }]);
   });
 
   test("carries events until it is settled: once the events, and the events their reactions published, are all carried", async () => {
     const steps: string[] = [];
     const { bus } = eventBus(async input => {
-      if (input instanceof Listen && input.times > 0) bus.publish(new Rang(input.times - 1), { correlationId: "c1" });
+      if (input instanceof Listen && input.times > 0) bus.publish(new Rang(input.times - 1));
       steps.push(JSON.stringify(input));
     });
     expect(bus.carrying).toBe(false);
-    bus.publish(new Rang(2), { correlationId: "c1" });
+    bus.publish(new Rang(2));
     expect(bus.carrying).toBe(true);
     await bus.settled();
     expect(bus.carrying).toBe(false);

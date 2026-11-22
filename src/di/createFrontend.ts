@@ -4,7 +4,7 @@ import type { EventSubscriber } from "../messaging/EventSubscriber.js";
 import { InProcessMessageBus } from "../messaging/InProcessMessageBus.js";
 import { createStore, type Store } from "../state/createStore.js";
 import type { Token } from "../Token.js";
-import { bind, Container, type Binding } from "./Container.js";
+import { bind, FrontendContainer, type Binding } from "./FrontendContainer.js";
 import type { FrontendModules } from "./discoverFrontends.js";
 import { Fetcher } from "./Fetcher.js";
 
@@ -17,7 +17,7 @@ type Handler = new () => { execute(input: unknown): unknown };
  */
 function build(context: FrontendModules, fetch: Fetcher, replace: readonly Binding[]) {
   const events = new FrontendEventBus<unknown>();
-  const container = new Container([bind(Fetcher).toValue(fetch), bind(EventPublisher).toValue(events), ...context.bindings, ...replace]);
+  const container = new FrontendContainer([bind(Fetcher).toValue(fetch), bind(EventPublisher).toValue(events), ...context.bindings, ...replace]);
   const bus = new InProcessMessageBus();
   // A handler is built for each DTO: it always gets the dependencies that the container holds at that time. A dependency that
   // nothing gives is refused now, not when a DTO arrives.

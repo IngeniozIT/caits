@@ -1,20 +1,21 @@
 import type { Translation } from "../messaging/ContextMap.js";
-import type { Binding } from "./Container.js";
+import type { Definition } from "./Container.js";
 
 export type Class = abstract new (...args: never[]) => unknown;
 export type UseCase = { readonly input: Class; readonly handler: Class };
 /**
- * A context of the backend: its bindings, its use cases, its controllers, and its context map: the events of shared that it hears, and
- * the events of its own that it shares or reacts to.
+ * A context of the backend: its use cases, its controllers, and its context map: the events of shared that it hears, and the events of
+ * its own that it shares or reacts to.
  */
-export type ContextModules = { bindings: readonly Binding[]; useCases: UseCase[]; controllers: Class[]; map: Translation[] };
-export type BackendModules = { shared: readonly Binding[]; contexts: Record<string, ContextModules> };
+export type ContextModules = { useCases: UseCase[]; controllers: Class[]; map: Translation[] };
+/** The backend: the di.ts of each context, with its file, that of shared first, and the contexts by their name. */
+export type BackendModules = { definitions: readonly (readonly [file: string, define: Definition])[]; contexts: Record<string, ContextModules> };
 
 type Modules = Record<string, Record<string, unknown>>;
 
+const SHARED = "shared";
+
 const contextOf = (path: string) => /backend\/([^/]+)\//.exec(path)![1];
-/** The environment of a di.<environment>.ts file. */
-const environmentOf = (path: string) => /\/di\.(.+)\.ts/.exec(path)![1];
 export const classesOf = (module: Record<string, unknown>) => Object.values(module).filter((value): value is Class => typeof value === "function");
 
 export function single<T>(found: T[], what: string): T {
@@ -55,35 +56,29 @@ export function linesIn<L>(path: string, map: unknown, isLine: (line: Partial<Re
 const isTranslation = ({ kind, event, inputs, events }: Partial<Record<string, unknown>>) =>
   typeof event === "function" && (kind === "shares" ? typeof events === "function" : (kind === "hears" || kind === "reacts") && typeof inputs === "function");
 
-/**
- * Turns the modules found in the backend folder (src/backend by default) into the contexts of the backend: a handler serves the input
- * DTO that its execute takes, and the context map of a context gives the events of shared that it hears, and those of its own that it
- * shares or reacts to. In an environment, as "dev", the bindings of the di.dev.ts of each context come after those of its di.ts, and
- * replace them: a context without a di.dev.ts keeps those of its di.ts.
- */
-export function discover(
-  found: { bindings: Record<string, readonly Binding[]>; environments: Record<string, readonly Binding[]>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> },
-  environment?: string
-): BackendModules {
-  const contexts: Record<string, ContextModules> = {};
-  const context = (path: string) => contexts[contextOf(path)] ??= { bindings: [], useCases: [], controllers: [], map: [] };
-  let shared: readonly Binding[] = [];
+/** The function that a di.ts exports: the kernel refuses another export when it starts, rather than lose what it holds without a word. */
+function definitionIn(path: string, exported: unknown): Definition {
+  if (typeof exported !== "function") throw new Error(`${path} exports the function that defines the entries of its context, export default (container: Container) => { … }: ${JSON.stringify(exported) ?? typeof exported} is not one`);
+  return exported as Definition;
+}
 
-  for (const [path, bindings] of Object.entries(found.bindings)) {
-    if (contextOf(path) === "shared") shared = bindings;
-    else context(path).bindings = bindings;
-  }
-  for (const [path, bindings] of Object.entries(found.environments)) {
-    if (environmentOf(path) !== environment) continue;
-    if (contextOf(path) === "shared") shared = [...shared, ...bindings];
-    else context(path).bindings = [...context(path).bindings, ...bindings];
-  }
+/**
+ * Turns the modules found in the backend folder (src/backend by default) into the backend: the di.ts of each context defines its entries
+ * in the container of the backend, that of shared first; a handler serves the input DTO that its execute takes; and the context map of
+ * a context gives the events of shared that it hears, and those of its own that it shares or reacts to.
+ */
+export function discover(found: { definitions: Record<string, unknown>; handlers: Modules; controllers: Modules; maps: Record<string, Translation[]> }): BackendModules {
+  const contexts: Record<string, ContextModules> = {};
+  const context = (path: string) => contexts[contextOf(path)] ??= { useCases: [], controllers: [], map: [] };
+  const definitions = Object.entries(found.definitions).map(([path, exported]) => [path, definitionIn(path, exported)] as const);
+
   for (const [path, module] of Object.entries(found.handlers)) context(path).useCases.push(useCaseOf(path, module));
   for (const [path, module] of Object.entries(found.controllers)) context(path).controllers.push(...classesOf(module));
   for (const [path, map] of Object.entries(found.maps)) {
-    if (contextOf(path) === "shared") throw new Error(`the backend context shared hears no other context: it has no context map (${path})`);
+    if (contextOf(path) === SHARED) throw new Error(`the backend context shared hears no other context: it has no context map (${path})`);
     context(path).map = linesIn(path, map, isTranslation, "@ingenioz-it/caits/messaging/ContextMap");
   }
 
-  return { shared, contexts };
+  const sharedFirst = [...definitions.filter(([path]) => contextOf(path) === SHARED), ...definitions.filter(([path]) => contextOf(path) !== SHARED)];
+  return { definitions: sharedFirst, contexts };
 }

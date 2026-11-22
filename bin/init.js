@@ -63,7 +63,8 @@ const EMPTY = fileURLToPath(new URL("../template/empty/", import.meta.url));
 /** The files of the template that the project names otherwise. */
 const NAMES = new Map([
   ["gitignore", ".gitignore"], ["nvmrc", ".nvmrc"], ["AGENTS", "AGENTS.md"],
-  ["infra/env.example", ".infra/.env.example"], ["infra/dev.env", ".infra/dev.env"], ["infra/prod.env", ".infra/prod.env"], ["infra/e2e.env", ".infra/e2e.env"]
+  ["infra/env.example", ".infra/.env.example"], ["infra/dev.env", ".infra/dev.env"], ["infra/prod.env", ".infra/prod.env"], ["infra/e2e.env", ".infra/e2e.env"],
+  ["infra/test.env", ".infra/test.env"]
 ]);
 
 /**
@@ -108,7 +109,7 @@ const PACKAGE = {
     ...testScripts("quality/vite.config.ts"),
     "test:e2e": "caits e2e --env .infra/e2e.env",
     "test:coverage": "vitest run --config quality/vite.config.ts --coverage --reporter=default --reporter=@ingenioz-it/caits/quality/test-docs/vitest-reporter",
-    "test:mutation": "caits mutation --env .infra/dev.env",
+    "test:mutation": "caits mutation --env .infra/test.env",
     tdd: "vitest --config quality/vite.config.ts",
     check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
   },

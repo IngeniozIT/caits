@@ -42,17 +42,17 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
 /** A small project that respects every rule: a backend context, a frontend context, the context map and the routes. */
 const project = {
-  "src/backend/notes/di.ts": `import { bind } from "@ingenioz-it/caits/di/Container";
+  "src/backend/notes/di.ts": `import type { Container } from "@ingenioz-it/caits/di/Container";
 import { NoteRepository } from "./domain/port/note-repository/NoteRepository.js";
 import { InMemoryNoteRepository } from "./infra/note-repository/in-memory-note-repository.js";
 
-export default [bind(NoteRepository).to(InMemoryNoteRepository)];
-`,
-  "src/backend/notes/di.e2e.ts": `import { bind } from "@ingenioz-it/caits/di/Container";
-import { NoteRepository } from "./domain/port/note-repository/NoteRepository.js";
-import { InMemoryNoteRepository } from "./infra/note-repository/in-memory-note-repository.js";
+export default (container: Container) => {
+  container.setAlias(NoteRepository, InMemoryNoteRepository);
 
-export default [bind(NoteRepository).to(InMemoryNoteRepository)];
+  container.inEnvironment("e2e", container => {
+    container.setLazy(NoteRepository, () => new InMemoryNoteRepository());
+  });
+};
 `,
   "src/backend/notes/domain/entity/Note.ts": `import { InvalidNoteError } from "#context/domain/error/InvalidNoteError.js";
 
@@ -87,7 +87,7 @@ describeNoteRepositoryContract();
 import { AddNoteOutput } from "./add-note.dto.js";
 
 export class AddNoteHandler {
-  constructor(private notes: NoteRepository) {}
+  constructor(private readonly notes: NoteRepository) {}
 
   execute(): AddNoteOutput { return new AddNoteOutput(); }
 }
@@ -99,7 +99,7 @@ export class AddNoteHttpController extends Controller {
   toDto(): AddNoteCommand { return new AddNoteCommand(); }
 }
 `,
-  "src/backend/shared/di.ts": "export default [];\n",
+  "src/backend/shared/di.ts": "export default () => {};\n",
   "src/backend/shared/domain/event/UserJoined.ts": "export class UserJoined {}\n",
   "src/backend/shared/domain/event/NotePosted.ts": "export class NotePosted {}\n",
   "src/backend/notes/context-map.ts": `import { share, when } from "@ingenioz-it/caits/messaging/ContextMap";
@@ -236,6 +236,8 @@ const backendRoute = "src/routes/_backend/api/notes/+handler.ts";
 const controller = "src/backend/notes/command/add-note/add-note.http.controller.ts";
 const backendAdapter = "src/backend/notes/infra/note-repository/in-memory-note-repository.ts";
 const frontendAdapter = "src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts";
+/** The imports of a di.ts of the backend that defines the key ReportError of the kernel. */
+const REPORT_ERROR = 'import type { Container } from "@ingenioz-it/caits/di/Container";\nimport { ReportError } from "@ingenioz-it/caits/messaging/ReportError";\n';
 /** The import of the SocketController of the kernel. */
 const SOCKET = 'import { SocketController } from "@ingenioz-it/caits/messaging/SocketController";\n';
 
@@ -244,7 +246,7 @@ const SOCKET = 'import { SocketController } from "@ingenioz-it/caits/messaging/S
  * rule, unless `expected` lists all the violations.
  */
 const cases = [
-  { rule: "container-built-by-kernel", breaks: "a handler makes a Container", files: { [handler]: "import type { AddNoteOutput } from \"./add-note.dto.js\";\nexport class AddNoteHandler { container = new Container(); execute(): AddNoteOutput { return new AddNoteOutput(); } }\n" } },
+  { rule: "container-built-by-kernel", breaks: "a handler makes a Container", files: { [handler]: "import type { AddNoteOutput } from \"./add-note.dto.js\";\nexport class AddNoteHandler { execute(): AddNoteOutput { new Container(); return new AddNoteOutput(); } }\n" } },
   { rule: "controllers-built-by-kernel", breaks: "a route makes its controller", files: { [backendRoute]: "export const POST = () => new AddNoteHttpController();\n" } },
 
   { rule: "domain-shape", breaks: "a file of the domain is in no folder of a kind", files: { "src/backend/notes/domain/helpers.ts": "export const trim = (text: string) => text.trim();\n" } },
@@ -311,6 +313,7 @@ const cases = [
     rule: "controllers-read-the-request-of-caits", breaks: "a controller reads the Request of the web",
     files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller { toDto(request: Request) {} }\n' }
   },
+  { rule: "handlers-and-controllers-immutable", breaks: "a handler keeps what it counts", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  private count = 0;\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' } },
   { rule: "frontend-event-shape", breaks: "the events hold a folder", files: { "src/frontend/notes/event/loaded/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' } },
   {
     rule: "event-file-exports-its-event", breaks: "an event file exports a constant too",
@@ -344,7 +347,9 @@ const cases = [
   { rule: "adapter-implements-port", breaks: "an adapter does not implement its port", files: { "src/backend/notes/infra/note-repository/file-note-repository.ts": "export class FileNoteRepository {}\n" } },
   { rule: "adapter-test-runs-contract", breaks: "the test of an adapter does not run the contract", files: { "src/backend/notes/infra/note-repository/file-note-repository.infra.test.ts": "test();\n" } },
 
-  { rule: "di-holds-bindings", breaks: "a di.ts builds its dependency", files: { "src/backend/notes/di.ts": "export default [new InMemoryNoteRepository()];\n" } },
+  { rule: "di-defines-entries", breaks: "a di.ts of the backend exports a list", files: { "src/backend/notes/di.ts": "export default [];\n" } },
+  { rule: "di-defines-own-keys", breaks: "the di.ts of a context defines a key of the kernel", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` } },
+  { rule: "di-holds-bindings", breaks: "a di.ts of the frontend builds its dependency", files: { "src/frontend/notes/di.ts": "export default [new HttpNotesGateway()];\n" } },
   { rule: "di-read-by-kernel", breaks: "a handler imports the di.ts", files: { [handler]: 'import "#context/di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
 
   { rule: "sides-hold-contexts", breaks: "src/backend holds a helper", files: { "src/backend/helpers.ts": "export const trim = (text: string) => text.trim();\n" } },
@@ -453,10 +458,10 @@ describe("the architecture rules", () => {
  */
 const messages = [
   { rule: "container-built-by-kernel", branch: "in a context", files: { [handler]: "import type { AddNoteOutput } from \"./add-note.dto.js\";\nexport class AddNoteHandler {\n  container = new Container();\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n" }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 3, "This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove `new Container(…)`, and bind what it holds in src/backend/notes/di.ts."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 3, "This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove `new Container(…)`, and give what it holds in src/backend/notes/di.ts."]
     ] },
   { rule: "container-built-by-kernel", branch: "out of a context", files: { [backendRoute]: `${project[backendRoute]}export const container = new Container();\n` }, expected: [
-      ["src/routes/_backend/api/notes/+handler.ts", 5, "This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove `new Container(…)`, and bind what it holds in the di.ts of the context that uses it."]
+      ["src/routes/_backend/api/notes/+handler.ts", 5, "This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove `new Container(…)`, and give what it holds in the di.ts of the context that uses it."]
     ] },
   { rule: "controllers-built-by-kernel", branch: "in a route", files: { [backendRoute]: "export const POST = () => new AddNoteHttpController();\n" }, expected: [
       ["src/routes/_backend/api/notes/+handler.ts", 1, "This file builds AddNoteHttpController with `new`, but only the kernel builds a controller, with its dependencies. Ask the kernel for it with `controller(AddNoteHttpController)`, from @ingenioz-it/caits/di/backend."]
@@ -745,10 +750,10 @@ const messages = [
     ]
   },
   {
-    rule: "use-cases-isolated", branch: "a stream controller that imports the DTO of another use case, as any controller",
-    files: { "src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts": 'import { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesStreamController extends StreamController { toDto() { return new ForgetNotesCommand(); } }\n' },
+    rule: "use-cases-isolated", branch: "a timer controller that imports the DTO of another use case, as any controller",
+    files: { "src/backend/notes/query/follow-notes/follow-notes.timer.controller.ts": 'import { ForgetNotesCommand } from "#context/command/forget-notes/forget-notes.dto.js";\n\nexport class FollowNotesTimerController extends TimerController { toDto() { return new ForgetNotesCommand(); } }\n' },
     expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts", 1, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.dto.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move this controller into src/backend/notes/command/forget-notes/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give."]
+      ["src/backend/notes/query/follow-notes/follow-notes.timer.controller.ts", 1, "The use case query/follow-notes imports src/backend/notes/command/forget-notes/forget-notes.dto.js, a file of the use case command/forget-notes, but a use case imports nothing from another one: each changes, and goes, alone. Move this controller into src/backend/notes/command/forget-notes/, since a controller sends the DTO of its own use case: only a socket controller sends those of the other use cases of its context too, which its messages give."]
     ]
   },
   {
@@ -832,35 +837,35 @@ const messages = [
   { rule: "handler-answers-output", branch: "a DTO that the handler imports without the extension of its file", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto";\n\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a controller of another name than its file", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class PostNoteController extends Controller {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a class that extends nothing", files: { [controller]: "export class AddNoteHttpController {}\n" }, expected: [
-      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "AddNoteHttpController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "AddNoteHttpController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
     ] },
   { rule: "controller-extends-controller", branch: "a class that is not exported", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nclass AddNoteHttpController extends Controller {}\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 3, "AddNoteHttpController is not exported, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 3, "AddNoteHttpController is not exported, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
     ] },
   { rule: "controller-extends-controller", branch: "a class whose name does not end with Controller", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttp extends Controller {}\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 3, "AddNoteHttp does not end with Controller, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 3, "AddNoteHttp does not end with Controller, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class AddNoteHttpController extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
     ] },
   { rule: "controller-extends-controller", branch: "a timer controller", files: { "src/backend/notes/command/purge-notes/purge-notes.timer.controller.ts": 'import { TimerController } from "@ingenioz-it/caits/messaging/TimerController";\n\nexport class PurgeNotesTimerController extends TimerController {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a timer controller that extends nothing", files: { "src/backend/notes/command/purge-notes/purge-notes.timer.controller.ts": "export class PurgeNotesTimerController {}\n" }, expected: [
-      ["src/backend/notes/command/purge-notes/purge-notes.timer.controller.ts", 1, "PurgeNotesTimerController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class PurgeNotesTimerController extends TimerController`, with TimerController from @ingenioz-it/caits/messaging/TimerController."]
+      ["src/backend/notes/command/purge-notes/purge-notes.timer.controller.ts", 1, "PurgeNotesTimerController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class PurgeNotesTimerController extends TimerController`, with TimerController from @ingenioz-it/caits/messaging/TimerController."]
     ] },
-  { rule: "controller-extends-controller", branch: "a stream controller", files: { "src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts": 'import { StreamController } from "@ingenioz-it/caits/messaging/StreamController";\n\nexport class FollowNotesStreamController extends StreamController {}\n' }, expected: [] },
-  { rule: "controller-extends-controller", branch: "a stream controller that extends nothing", files: { "src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts": "export class FollowNotesStreamController {}\n" }, expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.stream.controller.ts", 1, "FollowNotesStreamController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesStreamController extends StreamController`, with StreamController from @ingenioz-it/caits/messaging/StreamController."]
+  { rule: "controller-extends-controller", branch: "an event controller", files: { "src/backend/notes/query/follow-notes/follow-notes.event.controller.ts": 'import { EventController } from "@ingenioz-it/caits/messaging/EventController";\n\nexport class FollowNotesEventController extends EventController {}\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "an event controller that extends nothing", files: { "src/backend/notes/query/follow-notes/follow-notes.event.controller.ts": "export class FollowNotesEventController {}\n" }, expected: [
+      ["src/backend/notes/query/follow-notes/follow-notes.event.controller.ts", 1, "FollowNotesEventController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class FollowNotesEventController extends EventController`, with EventController from @ingenioz-it/caits/messaging/EventController."]
     ] },
   { rule: "controller-extends-controller", branch: "a socket controller", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { SocketController } from "@ingenioz-it/caits/messaging/SocketController";\n\nexport class FollowNotesSocketController extends SocketController {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a socket controller under another name", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { SocketController as Socket } from "@ingenioz-it/caits/messaging/SocketController";\n\nexport class FollowNotesSocketController extends Socket {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a controller through the namespace of its module", files: { [controller]: 'import * as Kernel from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Kernel.Controller {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a controller that a list exports", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nclass AddNoteHttpController extends Controller {}\nexport { AddNoteHttpController };\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a class that extends a controller that the kernel does not give", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": "class SocketController {}\nexport class FollowNotesSocketController extends SocketController {}\n" }, expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "FollowNotesSocketController extends a SocketController that the file does not import from the kernel, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 2, "FollowNotesSocketController extends a SocketController that the file does not import from the kernel, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
     ] },
-  { rule: "controller-extends-controller", branch: "a controller of another kind than the name of its file says", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { StreamController } from "@ingenioz-it/caits/messaging/StreamController";\n\nexport class FollowNotesSocketController extends StreamController {}\n' }, expected: [] },
+  { rule: "controller-extends-controller", branch: "a controller of another kind than the name of its file says", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": 'import { EventController } from "@ingenioz-it/caits/messaging/EventController";\n\nexport class FollowNotesSocketController extends EventController {}\n' }, expected: [] },
   { rule: "controller-extends-controller", branch: "a socket controller that extends nothing", files: { "src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts": "export class FollowNotesSocketController {}\n" }, expected: [
-      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "FollowNotesSocketController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
+      ["src/backend/notes/query/follow-notes/follow-notes.socket.controller.ts", 1, "FollowNotesSocketController extends nothing, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class FollowNotesSocketController extends SocketController`, with SocketController from @ingenioz-it/caits/messaging/SocketController."]
     ] },
   { rule: "controller-extends-controller", branch: "no class", files: { [controller]: "export const handle = () => null;\n" }, expected: [
-      ["src/backend/notes/command/add-note/add-note.http.controller.ts", undefined, "add-note.http.controller.ts holds no exported class …Controller, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write `export class …Controller extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", undefined, "add-note.http.controller.ts holds no exported class …Controller, but a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write `export class …Controller extends Controller`, with Controller from @ingenioz-it/caits/messaging/Controller."]
     ] },
   { rule: "controllers-read-the-request-of-caits", branch: "the Request of CAITS", files: { [controller]: `import { Controller } from "@ingenioz-it/caits/messaging/Controller";
 import type { Request } from "@ingenioz-it/caits/messaging/Request";
@@ -897,6 +902,24 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "controllers-read-the-request-of-caits", branch: "an adapter that builds the Request of the web", files: { [backendAdapter]: "export const asked = (url: string): Request => new Request(url);\n" }, expected: [] },
 
+  { rule: "handlers-and-controllers-immutable", branch: "a handler whose constructor declares a property that is not readonly", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  constructor(private readonly notes: NoteRepository, private clock: Clock, plain: number) {}\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 4, "AddNoteHandler has the property clock, which is not readonly, but a handler is immutable: the kernel builds a handler once, and it serves every request. Write `readonly clock`, and keep what belongs to one request in the method that serves it."]
+    ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler with properties of its own, readonly or not", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  private readonly limit = 10;\n  private count = 0;\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 4, "AddNoteHandler has the property limit, but a handler has no property but those that its constructor declares readonly, its dependencies: the kernel builds a handler once, and it serves every request. Make limit a constant of the file, or a dependency of the constructor."],
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 5, "AddNoteHandler has the property count, which is not readonly, but a handler is immutable: the kernel builds a handler once, and it serves every request. Write `readonly count`, and keep what belongs to one request in the method that serves it."]
+    ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler whose execute is a property", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  execute = (): AddNoteOutput => new AddNoteOutput();\n}\n' }, expected: [] },
+  { rule: "handlers-and-controllers-immutable", branch: "a class that the handler file does not export", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nclass Count {\n  value = 0;\n}\n\nexport class AddNoteHandler {\n  execute(): AddNoteOutput { void new Count(); return new AddNoteOutput(); }\n}\n' }, expected: [] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler without a name", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport default class {\n  count = 0;\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 4, "Its class has the property count, which is not readonly, but a handler is immutable: the kernel builds a handler once, and it serves every request. Write `readonly count`, and keep what belongs to one request in the method that serves it."]
+    ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a controller with properties that are not readonly", files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller {\n  protected readonly maxSize = 10;\n  private sent = 0;\n\n  constructor(bus: MessageBus, private rooms: Rooms, private readonly clock: Clock) { super(bus); }\n}\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 5, "AddNoteHttpController has the property sent, which is not readonly, but a controller is immutable: the kernel builds a controller once, and it serves every request. Write `readonly sent`, and keep what belongs to one request in the method that serves it."],
+      ["src/backend/notes/command/add-note/add-note.http.controller.ts", 7, "AddNoteHttpController has the property rooms, which is not readonly, but a controller is immutable: the kernel builds a controller once, and it serves every request. Write `readonly rooms`, and keep what belongs to one request in the method that serves it."]
+    ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler {\n  count = 0;\n}\n" }, expected: [] },
+  { rule: "handlers-and-controllers-immutable", branch: "a DTO", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {\n  text = \"\";\n}\nexport class AddNoteOutput {}\n" }, expected: [] },
   { rule: "frontend-event-shape", branch: "an event in a folder", files: { "src/frontend/notes/event/loaded/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' }, expected: [
       ["src/frontend/notes/event/loaded/NotesLoaded.ts", undefined, "loaded/NotesLoaded.ts is not an event file: the events of a frontend context are in event/, one file per event, at its root. Move it to src/frontend/notes/event/NotesLoaded.ts."]
     ] },
@@ -1081,24 +1104,62 @@ export class AddNoteHttpController extends Controller {
     ]
   },
 
-  { rule: "di-holds-bindings", branch: "an item that builds an adapter", files: { "src/backend/notes/di.ts": "export default [new InMemoryNoteRepository()];\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "The item `new InMemoryNoteRepository()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NoteRepository).to(InMemoryNoteRepository)`."]
+  { rule: "di-defines-entries", branch: "a function declared with its name", files: { "src/backend/notes/di.ts": "export default function define() {}\n" }, expected: [] },
+  { rule: "di-defines-entries", branch: "several exports", files: { "src/backend/notes/di.ts": "export const repository = 1;\nexport default () => {};\n" }, expected: [
+      ["src/backend/notes/di.ts", 1, "di.ts exports 2 names (repository, default), but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-holds-bindings", branch: "a binding without its adapter", files: { "src/backend/notes/di.ts": "export default [\n  bind(NoteRepository)\n];\n" }, expected: [
-      ["src/backend/notes/di.ts", 2, "The item `bind(NoteRepository)` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NoteRepository).to(Adapter)`."]
+  { rule: "di-defines-entries", branch: "two default exports", files: { "src/backend/notes/di.ts": "export default () => {};\nexport default () => {};\n" }, expected: [
+      ["src/backend/notes/di.ts", 2, "di.ts exports 2 names (default, default), but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-holds-bindings", branch: "an item that is no binding", files: { "src/backend/notes/di.ts": "export default [makeRepository()];\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "The item `makeRepository()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(Port).to(Adapter)`."]
+  { rule: "di-defines-entries", branch: "an export that is no function", files: { "src/backend/notes/di.ts": "export default [];\n" }, expected: [
+      ["src/backend/notes/di.ts", 1, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-holds-bindings", branch: "several exports", files: { "src/backend/notes/di.ts": "export const repository = 1;\nexport default [];\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts exports 2 names (repository, default), but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+  { rule: "di-defines-entries", branch: "a function that the file exports by its name", files: { "src/backend/notes/di.ts": "const define = () => {};\nexport default define;\n" }, expected: [
+      ["src/backend/notes/di.ts", 2, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-holds-bindings", branch: "an export that is no list", files: { "src/backend/notes/di.ts": "export default {};\n" }, expected: [
-      ["src/backend/notes/di.ts", 1, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+  { rule: "di-defines-entries", branch: "no export", files: { "src/backend/notes/di.ts": "const entries = [];\n" }, expected: [
+      ["src/backend/notes/di.ts", undefined, "di.ts exports no function, but a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else."]
     ] },
-  { rule: "di-holds-bindings", branch: "no export", files: { "src/backend/notes/di.ts": "const bindings = [];\n" }, expected: [
-      ["src/backend/notes/di.ts", undefined, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+  { rule: "di-defines-entries", branch: "a di.ts of the frontend, which holds bindings", files: { "src/frontend/notes/di.ts": "export default [];\n" }, expected: [] },
+  { rule: "di-defines-own-keys", branch: "a key of the kernel", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` }, expected: [
+      ["src/backend/notes/di.ts", 5, "The di.ts of notes defines ReportError, a key of the kernel, but the di.ts of a context defines only the keys of its context: one container serves the whole backend, so this entry would hold for every context. Define ReportError in src/backend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages."]
     ] },
+  { rule: "di-defines-own-keys", branch: "a key of the context shared, under another name, in an environment", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\nimport { Clock as SharedClock } from "#shared/domain/port/clock/Clock.js";\n\nexport default (container: Container) => {\n  container.inEnvironment("test", container => {\n    container.setLazy(SharedClock, () => new Date());\n  });\n};\n' }, expected: [
+      ["src/backend/notes/di.ts", 6, "The di.ts of notes defines SharedClock, a key of src/backend/shared, but the di.ts of a context defines only the keys of its context: one container serves the whole backend, so this entry would hold for every context. Define SharedClock in src/backend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages."]
+    ] },
+  { rule: "di-defines-own-keys", branch: "a key of a package", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\nimport { Pool } from "pg";\n\nexport default (container: Container) => {\n  container.setDynamic(Pool, () => new Pool());\n};\n' }, expected: [
+      ["src/backend/notes/di.ts", 5, "The di.ts of notes defines Pool, a key of the package pg, but the di.ts of a context defines only the keys of its context: one container serves the whole backend, so this entry would hold for every context. Define Pool in src/backend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages."]
+    ] },
+  { rule: "di-defines-own-keys", branch: "an alias to a key of another module", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}import { NoteRepository } from "./domain/port/note-repository/NoteRepository.js";\n\nexport default (container: Container) => {\n  container.setAlias(NoteRepository, ReportError);\n};\n` }, expected: [] },
+  { rule: "di-defines-own-keys", branch: "a key that is not a name", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\n\nexport default (container: Container) => {\n  for (const key of keys) container.setAlias(keys[0], key);\n};\n' }, expected: [
+      ["src/backend/notes/di.ts", 4, "setAlias takes the key `keys[0]`, which is not a name that di.ts imports, so nothing says whose key it is. Give setAlias the key by the name that di.ts imports it under: a port or a class of src/backend/notes."]
+    ] },
+  { rule: "di-defines-own-keys", branch: "a key that the file does not import", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\n\nexport default (container: Container) => {\n  for (const key of keys) container.setValue(key, 1);\n};\n' }, expected: [
+      ["src/backend/notes/di.ts", 4, "setValue takes the key `key`, which is not a name that di.ts imports, so nothing says whose key it is. Give setValue the key by the name that di.ts imports it under: a port or a class of src/backend/notes."]
+    ] },
+  { rule: "di-defines-own-keys", branch: "a call without a key, which TypeScript refuses", files: { "src/backend/notes/di.ts": 'import type { Container } from "@ingenioz-it/caits/di/Container";\n\nexport default (container: Container) => {\n  container.setValue();\n};\n' }, expected: [] },
+  { rule: "di-defines-own-keys", branch: "another method of the container", files: { "src/backend/notes/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.get(ReportError);\n};\n` }, expected: [] },
+  { rule: "di-defines-own-keys", branch: "the di.ts of shared, which defines the keys of the kernel", files: { "src/backend/shared/di.ts": `${REPORT_ERROR}\nexport default (container: Container) => {\n  container.setValue(ReportError, () => {});\n};\n` }, expected: [] },
+  { rule: "di-defines-own-keys", branch: "a di.ts of the frontend", files: { "src/frontend/notes/di.ts": `${REPORT_ERROR}\nexport default [container.setValue(ReportError, 1)];\n` }, expected: [] },
+  { rule: "di-holds-bindings", branch: "an item that builds an adapter", files: { "src/frontend/notes/di.ts": "export default [new HttpNotesGateway()];\n" }, expected: [
+      ["src/frontend/notes/di.ts", 1, "The item `new HttpNotesGateway()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NotesGateway).to(HttpNotesGateway)`."]
+    ] },
+  { rule: "di-holds-bindings", branch: "a binding without its adapter", files: { "src/frontend/notes/di.ts": "export default [\n  bind(NotesGateway)\n];\n" }, expected: [
+      ["src/frontend/notes/di.ts", 2, "The item `bind(NotesGateway)` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(NotesGateway).to(Adapter)`."]
+    ] },
+  { rule: "di-holds-bindings", branch: "an item that is no binding", files: { "src/frontend/notes/di.ts": "export default [makeGateway()];\n" }, expected: [
+      ["src/frontend/notes/di.ts", 1, "The item `makeGateway()` is not a binding, but a di.ts only binds: the kernel builds the dependencies. Write it `bind(Port).to(Adapter)`."]
+    ] },
+  { rule: "di-holds-bindings", branch: "several exports", files: { "src/frontend/notes/di.ts": "export const gateway = 1;\nexport default [];\n" }, expected: [
+      ["src/frontend/notes/di.ts", 1, "di.ts exports 2 names (gateway, default), but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+    ] },
+  { rule: "di-holds-bindings", branch: "an export that is no list", files: { "src/frontend/notes/di.ts": "export default {};\n" }, expected: [
+      ["src/frontend/notes/di.ts", 1, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+    ] },
+  { rule: "di-holds-bindings", branch: "no export", files: { "src/frontend/notes/di.ts": "const bindings = [];\n" }, expected: [
+      ["src/frontend/notes/di.ts", undefined, "di.ts exports no list, but a di.ts has one export, the list of its bindings. Write `export default [bind(Port).to(Adapter), …]`, and nothing else."]
+    ] },
+  { rule: "di-holds-bindings", branch: "a di.ts of the backend, which defines entries", files: { "src/backend/notes/di.ts": "export default () => {};\n" }, expected: [] },
   { rule: "di-read-by-kernel", branch: "a handler that imports the di.ts", files: { [handler]: 'import "#context/di.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports src/backend/notes/di.js, the di.ts of notes, but only the kernel reads a di.ts. Depend on the port that it needs instead, and the kernel gives it the adapter that di.ts binds."]
     ] },
@@ -1122,14 +1183,12 @@ export class AddNoteHttpController extends Controller {
       ["src/tags/evil.marko", undefined, "src/tags/evil.marko is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. A template that the views of several contexts place is a component of src/frontend/shared/presentation/component/, which they place by its tag; one that only the pages place goes in src/routes/_frontend/component/."]
     ] },
   { rule: "context-content", branch: "a file in no folder of a backend context", files: { "src/backend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, its di.<environment>.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
-  { rule: "context-content", branch: "a di.<environment>.ts whose environment has a dot, in the backend", files: { "src/backend/notes/di.e2e.local.ts": "export default [];\n" }, expected: [
-      ["src/backend/notes/di.e2e.local.ts", undefined, "di.e2e.local.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, its di.<environment>.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+  { rule: "context-content", branch: "a test.di.ts in the backend", files: { "src/backend/notes/test.di.ts": "export default [];\n" }, expected: [
+      ["src/backend/notes/test.di.ts", undefined, "test.di.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
-  { rule: "context-content", branch: "a di.<environment>.ts in the frontend, which reads none", files: { "src/frontend/notes/di.e2e.ts": "export default [];\n" }, expected: [
-      ["src/frontend/notes/di.e2e.ts", undefined, "di.e2e.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
-    ] },
+  { rule: "context-content", branch: "the test.di.ts of a frontend context", files: { "src/frontend/notes/test.di.ts": "export default [];\n" }, expected: [] },
   { rule: "context-content", branch: "a file in no folder of a frontend context", files: { "src/frontend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts, test.di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
@@ -1210,7 +1269,7 @@ export class AddNoteHttpController extends Controller {
       ["src/frontend/shared/context-map.ts", undefined, "The context shared has a context map, but shared hears no other context: its events are on the shared bus already, and the contexts hear them. Remove this file, and move each of its lines into the context map of the context that reacts."]
     ] },
   { rule: "context-has-di", branch: "a context without a port", files: { "src/backend/alerts/domain/event/AlertRaised.ts": "export class AlertRaised {}\n" }, expected: [
-      ["src/backend/alerts", undefined, "src/backend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/backend/alerts/di.ts with its bindings: `export default []`."]
+      ["src/backend/alerts", undefined, "src/backend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/backend/alerts/di.ts with its entries: `export default (container: Container) => {}`."]
     ] },
   {
     rule: "context-has-di", branch: "a context with a port and its adapter",
@@ -1219,7 +1278,17 @@ export class AddNoteHttpController extends Controller {
       "src/backend/alerts/infra/alert-sender/email-alert-sender.ts": "export class EmailAlertSender implements AlertSender { send() {} }\n"
     },
     expected: [
-      ["src/backend/alerts", undefined, "src/backend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/backend/alerts/di.ts with its bindings: `export default [bind(AlertSender).to(EmailAlertSender)]`."]
+      ["src/backend/alerts", undefined, "src/backend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/backend/alerts/di.ts with its entries: `export default (container: Container) => { container.setAlias(AlertSender, EmailAlertSender); }`."]
+    ]
+  },
+  {
+    rule: "context-has-di", branch: "a context of the frontend with a port and its adapter",
+    files: {
+      "src/frontend/alerts/domain/port/alerts-gateway/AlertsGateway.ts": "export interface AlertsGateway { list(): void }\n",
+      "src/frontend/alerts/infra/alerts-gateway/http-alerts-gateway.ts": "export class HttpAlertsGateway implements AlertsGateway { list() {} }\n"
+    },
+    expected: [
+      ["src/frontend/alerts", undefined, "src/frontend/alerts is a context, but it has no di.ts, so the kernel does not find it. Write src/frontend/alerts/di.ts with its bindings: `export default [bind(AlertsGateway).to(HttpAlertsGateway)]`."]
     ]
   },
   { rule: "shared-components-are-tags", branch: "a component without index.marko, with one template", files: { "src/frontend/shared/presentation/component/chip/Chip.marko": "<span>Chip</span>\n" }, expected: [
@@ -1869,13 +1938,13 @@ describe("the events of shared in the backend", () => {
       [entity]: `${notePosted}\nexport class Note {}\n`,
       [controller]: `${notePosted}import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller {}\n`,
       [adapter]: `${notePosted}import type { NoteRepository } from "#context/domain/port/note-repository/NoteRepository.js";\n\nexport class InMemoryNoteRepository implements NoteRepository { async add() {} }\n`,
-      [di]: `${notePosted}\nexport default [];\n`
+      [di]: `${notePosted}\nexport default () => {};\n`
     })).toEqual([["shared-events-in-map", di], ["shared-events-in-map", entity], ["shared-events-in-map", adapter], ["shared-events-in-map", handler], ["shared-events-in-map", controller]]);
   });
 
   test("a handler publishes the events of its context, and the context map shares them", () => {
     const imports = 'import type { EventPublisher } from "@ingenioz-it/caits/messaging/EventPublisher";\nimport { NoteAdded } from "#context/domain/event/NoteAdded.js";\nimport { AddNoteOutput } from "./add-note.dto.js";\n';
-    expect(violationsWith({ [handler]: `${imports}\nexport class AddNoteHandler {\n  constructor(private events: EventPublisher<NoteAdded>) {}\n\n  execute(): AddNoteOutput { this.events.publish(new NoteAdded()); return new AddNoteOutput(); }\n}\n` })).toEqual([]);
+    expect(violationsWith({ [handler]: `${imports}\nexport class AddNoteHandler {\n  constructor(private readonly events: EventPublisher<NoteAdded>) {}\n\n  execute(): AddNoteOutput { this.events.publish(new NoteAdded()); return new AddNoteOutput(); }\n}\n` })).toEqual([]);
   });
 
   test("the test of a flow may read the events of shared", () => {

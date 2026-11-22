@@ -8,7 +8,7 @@ export { FakeScheduler } from "../shared/FakeScheduler.js";
 export { flushPromises } from "../shared/time.js";
 export type { TestApplication } from "./applications.js";
 
-/** A test with `app`: every context, each one alone, built from its di.ts with its test.di.ts over it. */
+/** A test with `app`: every context, each one alone, built from its di.ts in the environment of the tests. */
 export const test = base.extend<{ app: TestApplication }>({
   app: async ({}, use) => { await use(createTestApplication()); }
 });

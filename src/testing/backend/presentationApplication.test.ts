@@ -1,30 +1,13 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { GreetCommand, GreetOutput } from "../../../test/project/backend/greetings/command/greet/greet.dto.js";
 import { GreetTimerController } from "../../../test/project/backend/greetings/command/greet/greet.timer.controller.js";
 import { Greeted } from "../../../test/project/backend/greetings/domain/event/Greeted.js";
 import { Greeter } from "../../../test/project/backend/greetings/domain/port/greeter/Greeter.js";
 import { backend } from "../../di/backend.js";
-import type { DomainEvent } from "../../DomainEvent.js";
-import { ContextEvents } from "../../messaging/ContextEvents.js";
-import { RequestEvents } from "../../messaging/RequestEvents.js";
+import { Request as KernelRequest } from "../../messaging/Request.js";
+import type { Socket } from "../../messaging/upgrades.js";
+import { flushPromises } from "../shared/time.js";
 import { startPresentationApplication } from "./presentationApplication.js";
-
-const { Place } = await vi.hoisted(async () => {
-  const { Token } = await import("../../Token.js");
-  return { Place: new Token<string>() };
-});
-
-// The sample project has no test.di.ts: here, greetings and shared have one each, as a project does.
-vi.mock("virtual:kernel/backend-test", async () => {
-  const { bind } = await import("../../di/Container.js");
-  const { Greeter: GreeterPort } = await import("../../../test/project/backend/greetings/domain/port/greeter/Greeter.js");
-  return {
-    bindings: {
-      "/test/project/backend/greetings/test.di.ts": [bind(GreeterPort).toValue({ greet: (name: string) => `Hi ${name}, from the test.di.ts` })],
-      "/test/project/backend/shared/test.di.ts": [bind(Place).toValue("the test.di.ts of shared")]
-    }
-  };
-});
 
 // The router that @marko/run writes from the routes of an app gives its runtime to globalThis. The sample project has no routes: here,
 // GET /greet gives its request to the controller of greet, as the route of an app does; no route answers another request.
@@ -36,13 +19,35 @@ vi.mock("virtual:marko-run/__marko-run__router.js", async () => {
   return {};
 });
 
+afterEach(() => { vi.unstubAllEnvs(); });
+
 const greet = (name: string) => new Request(`http://localhost/greet?name=${name}`);
 
+/** The connection of a request that joined the room: an open socket, which keeps the texts that the rooms write in it. */
+function connectionTo(app: ReturnType<typeof startPresentationApplication>, room: string, send?: Socket["send"]) {
+  const written: string[] = [];
+  const request = new KernelRequest(greet("Ada"));
+  app.rooms.join(request, room);
+  app.rooms.open(request, { send: send ?? (text => { written.push(text); }), close: () => {} });
+  return written;
+}
+
 describe("the application of the presentation tests", () => {
-  test("builds each context, and shared, with its test.di.ts over its di.ts: what a handler needs reaches nothing out of the process", () => {
+  test("builds the backend from the di.ts of the contexts, in the environment that the variable ENVIRONMENT names", () => {
+    startPresentationApplication();
+    const inTest = backend().get(Greeter).greet("Ada");
+    vi.stubEnv("ENVIRONMENT", "dev");
     startPresentationApplication();
 
-    expect([backend().get(Greeter).greet("Ada"), backend().get(Place)]).toEqual(["Hi Ada, from the test.di.ts", "the test.di.ts of shared"]);
+    expect([inTest, backend().get(Greeter).greet("Ada")]).toStrictEqual(["Hello, Ada", "Hi, Ada"]);
+  });
+
+  test("gives the controllers the fake that the test gives for a dependency, in place of the one that its entry gives", () => {
+    const app = startPresentationApplication();
+    const fake = { greet: (name: string) => `Yo, ${name}` };
+
+    expect(app.use(Greeter, fake)).toBe(fake);
+    expect(backend().get(Greeter).greet("Ada")).toBe("Yo, Ada");
   });
 
   test("answers a request with its route and its controller, over a message bus that answers what the test says", async () => {
@@ -56,7 +61,7 @@ describe("the application of the presentation tests", () => {
   });
 
   test("a request that no route answers fails, and tells its method and its path", async () => {
-    await expect(startPresentationApplication().fetch(new Request("http://localhost/nowhere?page=2", { method: "POST" }))).rejects.toThrow("No route answers POST /nowhere");
+    await expect(startPresentationApplication().fetch(new Request("http://localhost/nowhere?page=2", { method: "POST" }))).rejects.toThrow(new Error("No route answers POST /nowhere"));
   });
 
   test("keeps the errors that the controllers report, and only them", async () => {
@@ -70,33 +75,13 @@ describe("the application of the presentation tests", () => {
     expect(app.reportedErrors).toStrictEqual([error]);
   });
 
-  test("gives the controllers the events that the application publishes, those of their request and those of their context", async () => {
+  test("starts nothing: no timer controller sends its DTO until the test runs a turn", async () => {
     const app = startPresentationApplication();
-    const ofRequest: DomainEvent[] = [];
-    const ofContext: DomainEvent[] = [];
-    backend().get(RequestEvents).subscribe(event => { ofRequest.push(event); });
-    backend().get(ContextEvents).subscribe(event => { ofContext.push(event); });
-    app.messageBus.expect(new GreetCommand("Ada"));
-    app.messageBus.publishTheLast([new Greeted("Ada")]);
-    app.messageBus.replyToTheLast(new GreetOutput("Hi, Ada"));
 
-    await app.fetch(greet("Ada"));
+    await flushPromises();
 
-    expect([ofRequest, ofContext]).toStrictEqual([[new Greeted("Ada")], [new Greeted("Ada")]]);
-  });
-
-  test("a controller that stops listening hears no more events", async () => {
-    const app = startPresentationApplication();
-    const heard: DomainEvent[] = [];
-    const stop = backend().get(ContextEvents).subscribe(event => { heard.push(event); });
-    app.messageBus.expect(new GreetCommand("Ada"));
-    app.messageBus.publishTheLast([new Greeted("Ada")]);
-    app.messageBus.replyToTheLast(new GreetOutput("Hi, Ada"));
-
-    stop();
-    await app.fetch(greet("Ada"));
-
-    expect(heard).toStrictEqual([]);
+    expect(() => { app.messageBus.verify(); }).not.toThrow();
+    expect(app.reportedErrors).toStrictEqual([]);
   });
 
   test("runs one turn of a timer controller, which sends its DTO, and gives its rhythm", async () => {
@@ -106,5 +91,42 @@ describe("the application of the presentation tests", () => {
 
     expect(await app.tick(GreetTimerController)).toBe(60_000);
     app.messageBus.verify();
+  });
+
+  test("gives an event to the event controllers, which write their messages to the rooms of the application", () => {
+    const app = startPresentationApplication();
+
+    app.hear(new Greeted("Ada"));
+
+    expect(app.rooms.received).toStrictEqual([{ room: "greetings", event: "greeted", data: { name: "Ada" } }]);
+  });
+
+  test("the rooms keep each message that a room receives, in their order: its room, the name of its event and its data", () => {
+    const app = startPresentationApplication();
+
+    app.rooms.to("greetings").emit("greeted", { name: "Ada" });
+    app.rooms.to("farewells").emit("left", "Bob");
+
+    expect(app.rooms.received).toStrictEqual([{ room: "greetings", event: "greeted", data: { name: "Ada" } }, { room: "farewells", event: "left", data: "Bob" }]);
+  });
+
+  test("the rooms give each message to the connections of its room, as the rooms of the backend do", () => {
+    const app = startPresentationApplication();
+    const written = connectionTo(app, "greetings");
+
+    app.rooms.to("greetings").emit("greeted", { name: "Ada" });
+    app.rooms.to("farewells").emit("left", "Bob");
+
+    expect(written).toStrictEqual(['{"event":"greeted","data":{"name":"Ada"}}']);
+  });
+
+  test("keeps the errors that the rooms report, as a connection that fails to write", () => {
+    const app = startPresentationApplication();
+    const error = new Error("closed");
+    connectionTo(app, "greetings", () => { throw error; });
+
+    app.rooms.to("greetings").emit("greeted", { name: "Ada" });
+
+    expect(app.reportedErrors).toStrictEqual([error]);
   });
 });

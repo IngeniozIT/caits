@@ -12,7 +12,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
  * @typedef {object} EndToEndServer
  * @property {string} url Where the pages and the requests of the tests reach it.
  * @property {() => Promise<void>} reboot Boots its backend again, in the environment of the server: the new backend builds each of its
- *   dependencies again, as a data folder that its di.<environment>.ts gives with a factory. A boot that fails throws, with what the server
+ *   dependencies again, as a data folder that its di.ts gives anew in this environment. A boot that fails throws, with what the server
  *   printed.
  * @property {() => string} output What the server printed since the last reboot: what a test that fails shows.
  * @property {() => Promise<void>} stop Closes the IPC channel: the server closes, as on SIGTERM, and ends.

@@ -4,12 +4,21 @@ import { promises as files } from "node:fs";
 import MagicString from "magic-string";
 import { normalizePath, parseSync } from "vite";
 import { declareDependencies } from "./di/declareDependencies.js";
+import { fileVariables } from "./server/ports.js";
 
 export { adapter } from "./adapter.js";
 export { testProjects } from "./testKinds.js";
 
 /** @import { Plugin } from "vite" */
 /** @import { KernelOptions } from "./vite.types.js" */
+
+/**
+ * The variables of the tests, for `test.env` of the configuration of Vitest: those of the file of variables of the tests,
+ * .infra/test.env, that the environment does not set itself. Its ENVIRONMENT is the environment of the backend of each test, and a
+ * variable of the terminal wins over the file (`ENVIRONMENT=dev npm test`).
+ * @returns {Record<string, string | undefined>}
+ */
+export const testVariables = () => fileVariables(".infra/test.env");
 
 /** The name of this package: the app imports the tokens of the kernel (EventPublisher, Fetcher, MessageBus…) with it. */
 const KERNEL = "@ingenioz-it/caits";
@@ -89,19 +98,17 @@ function dependencies(source) {
 
 /**
  * The modules that find the contexts: each export of a module is a pattern of files, from the source folder, and whether it takes only
- * the default export of each file. The di.<environment>.ts files go with the di.ts files: the backend chooses that of its environment when
- * it starts. The test.di.ts files have modules of their own: the production code never reads them.
+ * the default export of each file. The test.di.ts files of the frontend have a module of their own: the production code never reads
+ * them.
  * @type {Record<string, [name: string, pattern: string, onlyDefault?: boolean][]>}
  */
 const CONTEXT_MODULES = {
   "virtual:kernel/backend": [
-    ["bindings", "backend/*/di.ts", true],
-    ["environments", "backend/*/di.*.ts", true],
+    ["definitions", "backend/*/di.ts", true],
     ["handlers", "backend/*/{command,query}/*/*.handler.ts"],
     ["controllers", "backend/*/{command,query}/*/*.controller.ts"],
     ["maps", "backend/*/context-map.ts", true]
   ],
-  "virtual:kernel/backend-test": [["bindings", "backend/*/test.di.ts", true]],
   "virtual:kernel/frontend": [
     ["bindings", "frontend/*/di.ts", true],
     ["handlers", "frontend/*/{command,query}/*/*.handler.ts"],

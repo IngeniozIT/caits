@@ -29,8 +29,8 @@ const isPort = (/** @type {string} */ value, /** @type {number} */ lowest) => /^
 /**
  * The rule of each variable that a command reads: the rule that a value breaks, or nothing. The port of the server may be 0, for any free
  * port, as the server takes it; the other is that of a server that a tool reaches. The processes of the mutation tests are a number from
- * 1, or a share of the cores of the processor from 1% to 100%, as Stryker reads them. The environment of the backend names its
- * di.<environment>.ts files: the backend checks it when it starts.
+ * 1, or a share of the cores of the processor from 1% to 100%, as Stryker reads them. The environment of the backend is any name: the
+ * di.ts of the app compare it (`container.inEnvironment`).
  * @type {Record<Variable, (value: string) => string | undefined>}
  */
 const RULES = {
@@ -79,23 +79,33 @@ export function envFileIn(args) {
 }
 
 /**
- * Gives the environment the variables that a file of variables sets, and that the environment does not set itself: a variable of the
- * environment wins over the file, and an empty one counts as none. It reads and checks only the variables that the command asks for. The
- * other variables of the file stay out: the tests run with the same environment on each computer. A value that breaks the rule of its
- * variable is an error, which names the variable and where it is.
+ * The variables that a file of variables sets, and that the environment does not set itself: a variable of the environment wins over the
+ * file, and an empty one counts as none.
+ * @param {string} file
+ * @param {Record<string, string | undefined>} [environment]
+ * @returns {Record<string, string | undefined>}
+ */
+export function fileVariables(file, environment = process.env) {
+  return Object.fromEntries(Object.entries(envFileOf(file)).filter(([name, value]) => value && !environment[name]));
+}
+
+/**
+ * Gives the environment the variables that a file of variables sets, and that the environment does not set itself. Every variable of the
+ * file goes to the environment: the container of the app reads those of the app. The command checks only the variables that it reads
+ * itself: a value that breaks the rule of its variable is an error, which names the variable and where it is.
  * @param {string} file
  * @param {readonly Variable[]} names the variables that the command reads
  * @param {Record<string, string | undefined>} [environment]
  */
 export function loadVariables(file, names, environment = process.env) {
-  const written = envFileOf(file);
+  const written = fileVariables(file, environment);
   for (const name of names) {
     const [value, place] = environment[name] ? [environment[name], "the environment"] : [written[name], file];
     if (!value) continue;
     const broken = RULES[name](value);
     if (broken) throw new Error(`${name} is "${value}" in ${place}: ${broken}.`);
-    environment[name] = value;
   }
+  Object.assign(environment, written);
 }
 
 /**

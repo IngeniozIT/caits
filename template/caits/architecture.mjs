@@ -189,11 +189,11 @@ function listedPackages(layer) {
   };
 }
 
-/** The controllers of the kernel, by what triggers them, and their module: a request, a timer, a request that a stream answers, a WebSocket. */
+/** The controllers of the kernel, by what triggers them, and their module: a request, a timer, an event that a handler publishes, a WebSocket. */
 const KERNEL_CONTROLLERS = /** @type {const} */ ({
   Controller: "messaging/Controller",
   TimerController: "messaging/TimerController",
-  StreamController: "messaging/StreamController",
+  EventController: "messaging/EventController",
   SocketController: "messaging/SocketController"
 });
 
@@ -217,12 +217,12 @@ export const rules = [
 
   {
     name: "container-built-by-kernel",
-    description: "Only the kernel makes a Container. A context does not build its dependencies: its di.ts gives the bindings, and the kernel builds them.",
+    description: "Only the kernel makes a Container. A context does not build its dependencies: its di.ts says what the container holds, and the kernel builds it.",
     on: "file",
     check: ({ path, constructed, lines }) => {
       const context = contextFolderOf(path);
       return constructed.flatMap((name, index) => name !== "Container" ? [] : [at(lines.constructed[index],
-        `This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove \`new Container(…)\`, and bind what it holds in ${context ? `${context}/di.ts` : "the di.ts of the context that uses it"}.`)]);
+        `This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove \`new Container(…)\`, and give what it holds in ${context ? `${context}/di.ts` : "the di.ts of the context that uses it"}.`)]);
     }
   },
   {
@@ -518,7 +518,7 @@ export const rules = [
   },
   {
     name: "controller-extends-controller",
-    description: "A controller is an exported class …Controller that extends a controller of the kernel, which its file imports from the kernel, under its name or another: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket.",
+    description: "A controller is an exported class …Controller that extends a controller of the kernel, which its file imports from the kernel, under its name or another: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket.",
     on: "file",
     check: file => {
       const { path, classes } = file;
@@ -529,9 +529,9 @@ export const rules = [
       const named = ({ name }) => name !== null && /Controller$/.test(name);
       const declared = classes.find(each => each.exported && named(each)) ?? classes.find(named) ?? classes.find(ofKernel) ?? classes[0];
       const expected = declared?.name ? (/Controller$/.test(declared.name) ? declared.name : `${declared.name}Controller`) : "…Controller";
-      const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.stream\.controller\.ts$/.test(path) ? "StreamController"
+      const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.event\.controller\.ts$/.test(path) ? "EventController"
         : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
-      const rule = `a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, StreamController for a stream, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
+      const rule = `a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
       if (!declared) return `${fileName(path)} holds no exported class …Controller, but ${rule}`;
       const name = declared.name ?? "Its class";
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule}`);
@@ -554,6 +554,27 @@ export const rules = [
       const built = constructed.flatMap((name, index) => name !== "Request" ? [] : [at(lines.constructed[index],
         "This controller builds a Request, but a controller reads the request that CAITS gives to its methods. Remove `new Request(…)`.")]);
       return [...named, ...built];
+    }
+  },
+  {
+    name: "handlers-and-controllers-immutable",
+    description: "A handler and a controller of the backend are immutable: the kernel builds each one once, and it serves every request. A handler has no property but those that its constructor declares readonly (`private readonly notes: NoteRepository`), and each property of a controller is readonly. What belongs to one request lives in the method that serves it.",
+    on: "file",
+    check: ({ path, classes }) => {
+      const kind = /^src\/backend\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.(handler|controller)\.ts$/.exec(path)?.[1];
+      if (kind === undefined) return;
+      const why = `the kernel builds a ${kind} once, and it serves every request`;
+      return classes.filter(({ exported }) => exported).flatMap(({ name, properties, parameterProperties, methods }) => {
+        const label = name ?? "Its class";
+        const declared = properties.filter(property => !methods.some(method => method.line === property.line)).map(property => ({ ...property, declared: true }));
+        return [...declared, ...parameterProperties.map(property => ({ ...property, declared: false }))].sort((first, second) => first.line - second.line).flatMap(property => {
+          if (!property.readonly) {
+            return [at(property.line, `${label} has the property ${property.name}, which is not readonly, but a ${kind} is immutable: ${why}. Write \`readonly ${property.name}\`, and keep what belongs to one request in the method that serves it.`)];
+          }
+          return kind === "handler" && property.declared ? [at(property.line,
+            `${label} has the property ${property.name}, but a handler has no property but those that its constructor declares readonly, its dependencies: ${why}. Make ${property.name} a constant of the file, or a dependency of the constructor.`)] : [];
+        });
+      });
     }
   },
 
@@ -810,16 +831,51 @@ export const rules = [
     }
   },
 
-  // di.ts: the bindings of a context
+  // di.ts: what the container of a context holds
 
   {
+    name: "di-defines-entries",
+    description: "A di.ts of the backend has one export, the function that defines the entries of its context in the container of the backend: `export default (container: Container) => { container.setAlias(Port, Adapter); }`. The kernel calls it, and the container builds the dependencies.",
+    on: "file",
+    check: ({ path, exports, defaultFunction }) => {
+      if (!/^src\/backend\/[^/]+\/di\.ts$/.test(path)) return;
+      const rule = "a di.ts of the backend has one export, the function that defines the entries of its context. Write `export default (container: Container) => { container.setAlias(Port, Adapter); }`, and nothing else.";
+      if (exports.length > 1) {
+        const other = exports.find(({ kind }) => kind !== "default") ?? exports[1];
+        return at(other.line, `di.ts exports ${exports.length} names (${exports.map(({ name }) => name).join(", ")}), but ${rule}`);
+      }
+      if (!defaultFunction) return exports.length === 0 ? `di.ts exports no function, but ${rule}` : at(exports[0].line, `di.ts exports no function, but ${rule}`);
+    }
+  },
+  {
+    name: "di-defines-own-keys",
+    description: "The di.ts of a context of the backend defines only the keys of its context, each by the name that it imports: one container serves the whole backend, so an entry holds for every context. Only the di.ts of shared defines the keys of shared, of the kernel and of the packages.",
+    on: "file",
+    methods: new Set(["setValue", "setAlias", "setLazy", "setDynamic"]),
+    /** @this {{ methods: Set<string> }} */
+    check({ path, calls, imported }, { root }) {
+      const [, context] = /^src\/backend\/([^/]+)\/di\.ts$/.exec(path) ?? [];
+      if (context === undefined || context === "shared") return;
+      return calls.filter(({ name, first }) => name !== null && this.methods.has(name) && first !== null).flatMap(({ name, subject, first, line }) => {
+        const source = imported.find(each => each.name === subject);
+        if (!source) {
+          return [at(line, `${name} takes the key \`${first}\`, which is not a name that di.ts imports, so nothing says whose key it is. Give ${name} the key by the name that di.ts imports it under: a port or a class of src/backend/${context}.`)];
+        }
+        const { target, internal } = resolveImport(path, source.from, root);
+        if (target.startsWith(`src/backend/${context}/`)) return [];
+        const owner = internal ? target.split("/").slice(0, 3).join("/") : kernelPathOf(target) === null ? `the package ${target}` : "the kernel";
+        return [at(line, `The di.ts of ${context} defines ${subject}, a key of ${owner}, but the di.ts of a context defines only the keys of its context: one container serves the whole backend, so this entry would hold for every context. Define ${subject} in src/backend/shared/di.ts, which defines the keys of shared, of the kernel and of the packages.`)];
+      });
+    }
+  },
+  {
     name: "di-holds-bindings",
-    description: "A di.ts or a test.di.ts has one export, a list of bindings: `export default [bind(Port).to(Adapter), …]`. It builds nothing: the kernel reads the list and builds the dependencies.",
+    description: "A di.ts or a test.di.ts of the frontend has one export, a list of bindings: `export default [bind(Port).to(Adapter), …]`. It builds nothing: the kernel reads the list and builds the dependencies.",
     on: "file",
     methods: new Set(["to", "toValue", "toFactory", "with"]),
     /** @this {{ methods: Set<string> }} */
     check({ path, exports, defaultArray }, { files }) {
-      if (!/^src\/(backend|frontend)\/[^/]+\/(test\.)?di\.ts$/.test(path)) return;
+      if (!/^src\/frontend\/[^/]+\/(test\.)?di\.ts$/.test(path)) return;
       const file = fileName(path);
       const fix = "Write `export default [bind(Port).to(Adapter), …]`, and nothing else.";
       if (exports.length > 1) {
@@ -872,18 +928,18 @@ export const rules = [
   },
   {
     name: "context-content",
-    description: "A context holds its domain, its infra, and its use cases in command/ and query/: a use case holds its controllers. A context of the frontend holds its events too, in event/, and its presentation, in presentation/: its views, its components and its store serve several use cases. A context holds also its di.ts and its test.di.ts (and its package.json, which gives the shortcut #context), a context of the backend its di.<environment>.ts too, as di.e2e.ts, which the backend reads in its environment, and its context map, context-map.ts and its test: the events of the context shared that it hears, and the events of its own that it shares.",
+    description: "A context holds its domain, its infra, and its use cases in command/ and query/: a use case holds its controllers. A context of the frontend holds its events too, in event/, and its presentation, in presentation/: its views, its components and its store serve several use cases. A context holds also its di.ts (and its package.json, which gives the shortcut #context), a context of the frontend its test.di.ts too, and its context map, context-map.ts and its test: the events of the context shared that it hears, and the events of its own that it shares.",
     on: "file",
     folders: { backend: ["domain", "infra", "command", "query"], frontend: ["domain", "infra", "command", "query", "event", "presentation"] },
     /** @this {{ folders: Record<string, string[]> }} */
     check({ path }) {
       const [, context, side, inside] = /^(src\/(backend|frontend)\/[^/]+)\/(.+)$/.exec(path) ?? [];
       const folders = side && this.folders[side];
-      if (!folders || folders.some(folder => inside.startsWith(`${folder}/`)) || /^(di|test\.di|context-map(\.test)?)\.ts$/.test(inside)) return;
-      if (side === "backend" && /^di\.[^/.]+\.ts$/.test(inside)) return;
+      if (!folders || folders.some(folder => inside.startsWith(`${folder}/`)) || /^(di|context-map(\.test)?)\.ts$/.test(inside)) return;
+      if (side === "frontend" && inside === "test.di.ts") return;
       const moved = /^application\/((command|query)\/.+)$/.exec(inside)?.[1] ?? (side === "frontend" ? /^application\/(event\/.+)$/.exec(inside)?.[1] : undefined);
       if (moved) return `${inside} is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to ${context}/${moved}.`;
-      const files = side === "backend" ? "di.ts, its di.<environment>.ts, test.di.ts and context-map.ts" : "di.ts, test.di.ts and context-map.ts";
+      const files = side === "backend" ? "di.ts and context-map.ts" : "di.ts, test.di.ts and context-map.ts";
       return `${inside} is in no folder of its context: a context of the ${side} holds ${listOf(folders.map(folder => `${folder}/`))}, with ${files}. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world.`;
     }
   },
@@ -1055,20 +1111,24 @@ export const rules = [
   },
   {
     name: "context-has-di",
-    description: "Each folder of src/backend and src/frontend is a context, and has a di.ts. The kernel finds the contexts by their di.ts.",
+    description: "Each folder of src/backend and src/frontend is a context, and has a di.ts: the backend reads in it the entries of the context, and the frontend finds its contexts by their di.ts.",
     on: "project",
     check: ({ paths, files }) => {
       const contexts = new Set([...paths].map(path => /^src\/(backend|frontend)\/[^/]+(?=\/)/.exec(path)?.[0]).filter(context => context !== undefined));
       const adapters = files.filter(file => /\/infra\//.test(file.path) && !isTestCode(file.path)).sort((first, second) => first.path < second.path ? -1 : 1);
       return [...contexts].filter(context => !paths.has(`${context}/di.ts`)).map(context => {
-        const bindings = [...paths].sort().flatMap(path => {
+        const backend = context.startsWith("src/backend/");
+        const adapted = [...paths].sort().flatMap(path => {
           const port = path.startsWith(`${context}/`) ? portOf(path) : null;
           if (!port || port.contract) return [];
           const name = portNameOf(port.module, files);
           const adapter = adapters.filter(file => file.path.startsWith(`${context}/infra/${port.folder}/`)).flatMap(file => file.classes).find(declared => declared.implements.includes(name));
-          return adapter ? [`bind(${name}).to(${adapter.name})`] : [];
+          return adapter ? [backend ? `container.setAlias(${name}, ${adapter.name});` : `bind(${name}).to(${adapter.name})`] : [];
         });
-        return { file: context, message: `${context} is a context, but it has no di.ts, so the kernel does not find it. Write ${context}/di.ts with its bindings: \`export default [${bindings.join(", ")}]\`.` };
+        const content = backend
+          ? `its entries: \`export default (container: Container) => {${adapted.length > 0 ? ` ${adapted.join(" ")} ` : ""}}\``
+          : `its bindings: \`export default [${adapted.join(", ")}]\``;
+        return { file: context, message: `${context} is a context, but it has no di.ts, so the kernel does not find it. Write ${context}/di.ts with ${content}.` };
       });
     }
   },
@@ -1234,7 +1294,7 @@ export const rules = [
   },
   {
     name: "application-imports-no-infra",
-    description: "The application (the handlers and the DTOs of the use cases, and the events of the frontend) does not import the infra: a handler depends on a port of the domain, and di.ts binds the adapter.",
+    description: "The application (the handlers and the DTOs of the use cases, and the events of the frontend) does not import the infra: a handler depends on a port of the domain, and di.ts gives it the adapter.",
     on: "import",
     check: ({ from, to, target }, project) => {
       if (!withinContext(from, to) || from.layer !== "application" || to.layer !== "infra") return;
@@ -1393,7 +1453,7 @@ export const rules = [
 
   {
     name: "production-imports-no-test-environment",
-    description: "The production code does not import a test environment (test.di.ts). A test environment replaces dependencies in the tests only.",
+    description: "The production code does not import a test environment, the test.di.ts of a frontend context. A test environment replaces dependencies in the tests only.",
     on: "import",
     check: ({ to, target }) => {
       if (to.kind !== "test-environment") return;

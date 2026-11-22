@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Plugin, ResolvedConfig, ViteDevServer } from "vite";
-import { afterEach, describe, expect, test } from "vitest";
-import { kernel, wholeRouteTypes } from "./vite.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { kernel, testVariables, wholeRouteTypes } from "./vite.js";
 
 /** @marko/run writes the file as fs.promises.writeFile, which it reads at each call. */
 const writeFile = (file: string, text: string) => promises.writeFile(file, text);
@@ -72,18 +72,49 @@ describe("wholeRouteTypes", () => {
   });
 });
 
+describe("testVariables", () => {
+  const start = process.cwd();
+  afterEach(() => {
+    process.chdir(start);
+    vi.unstubAllEnvs();
+  });
+
+  /** A project whose .infra/test.env holds this text: the tests run in its folder. */
+  function runInAProjectWith(testEnv: string): void {
+    const folder = mkdtempSync(join(tmpdir(), "caits-test-variables-"));
+    folders.push(folder);
+    mkdirSync(join(folder, ".infra"));
+    writeFileSync(join(folder, ".infra/test.env"), testEnv);
+    process.chdir(folder);
+  }
+
+  test("gives the variables of the .infra/test.env of the project: the environment of the backend of each test, and those of the app", () => {
+    runInAProjectWith("ENVIRONMENT=test\nCAITS_SAMPLE_GREETING=hello\nMUTATION_CONCURRENCY=\n");
+    vi.stubEnv("ENVIRONMENT", "");
+
+    expect(testVariables()).toEqual({ ENVIRONMENT: "test", CAITS_SAMPLE_GREETING: "hello" });
+  });
+
+  test("a variable of the terminal wins over the file", () => {
+    runInAProjectWith("ENVIRONMENT=test\nCAITS_SAMPLE_GREETING=hello\n");
+    vi.stubEnv("ENVIRONMENT", "dev");
+
+    expect(testVariables()).toEqual({ CAITS_SAMPLE_GREETING: "hello" });
+  });
+});
+
 describe("the contexts, while the server runs (dev server, Vitest in watch mode)", () => {
   const ROOT = "/project";
   const DISCOVERED = "/project/node_modules/@ingenioz-it/caits/src/di/discovered.ts";
-  const TEST_APPLICATIONS = "/project/node_modules/@ingenioz-it/caits/src/testing/backend/applications.ts";
+  const TEST_APPLICATIONS = "/project/node_modules/@ingenioz-it/caits/src/testing/frontend/applications.ts";
 
-  /** A server whose environments loaded the modules of the backend: each module, with the files that import it. */
+  /** A server whose environments loaded the module of the backend, and that of the test.di.ts files: each module, with the files that import it. */
   function serverWithTheContexts() {
     const watcher = new EventEmitter();
     const changed: string[] = [];
     watcher.on("change", (file: string) => changed.push(file));
     const invalidated: string[] = [];
-    const loaded: Record<string, string[]> = { "\0virtual:kernel/backend": [DISCOVERED], "\0virtual:kernel/backend-test": [TEST_APPLICATIONS] };
+    const loaded: Record<string, string[]> = { "\0virtual:kernel/backend": [DISCOVERED], "\0virtual:kernel/frontend-test": [TEST_APPLICATIONS] };
     const moduleGraph = {
       getModuleById: (id: string) => loaded[id] && { id, importers: new Set([...loaded[id].map(file => ({ file })), { file: null }]) },
       invalidateModule: (module: { id: string }) => { invalidated.push(module.id); }
@@ -99,7 +130,6 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     ["a handler comes", "add", "/project/src/backend/notes/query/count-notes/count-notes.handler.ts"],
     ["a controller goes", "unlink", "/project/src/backend/notes/query/count-notes/count-notes.http.controller.ts"],
     ["the di.ts of a new context comes", "add", "/project/src/backend/notes/di.ts"],
-    ["the di.<environment>.ts of a context comes", "add", "/project/src/backend/notes/di.dev.ts"],
     ["the context map of a context comes", "add", "/project/src/backend/notes/context-map.ts"]
   ])("when %s, Vite finds the files again, and Vitest runs again the tests that use them", ([, event, file]) => {
     const { watcher, changed, invalidated } = serverWithTheContexts();
@@ -110,12 +140,12 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     expect(changed).toEqual([DISCOVERED]);
   });
 
-  test("a test.di.ts changes the module of the test environments only", () => {
+  test("the test.di.ts of a frontend context changes the module of the test.di.ts files only", () => {
     const { watcher, changed, invalidated } = serverWithTheContexts();
 
-    watcher.emit("add", "/project/src/backend/notes/test.di.ts");
+    watcher.emit("add", "/project/src/frontend/notes/test.di.ts");
 
-    expect(invalidated).toEqual(["\0virtual:kernel/backend-test"]);
+    expect(invalidated).toEqual(["\0virtual:kernel/frontend-test"]);
     expect(changed).toEqual([TEST_APPLICATIONS]);
   });
 

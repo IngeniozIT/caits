@@ -46,8 +46,8 @@ export default tseslint.config(
     // its dependencies and its input DTO, which come back without a type, as the modules that it discovers; the registry of a $global
     // keeps the frontends by name; the message bus gives back what the handler of a DTO answers, which its controller reads as its output.
     files: [
-      "src/di/Container.ts", "src/di/createBackend.ts", "src/di/createFrontend.ts", "src/di/discover.ts", "src/di/frontend.ts", "src/messaging/Controller.ts",
-      "src/messaging/StreamController.ts", "src/messaging/SocketController.ts"
+      "src/di/Container.ts", "src/di/FrontendContainer.ts", "src/di/createBackend.ts", "src/di/createFrontend.ts", "src/di/discover.ts", "src/di/frontend.ts",
+      "src/messaging/Controller.ts", "src/messaging/SocketController.ts"
     ],
     rules: { "@typescript-eslint/no-unsafe-type-assertion": "off" }
   },

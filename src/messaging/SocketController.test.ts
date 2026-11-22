@@ -1,20 +1,16 @@
-import { getEventListeners } from "node:events";
-import { describe, expect, test } from "vitest";
-import { DomainEvent } from "../DomainEvent.js";
-import type { ContextEvents } from "./ContextEvents.js";
+import { describe, expect, test, vi } from "vitest";
 import { InvalidInputError } from "./Controller.js";
 import type { MessageBus } from "./MessageBus.js";
-import type { Request } from "./Request.js";
+import { whenAnswered, type Request } from "./Request.js";
+import { Rooms } from "./Rooms.js";
 import { SocketController, type SocketMessage } from "./SocketController.js";
 import { offerUpgrade, type Connection } from "./upgrades.js";
 import { flushPromises } from "../testing/shared/time.js";
 
 class Ask { constructor(readonly question: string) {} }
 class Tell { constructor(readonly word: string) {} }
-class Said extends DomainEvent { constructor(readonly word: string) { super(); } }
-class Thought extends DomainEvent { constructor(readonly idea: string) { super(); } }
 
-/** Writes the words that the handlers of its connection say, then the number of words; each message of the client tells a word. */
+/** Joins the room of its question, and writes the number of words said so far; each message of the client tells a word. */
 class TalkSocketController extends SocketController<Ask, number> {
   protected override readonly pingMs: number = 50;
   protected override readonly maxSize: number = 1000;
@@ -23,12 +19,8 @@ class TalkSocketController extends SocketController<Ask, number> {
     const question = new URL(request.url).searchParams.get("q");
     if (question === null) throw new InvalidInputError("no question");
     if (question === "secret") throw new RangeError("not that one");
+    this.rooms.join(request, question);
     return new Ask(question);
-  }
-
-  protected toMessage(event: DomainEvent): SocketMessage | undefined {
-    if (event instanceof Thought && event.idea === "broken") throw new Error("cannot write");
-    return event instanceof Said ? { event: "said", data: event.word } : undefined;
   }
 
   protected toOutputMessage(output: number): SocketMessage | undefined {
@@ -48,21 +40,8 @@ class TalkSocketController extends SocketController<Ask, number> {
 
   protected override toErrorResponse(error: unknown, request: Request): Response | Promise<Response> {
     if (error instanceof RangeError) return Response.json({ title: error.message }, { status: 403 });
-    if (error instanceof TypeError) throw new Error("cannot answer");
+    if (error instanceof SyntaxError) throw new Error("cannot answer");
     return super.toErrorResponse(error, request);
-  }
-}
-
-/** Writes the state of the context, then what happens in it, until its client leaves. */
-class FeedSocketController extends TalkSocketController {
-  protected override readonly follows = "context";
-}
-
-/** A socket of the context whose state, a number of words, holds the word said before it that names this number. */
-class HoldingFeedSocketController extends FeedSocketController {
-  protected override stateHolds(state: number, event: DomainEvent): boolean {
-    if (event instanceof Thought) throw new Error("cannot tell");
-    return event instanceof Said && event.word === `word ${state}`;
   }
 }
 
@@ -73,61 +52,71 @@ class MuteErrorSocketController extends TalkSocketController {
   }
 }
 
-/** A socket with the defaults: it writes the words, nothing for the output, and takes no message. */
+/** A socket with the defaults: it writes nothing for the output, and takes no message. */
 class PlainSocketController extends SocketController<Ask, number> {
   protected toDto(): Ask { return new Ask("plain"); }
-  protected toMessage(event: DomainEvent): SocketMessage | undefined { return event instanceof Said ? { event: "said", data: event.word } : undefined; }
   protected toOutputMessage(): SocketMessage | undefined { return undefined; }
 }
 
-/** The events of the tests: the handlers and the test publish them, and the test ends them, as the backend stops. */
-function hub(): ContextEvents & { publish(event: DomainEvent): void; listening(): number; end(): void } {
-  const listeners = new Set<(event: DomainEvent) => void>();
-  const ended = new AbortController();
-  return {
-    publish: event => { for (const listener of [...listeners]) listener(event); },
-    listening: () => listeners.size,
-    signal: ended.signal,
-    end: () => { ended.abort(); },
-    subscribe: listener => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    }
-  };
+/**
+ * A socket that follows the rooms that its client names: it joins the room of all at its start, and a message joins a room once its
+ * handler agreed, or leaves one.
+ */
+class FollowSocketController extends SocketController<Ask, number> {
+  protected toDto(): Ask { return new Ask("follow"); }
+
+  protected toOutputMessage(_output: number, request: Request): SocketMessage | undefined {
+    this.rooms.join(request, "all");
+    return undefined;
+  }
+
+  protected override toMessageDto(message: unknown, request: Request): object {
+    const { join, leave } = message as { join?: string; leave?: string };
+    if (leave !== undefined) this.rooms.leave(request, leave);
+    return new Tell(join ?? "");
+  }
+
+  protected override toAnswer(output: unknown, message: unknown, request: Request): SocketMessage | undefined {
+    const { join } = message as { join?: string };
+    if (join !== undefined && output === "agreed") this.rooms.join(request, join);
+    return undefined;
+  }
+
+  protected override async toErrorMessage(error: unknown, request: Request, message?: unknown): Promise<SocketMessage> {
+    this.rooms.join(request, "errors");
+    return super.toErrorMessage(error, request, message);
+  }
 }
 
-type Handle = (dto: object, events: ReturnType<typeof hub>) => Promise<unknown>;
+type Handle = (dto: object, rooms: Rooms) => Promise<unknown>;
 
-/** A controller over a bus whose handlers the test writes, with the events of its connection and of its context. */
+/** A controller over a bus whose handlers the test writes, with the rooms of the backend: a handler writes to a room, as an event controller does. */
 function setUp(handle: Handle, type: new (...args: ConstructorParameters<typeof PlainSocketController>) => SocketController<Ask, number> = TalkSocketController) {
-  const request = hub();
-  const context = hub();
-  const sent: object[] = [];
-  /** The signal that went with each DTO: its handler reads it. */
-  const signals: (AbortSignal | undefined)[] = [];
+  const sent: object[][] = [];
   const reported: unknown[] = [];
-  const bus: MessageBus = { send: (dto: object, sending) => {
-    sent.push(dto);
-    signals.push(sending?.signal);
-    return handle(dto, type.prototype instanceof FeedSocketController || type === FeedSocketController ? context : request);
+  const reportError = (error: unknown) => { reported.push(error); };
+  const rooms = new Rooms(reportError);
+  const bus: MessageBus = { send: (...given: object[]) => {
+    sent.push(given);
+    return handle(given[0], rooms);
   } };
-  return { request, context, sent, signals, reported, controller: new type(bus, request, context, error => reported.push(error)) };
+  return { rooms, sent, reported, controller: new type(bus, rooms, reportError) };
 }
 
 /** The headers of a request that asks for a WebSocket, as a browser sends them. */
 const HANDSHAKE = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
 
 /**
- * A request that asks for a WebSocket, with the client that the upgrade gives: what it receives, how the server closed the socket, and
- * what it sends. An upgrade that the server cannot make gives no socket. The client takes its time to answer a close: the connection
- * ends when it leaves.
+ * A request that asks for a WebSocket, with the client that the upgrade gives: what it receives, each close that the server asked for,
+ * and what it sends. An upgrade that the server cannot make gives no socket. The client takes its time to answer a close: the connection
+ * ends when it leaves. The request aborts with the signal, as when its connection ends.
  */
 function client(question?: string, { signal, refused = false, headers = {} }: { signal?: AbortSignal; refused?: boolean; headers?: Record<string, string> } = {}) {
   const request = new globalThis.Request(`http://localhost/talk${question === undefined ? "" : `?q=${question}`}`, { signal, headers: { ...HANDSHAKE, ...headers } });
   const state = {
     request,
     received: [] as string[],
-    closed: undefined as { code: number; reason: string } | undefined,
+    closed: [] as { code: number; reason: string }[],
     connection: undefined as Connection | undefined,
     send: (text: string) => { state.connection!.onMessage(text); },
     leave: () => { state.connection!.onClose(); }
@@ -137,7 +126,7 @@ function client(question?: string, { signal, refused = false, headers = {} }: { 
       state.connection = connection;
       return refused ? undefined : {
         send: text => { state.received.push(text); },
-        close: (code, reason) => { state.closed = { code, reason }; }
+        close: (code, reason) => { state.closed.push({ code, reason }); }
       };
     }
   });
@@ -150,7 +139,9 @@ const problemOf = (status: number, slug: string, title: string, detail?: string,
 const said = (word: string) => JSON.stringify({ event: "said", data: word });
 const count = (words: number) => JSON.stringify({ event: "count", data: words });
 const answer = (message: unknown, output: unknown) => JSON.stringify({ event: "answer", data: { message, output } });
-const internal = JSON.stringify({ event: "problem", data: { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 } });
+/** The problem of an error that tells nothing: in a response, and in a message of the socket. */
+const INTERNAL_PROBLEM = { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 };
+const internal = JSON.stringify({ event: "problem", data: INTERNAL_PROBLEM });
 
 describe("SocketController", () => {
   test("a request that asks for no WebSocket gets a 426, and sends nothing", async () => {
@@ -158,7 +149,7 @@ describe("SocketController", () => {
 
     const response = await controller.handle(new globalThis.Request("http://localhost/talk?q=hello"));
 
-    expect([response.status, response.headers.get("upgrade"), await response.json()]).toEqual([426, "websocket", {
+    expect([response.status, response.headers.get("upgrade"), response.headers.get("content-type"), await response.json()]).toEqual([426, "websocket", "application/problem+json", {
       type: "urn:caits:problem:upgrade-required", title: "Upgrade required", status: 426, detail: "This address takes a WebSocket"
     }]);
     expect(sent).toEqual([]);
@@ -193,10 +184,10 @@ describe("SocketController", () => {
   test("a pingMs or a maxSize that is not a whole number above 0, up to 2^31 - 1, is refused with an internal error, before anything runs: the error says which", async () => {
     const cases: ["pingMs" | "maxSize", number, string][] = [
       ["pingMs", 0, "PingSocketController.pingMs is 0, but it is a whole number of milliseconds above 0, up to 2147483647"],
-      ["pingMs", 1.5, "PingSocketController.pingMs is 1.5"],
-      ["pingMs", 2 ** 31, "PingSocketController.pingMs is 2147483648"],
+      ["pingMs", 1.5, "PingSocketController.pingMs is 1.5, but it is a whole number of milliseconds above 0, up to 2147483647"],
+      ["pingMs", 2 ** 31, "PingSocketController.pingMs is 2147483648, but it is a whole number of milliseconds above 0, up to 2147483647"],
       ["maxSize", -1, "SizeSocketController.maxSize is -1, but it is a whole number of bytes above 0, up to 2147483647"],
-      ["maxSize", Number.NaN, "SizeSocketController.maxSize is NaN"]
+      ["maxSize", Number.NaN, "SizeSocketController.maxSize is NaN, but it is a whole number of bytes above 0, up to 2147483647"]
     ];
     for (const [name, value, message] of cases) {
       const type = name === "pingMs"
@@ -205,35 +196,53 @@ describe("SocketController", () => {
       const { controller, sent, reported } = setUp(() => Promise.resolve(1), type);
       const talking = client("greet");
 
-      expect((await controller.handle(talking.request)).status).toBe(500);
+      const response = await controller.handle(talking.request);
+
+      expect([response.status, await response.json()]).toEqual([500, INTERNAL_PROBLEM]);
       expect([sent, talking.connection]).toEqual([[], undefined]);
-      expect(String(reported[0])).toContain(message);
+      expect(reported).toEqual([new Error(message)]);
     }
     const largest = class LargestSocketController extends PlainSocketController {
       protected override readonly pingMs = 2 ** 31 - 1;
       protected override readonly maxSize = 2 ** 31 - 1;
     };
-    expect((await setUp(() => Promise.resolve(1), largest).controller.handle(client("greet").request)).status).toBe(200);
+    const accepted = client("greet");
+    expect((await setUp(() => Promise.resolve(1), largest).controller.handle(accepted.request)).status).toBe(200);
+    expect(accepted.connection).toMatchObject({ pingMs: 2 ** 31 - 1, maxSize: 2 ** 31 - 1 });
   });
 
-  test("opens the socket at the first event that it writes, then writes the events of its connection as they come, and the output: the socket stays open", async () => {
-    const { controller, sent, request } = setUp(async (_dto, events) => {
-      events.publish(new Thought("ignored"));
-      events.publish(new Said("Hello"));
+  test("opens the socket once the handler of the opening answered: it writes the message of its output, then the messages that its rooms received since it joined them, then the next ones", async () => {
+    const { controller, sent, rooms, reported } = setUp(async (_dto, rooms) => {
+      rooms.to("greet").emit("said", "Hello");
       await flushPromises();
-      events.publish(new Said("world"));
+      rooms.to("greet").emit("said", "world");
       return 2;
     });
     const talking = client("greet");
 
     const response = await controller.handle(talking.request);
+    rooms.to("greet").emit("said", "!");
+    rooms.to("another").emit("said", "elsewhere");
 
-    expect([response.status, talking.received]).toEqual([200, [said("Hello")]]);
+    expect([response.status, response.body]).toEqual([200, null]);
+    expect(talking.received).toEqual([count(2), said("Hello"), said("world"), said("!")]);
     expect(talking.connection).toMatchObject({ pingMs: 50, maxSize: 1000 });
-    await expect.poll(() => talking.received).toEqual([said("Hello"), said("world"), count(2)]);
-    expect(sent).toEqual([new Ask("greet")]);
-    expect(talking.closed).toBeUndefined();
-    expect(request.listening()).toBe(1);
+    expect(sent).toEqual([[new Ask("greet")]]);
+    expect([talking.closed, reported]).toEqual([[], []]);
+  });
+
+  test("the server upgrades no connection while the handler of the opening runs", async () => {
+    let open: (words: number) => void = () => {};
+    const { controller } = setUp(() => new Promise(resolve => { open = resolve; }));
+    const talking = client("greet");
+
+    const handling = controller.handle(talking.request);
+    await flushPromises();
+    expect(talking.connection).toBeUndefined();
+    open(1);
+    await handling;
+
+    expect(talking.received).toEqual([count(1)]);
   });
 
   test("by default, the server pings the client every 30 s, and takes messages of 1 MB at most", async () => {
@@ -245,166 +254,174 @@ describe("SocketController", () => {
     expect(talking.connection).toMatchObject({ pingMs: 30_000, maxSize: 1024 * 1024 });
   });
 
-  test("an output opens the socket too; an output with no text writes nothing", async () => {
-    const { controller } = setUp(() => Promise.resolve(0));
+  test("an output with no message writes nothing: the socket opens all the same, and gets the messages of its rooms", async () => {
+    const { controller, rooms } = setUp(() => Promise.resolve(0));
     const talking = client("greet");
 
     expect((await controller.handle(talking.request)).status).toBe(200);
-    expect(talking.connection).toBeDefined();
     expect(talking.received).toEqual([]);
+    rooms.to("greet").emit("said", "Hello");
+
+    expect(talking.received).toEqual([said("Hello")]);
   });
 
   test("an error before the socket opens is a response, as a Controller gives it: the request of a client that may not open a socket is refused", async () => {
-    const { controller, reported, request } = setUp(() => Promise.reject(new RangeError("refused")));
+    const { controller, reported } = setUp(() => Promise.reject(new RangeError("refused")));
     const refused = client("greet");
     const response = await controller.handle(refused.request);
     expect([response.status, await response.json()]).toEqual([403, { title: "refused" }]);
     expect(refused.connection).toBeUndefined();
-    expect(request.listening()).toBe(0);
 
     const failing = setUp(() => Promise.reject(new Error("disk full")));
     const failed = await failing.controller.handle(client("greet").request);
-    expect([failed.status, await failed.json()]).toEqual([500, { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 }]);
+    expect([failed.status, await failed.json()]).toEqual([500, INTERNAL_PROBLEM]);
     expect(failing.reported).toEqual([new Error("disk full")]);
     expect(reported).toEqual([]);
   });
 
-  test("an event that it does not write decides nothing: an error after it is still a response", async () => {
-    const { controller } = setUp((_dto, events) => {
-      events.publish(new Thought("for another context"));
-      return Promise.reject(new RangeError("refused"));
-    });
+  test("an output that it cannot write is an error before the socket opens: a response, and the server upgrades no connection", async () => {
+    const { controller, reported } = setUp(() => Promise.resolve(-1));
     const refused = client("greet");
 
-    expect((await controller.handle(refused.request)).status).toBe(403);
-    expect(refused.connection).toBeUndefined();
+    const response = await controller.handle(refused.request);
+
+    expect([response.status, refused.connection]).toEqual([500, undefined]);
+    expect(reported).toEqual([new Error("cannot count")]);
   });
 
-  test("a request that toDto refuses is a response, and sends nothing", async () => {
-    const { controller, sent } = setUp(() => Promise.resolve(1));
-
-    expect((await controller.handle(client().request)).status).toBe(422);
-    expect((await controller.handle(client("secret").request)).status).toBe(403);
-    expect(sent).toEqual([]);
-  });
-
-  test("a response to an error that fails too is the answer of a Controller", async () => {
-    const { controller, reported } = setUp(() => Promise.reject(new TypeError("refused")));
-
-    const response = await controller.handle(client("greet").request);
-
-    expect(response.status).toBe(500);
-    expect(reported).toEqual([new Error("cannot answer")]);
-  });
-
-  test("an event that it cannot write before the socket opens is a response; the signal of the DTO aborts: the handler stops", async () => {
-    const { controller, reported, signals, request } = setUp((_dto, events) => {
-      events.publish(new Thought("broken"));
-      events.publish(new Said("never"));
-      return new Promise(() => {});
+  test("an output message that JSON cannot write is an error before the socket opens too", async () => {
+    const { controller, reported } = setUp(() => Promise.resolve(1), class extends PlainSocketController {
+      protected override toOutputMessage(): SocketMessage | undefined { return { event: "count", data: 1n }; }
     });
     const refused = client("greet");
 
     const response = await controller.handle(refused.request);
 
     expect([response.status, refused.connection]).toEqual([500, undefined]);
-    expect(reported).toEqual([new Error("cannot write")]);
-    expect(signals.map(signal => signal?.aborted)).toEqual([true]);
-    expect(request.listening()).toBe(0);
+    expect(reported).toEqual([new TypeError("Do not know how to serialize a BigInt")]);
   });
 
-  test("a client that leaves before the socket opens: 499, and its handler sees it leave", async () => {
-    const { controller, signals, request } = setUp(() => new Promise(() => {}));
-    const leaving = new AbortController();
-    const talking = client("greet", { signal: leaving.signal });
+  test("a request that toDto refuses is a response, and sends nothing", async () => {
+    const { controller, sent } = setUp(() => Promise.resolve(1));
 
-    const answering = controller.handle(talking.request);
+    const invalid = await controller.handle(client().request);
+    expect([invalid.status, await invalid.json()]).toEqual([422, { type: "urn:caits:problem:invalid-request-body", title: "Invalid request body", status: 422, detail: "no question" }]);
+    expect((await controller.handle(client("secret").request)).status).toBe(403);
+    expect(sent).toEqual([]);
+  });
+
+  test("a response to an error that fails too is the answer of a Controller", async () => {
+    const { controller, reported } = setUp(() => Promise.reject(new SyntaxError("refused")));
+
+    const response = await controller.handle(client("greet").request);
+
+    expect([response.status, await response.json()]).toEqual([500, INTERNAL_PROBLEM]);
+    expect(reported).toEqual([new Error("cannot answer")]);
+  });
+
+  test("an upgrade that the server cannot make, as the client left, or a request that is not a WebSocket: 499, and its connection takes no message", async () => {
+    const { controller, sent } = setUp(() => Promise.resolve(1));
+    const gone = client("greet", { refused: true });
+
+    const response = await controller.handle(gone.request);
+    gone.send('{"word":"hello"}');
     await flushPromises();
-    leaving.abort();
 
-    expect((await answering).status).toBe(499);
-    expect(signals.map(signal => signal?.aborted)).toEqual([true]);
-    expect(request.listening()).toBe(0);
-    expect(talking.connection).toBeUndefined();
-
-    const gone = new AbortController();
-    gone.abort();
-    expect((await setUp(() => new Promise(() => {})).controller.handle(client("greet", { signal: gone.signal }).request)).status).toBe(499);
+    expect([response.status, response.body]).toEqual([499, null]);
+    expect(sent).toEqual([[new Ask("greet")]]);
   });
 
-  test("an upgrade that the server cannot make, as the client left, or a request that is not a WebSocket: 499, and the handlers stop", async () => {
-    const { controller, signals, request } = setUp(async (_dto, events) => {
-      events.publish(new Said("Hello"));
-      return new Promise(() => {});
+  describe("tells that it answered the request", () => {
+    /** A controller that keeps the request of each socket, and writes the moment when CAITS knows that it answered. */
+    function telling(handle: Handle) {
+      const steps: string[] = [];
+      const requests: Request[] = [];
+      const setting = setUp(async (dto, rooms) => {
+        const output = await handle(dto, rooms);
+        steps.push("handled");
+        return output;
+      }, class extends TalkSocketController {
+        protected override toDto(request: Request): Ask {
+          requests.push(request);
+          whenAnswered(request, () => { steps.push("answered"); });
+          return super.toDto(request);
+        }
+      });
+      return { ...setting, steps, requests };
+    }
+
+    test("once the socket is open: its connection stays in its rooms", async () => {
+      const { controller, steps, rooms } = telling(() => Promise.resolve(1));
+      const talking = client("greet");
+
+      await controller.handle(talking.request);
+      rooms.to("greet").emit("said", "Hello");
+
+      expect(steps).toEqual(["handled", "answered"]);
+      expect(talking.received).toEqual([count(1), said("Hello")]);
     });
 
-    expect((await controller.handle(client("greet", { refused: true }).request)).status).toBe(499);
-    expect(signals.map(signal => signal?.aborted)).toEqual([true]);
-    expect(request.listening()).toBe(0);
+    test("once it has the response to an error: its connection leaves the rooms that it joined, which keep nothing for it", async () => {
+      const { controller, steps, rooms, requests } = telling(() => Promise.reject(new RangeError("refused")));
+      const kept: string[] = [];
+
+      expect((await controller.handle(client("greet").request)).status).toBe(403);
+      rooms.to("greet").emit("said", "Hello");
+      rooms.open(requests[0], { send: text => { kept.push(text); }, close: () => {} });
+
+      expect(steps).toEqual(["answered"]);
+      expect(kept).toEqual([]);
+    });
+
+    test("once it has the internal error of a response that it cannot build", async () => {
+      const { controller, steps } = telling(() => Promise.reject(new SyntaxError("refused")));
+
+      expect((await controller.handle(client("greet").request)).status).toBe(500);
+
+      expect(steps).toEqual(["answered"]);
+    });
+
+    test("once the server refused the upgrade", async () => {
+      const { controller, steps } = telling(() => Promise.resolve(1));
+
+      expect((await controller.handle(client("greet", { refused: true }).request)).status).toBe(499);
+
+      expect(steps).toEqual(["handled", "answered"]);
+    });
   });
 
-  test("a socket of the context writes the state first, then the events of every request of its context", async () => {
-    const { controller, context } = setUp(async () => 3, FeedSocketController);
-    const following = client("follow");
-
+  test("joins and leaves rooms with the request of the socket, in any of its methods", async () => {
+    const { controller, rooms, sent } = setUp(async dto => dto instanceof Tell ? (dto.word === "private" ? Promise.reject(new RangeError("not for you")) : "agreed") : 0, FollowSocketController);
+    const following = client();
     await controller.handle(following.request);
-    context.publish(new Said("later"));
-    context.publish(new Thought("ignored"));
+    rooms.to("all").emit("said", "to all");
 
-    expect(following.received).toEqual([count(3), said("later")]);
-    expect(context.listening()).toBe(1);
+    following.send('{"join":"news"}');
+    await flushPromises();
+    rooms.to("news").emit("said", "to news");
+    following.send('{"leave":"all"}');
+    await flushPromises();
+    rooms.to("all").emit("said", "to all, again");
+    following.send('{"join":"private"}');
+    await flushPromises();
+    rooms.to("private").emit("said", "to private");
+    rooms.to("errors").emit("said", "to errors");
+
+    expect(following.received).toEqual([said("to all"), said("to news"), internal, said("to errors")]);
+    expect(sent).toEqual([[new Ask("follow")], [new Tell("news")], [new Tell("")], [new Tell("private")]]);
   });
 
-  test("a socket of the context waits for its state: an event before an error decides nothing, and the error is a response", async () => {
-    const { controller, context } = setUp((_dto, events) => {
-      events.publish(new Said("Hello"));
-      return Promise.reject(new RangeError("refused"));
-    }, FeedSocketController);
-    const refused = client("follow");
-
-    expect((await controller.handle(refused.request)).status).toBe(403);
-    expect(refused.connection).toBeUndefined();
-    expect(context.listening()).toBe(0);
-  });
-
-  test("an event that came while the handler read the state is written after it, unless the state holds it; each event after the state is written", async () => {
-    const { controller, context } = setUp(async (_dto, events) => {
-      events.publish(new Said("word 2"));
-      events.publish(new Said("word 3"));
-      return 2;
-    }, HoldingFeedSocketController);
-    const following = client("follow");
-
-    await controller.handle(following.request);
-    context.publish(new Said("word 2"));
-
-    expect(following.received).toEqual([count(2), said("word 3"), said("word 2")]);
-  });
-
-  test("by default, a state holds no event: each event that came before it is written after it", async () => {
-    const { controller } = setUp(async (_dto, events) => {
-      events.publish(new Said("word 2"));
-      return 2;
-    }, FeedSocketController);
-    const following = client("follow");
-
-    await controller.handle(following.request);
-
-    expect(following.received).toEqual([count(2), said("word 2")]);
-  });
-
-  test("each message of the client goes to the message bus, as the DTO that toMessageDto gives, with the signal of the connection; its answer is a message", async () => {
-    const { controller, sent, signals } = setUp(async dto => dto instanceof Tell ? (dto.word === "nothing" ? undefined : dto.word.length) : 0);
+  test("each message of the client goes to the message bus, alone, as the DTO that toMessageDto gives; its answer is a message", async () => {
+    const { controller, sent } = setUp(async dto => dto instanceof Tell ? (dto.word === "nothing" ? undefined : dto.word.length) : 0);
     const talking = client("greet");
     await controller.handle(talking.request);
 
     talking.send('{"word":"hello"}');
     talking.send('{"word":"nothing"}');
+    await flushPromises();
 
-    await expect.poll(() => sent).toEqual([new Ask("greet"), new Tell("hello"), new Tell("nothing")]);
-    await expect.poll(() => talking.received).toEqual([answer({ word: "hello" }, 5)]);
-    expect(signals[1]).toBe(signals[0]);
-    expect(signals[2]).toBe(signals[0]);
+    expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")], [new Tell("nothing")]]);
+    expect(talking.received).toEqual([answer({ word: "hello" }, 5)]);
   });
 
   test("a message that toMessageDto refuses gets its problem, and the socket stays open", async () => {
@@ -413,18 +430,20 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     talking.send("not json");
-    await expect.poll(() => talking.received).toEqual([problemOf(400, "invalid-request-body", "Invalid request body", "The message is not JSON")]);
+    await flushPromises();
+    expect(talking.received).toEqual([problemOf(400, "invalid-request-body", "Invalid request body", "The message is not JSON")]);
     talking.send("{}");
-    await expect.poll(() => talking.received).toHaveLength(2);
+    await flushPromises();
     talking.send('{"word":"hi"}');
+    await flushPromises();
 
-    await expect.poll(() => talking.received).toEqual([
+    expect(talking.received).toEqual([
       problemOf(400, "invalid-request-body", "Invalid request body", "The message is not JSON"),
       problemOf(422, "invalid-request-body", "Invalid request body", "no word", { issues: [{ path: ["word"] }] }),
       answer({ word: "hi" }, "hi")
     ]);
-    expect(sent).toEqual([new Ask("greet"), new Tell("hi")]);
-    expect([talking.closed, reported]).toEqual([undefined, []]);
+    expect(sent).toEqual([[new Ask("greet")], [new Tell("hi")]]);
+    expect([talking.closed, reported]).toEqual([[], []]);
   });
 
   test("a message whose handler fails gets the problem that toErrorResponse gives: the errors of the controller, and the others, reported", async () => {
@@ -436,11 +455,13 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     talking.send('{"word":"secret"}');
-    await expect.poll(() => talking.received).toEqual([JSON.stringify({ event: "problem", data: { title: "not that one" } })]);
+    await flushPromises();
+    expect(talking.received).toEqual([JSON.stringify({ event: "problem", data: { title: "not that one" } })]);
     talking.send('{"word":"hello"}');
+    await flushPromises();
 
-    await expect.poll(() => talking.received).toEqual([JSON.stringify({ event: "problem", data: { title: "not that one" } }), internal]);
-    expect([talking.closed, reported]).toEqual([undefined, [new Error("disk full")]]);
+    expect(talking.received).toEqual([JSON.stringify({ event: "problem", data: { title: "not that one" } }), internal]);
+    expect([talking.closed, reported]).toEqual([[], [new Error("disk full")]]);
   });
 
   test("the error of a message gets the value of its JSON, and none for a message that is not JSON", async () => {
@@ -453,10 +474,11 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     talking.send("{}");
-    await expect.poll(() => talking.received).toHaveLength(1);
+    await flushPromises();
     talking.send("not json");
+    await flushPromises();
 
-    await expect.poll(() => talking.received).toEqual([JSON.stringify({ event: "problem", data: { message: {} } }), JSON.stringify({ event: "problem", data: { message: "none" } })]);
+    expect(talking.received).toEqual([JSON.stringify({ event: "problem", data: { message: {} } }), JSON.stringify({ event: "problem", data: { message: "none" } })]);
   });
 
   test("a socket takes no message by default: each one gets a problem", async () => {
@@ -465,9 +487,10 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     talking.send('{"word":"hello"}');
+    await flushPromises();
 
-    await expect.poll(() => talking.received).toEqual([problemOf(422, "invalid-request-body", "Invalid request body", "This socket takes no message")]);
-    expect(sent).toEqual([new Ask("plain")]);
+    expect(talking.received).toEqual([problemOf(422, "invalid-request-body", "Invalid request body", "This socket takes no message")]);
+    expect(sent).toEqual([[new Ask("plain")]]);
   });
 
   test("by default, the answer of a message writes nothing", async () => {
@@ -478,168 +501,155 @@ describe("SocketController", () => {
     await controller.handle(talking.request);
 
     talking.send('"hello"');
-
-    await expect.poll(() => sent).toEqual([new Ask("plain"), new Tell("hello")]);
     await flushPromises();
+
+    expect(sent).toEqual([[new Ask("plain")], [new Tell("hello")]]);
     expect(talking.received).toEqual([]);
   });
 
-  test("an answer that it cannot write is an error of its message", async () => {
-    const { controller, reported } = setUp(async dto => dto instanceof Tell ? -1 : 0, class extends TalkSocketController {
-      protected override toAnswer(): SocketMessage | undefined { throw new Error("cannot answer"); }
+  test("an answer that it cannot write, or that JSON cannot write, is an error of its message", async () => {
+    const { controller, reported } = setUp(async dto => dto instanceof Tell ? dto.word.length : 0, class extends TalkSocketController {
+      protected override toAnswer(output: unknown): SocketMessage | undefined {
+        if (output === 5) throw new Error("cannot answer");
+        return { event: "answer", data: 1n };
+      }
     });
     const talking = client("greet");
     await controller.handle(talking.request);
 
     talking.send('{"word":"hello"}');
+    await flushPromises();
+    talking.send('{"word":"hi"}');
+    await flushPromises();
 
-    await expect.poll(() => talking.received).toEqual([internal]);
-    expect(reported).toEqual([new Error("cannot answer")]);
+    expect(talking.received).toEqual([internal, internal]);
+    expect([talking.closed, reported]).toEqual([[], [new Error("cannot answer"), new TypeError("Do not know how to serialize a BigInt")]]);
   });
 
-  test("a message whose error it cannot write closes the socket (1011), and reports both errors: the handlers stop", async () => {
-    const { controller, reported, signals } = setUp(async (dto, events) => {
+  test("a message whose error it cannot write closes the socket (1011), and reports both errors: the socket leaves its rooms, and takes no more message", async () => {
+    const { controller, reported, rooms, sent } = setUp(async dto => {
       if (dto instanceof Tell) throw new Error("disk full");
-      events.publish(new Said("Hello"));
-      return new Promise(() => {});
+      return 1;
     }, MuteErrorSocketController);
     const talking = client("greet");
     await controller.handle(talking.request);
 
     talking.send('{"word":"hello"}');
+    await flushPromises();
+    rooms.to("greet").emit("said", "too late");
+    talking.send('{"word":"again"}');
+    await flushPromises();
 
-    await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual([said("Hello")]);
+    expect(talking.closed).toEqual([{ code: 1011, reason: "Internal error" }]);
+    expect(talking.received).toEqual([count(1)]);
     expect(reported).toEqual([new Error("disk full"), new Error("cannot explain")]);
-    expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
+    expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")]]);
   });
 
-  test("once the socket opened, an error of the opening goes in the socket, which closes (1011); the error is reported", async () => {
-    const { controller, reported, request } = setUp(async (_dto, events) => {
-      events.publish(new Said("Hello"));
-      await flushPromises();
-      throw new Error("model crashed");
+  test("an error message that JSON cannot write closes the socket (1011) too, and reports both errors", async () => {
+    const { controller, reported } = setUp(async dto => {
+      if (dto instanceof Tell) throw new Error("disk full");
+      return 1;
+    }, class extends TalkSocketController {
+      protected override toErrorMessage(): Promise<SocketMessage> {
+        return Promise.resolve({ event: "problem", data: 1n });
+      }
     });
     const talking = client("greet");
     await controller.handle(talking.request);
 
-    await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual([said("Hello"), internal]);
-    expect(reported).toEqual([new Error("model crashed")]);
-    expect(request.listening()).toBe(0);
+    talking.send('{"word":"hello"}');
+    await flushPromises();
+
+    expect(talking.closed).toEqual([{ code: 1011, reason: "Internal error" }]);
+    expect(talking.received).toEqual([count(1)]);
+    expect(reported).toEqual([new Error("disk full"), new TypeError("Do not know how to serialize a BigInt")]);
   });
 
-  test("an event or an output that it cannot write once the socket opened is an error in the socket, which closes; the handlers stop", async () => {
-    const breaking = setUp(async (_dto, events) => {
-      events.publish(new Said("Hello"));
-      await flushPromises();
-      events.publish(new Thought("broken"));
-      events.publish(new Said("never"));
-      return new Promise(() => {});
-    });
-    const talking = client("greet");
-    await breaking.controller.handle(talking.request);
-    await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual([said("Hello"), internal]);
-    expect(breaking.reported).toEqual([new Error("cannot write")]);
-    expect(breaking.signals.map(signal => signal?.aborted)).toEqual([true]);
-
-    const counting = setUp(async (_dto, events) => {
-      events.publish(new Said("Hello"));
-      await flushPromises();
-      return -1;
-    });
-    const counted = client("greet");
-    await counting.controller.handle(counted.request);
-    await expect.poll(() => counted.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(counting.reported).toEqual([new Error("cannot count")]);
-  });
-
-  test("a state that cannot tell whether it holds an event is an error in the socket, which closes", async () => {
-    const { controller, reported } = setUp(async (_dto, events) => {
-      events.publish(new Thought("early"));
-      return 2;
-    }, HoldingFeedSocketController);
-    const following = client("follow");
-
-    await controller.handle(following.request);
-
-    await expect.poll(() => following.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(following.received).toEqual([count(2), internal]);
-    expect(reported).toEqual([new Error("cannot tell")]);
-  });
-
-  test("an error that it cannot write in the socket is reported with the error of toErrorMessage; the socket closes", async () => {
-    const { controller, reported } = setUp(async (_dto, events) => {
-      events.publish(new Said("Hello"));
-      await flushPromises();
-      throw new Error("model crashed");
-    }, MuteErrorSocketController);
-    const talking = client("greet");
-    await controller.handle(talking.request);
-
-    await expect.poll(() => talking.closed).toEqual({ code: 1011, reason: "Internal error" });
-    expect(talking.received).toEqual([said("Hello")]);
-    expect(reported).toEqual([new Error("model crashed"), new Error("cannot explain")]);
-  });
-
-  test("a client that closes the socket aborts the signal of each DTO of its connection; nothing more is written, and it listens no more", async () => {
-    let answer: (word: string) => void = () => {};
-    const { controller, signals, request, context } = setUp(async (dto, events) => {
-      if (dto instanceof Tell) return new Promise(resolve => { answer = resolve; });
-      events.publish(new Said("Hello"));
-      await flushPromises();
-      throw new Error("model crashed");
-    });
+  test("a socket that closes leaves its rooms: nothing more is written, not the answer of a message whose handler still ran, and a message that comes after goes nowhere", async () => {
+    let tell: (word: string) => void = () => {};
+    const { controller, rooms, sent, reported } = setUp(async dto => dto instanceof Tell ? new Promise(resolve => { tell = resolve; }) : 1);
     const talking = client("greet");
     await controller.handle(talking.request);
     talking.send('{"word":"hello"}');
-    await expect.poll(() => signals).toHaveLength(2);
+    await flushPromises();
 
     talking.leave();
-    request.publish(new Said("after"));
-    answer("late");
-    await flushPromises();
+    rooms.to("greet").emit("said", "after");
+    tell("late");
+    talking.send('{"word":"again"}');
     await flushPromises();
 
-    expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
-    expect(talking.received).toEqual([said("Hello")]);
-    expect([talking.closed, request.listening()]).toEqual([undefined, 0]);
-    // It no longer waits for the backend to stop.
-    expect(getEventListeners(context.signal, "abort")).toEqual([]);
+    expect(talking.received).toEqual([count(1)]);
+    expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")]]);
+    expect([talking.closed, reported]).toEqual([[], []]);
   });
 
-  test("the socket closes when the backend stops (1001), and at once when it opens after", async () => {
-    const { controller, context, signals, sent } = setUp(async () => 1, FeedSocketController);
-    const following = client("follow");
-    await controller.handle(following.request);
+  describe("a socket that the rooms close", () => {
+    test.for<[string, (rooms: Rooms, leaving: AbortController) => void]>([
+      ["the backend stops", rooms => { rooms.end(); }],
+      ["its request aborts, as its connection ends", (_rooms, leaving) => { leaving.abort(); }]
+    ])("when %s, closes once (1001), and ends at once, before its client answers the close: it gets no message of its rooms, no answer, and a message of its client reaches no handler", async ([, close]) => {
+      let tell: (word: string) => void = () => {};
+      const { controller, rooms, sent, reported } = setUp(async dto => dto instanceof Tell ? new Promise(resolve => { tell = resolve; }) : 1);
+      const leaving = new AbortController();
+      const talking = client("greet", { signal: leaving.signal });
+      await controller.handle(talking.request);
+      talking.send('{"word":"hello"}');
+      await flushPromises();
+      expect(talking.closed).toEqual([]);
 
-    context.end();
+      close(rooms, leaving);
+      rooms.to("greet").emit("said", "after");
+      tell("late");
+      talking.send('{"word":"again"}');
+      await flushPromises();
+      leaving.abort();
+      rooms.end();
 
-    // The handlers stop at once, before the client answers the close.
-    expect(following.closed).toEqual({ code: 1001, reason: "The server stops" });
-    expect(signals.map(signal => signal?.aborted)).toEqual([true]);
-    expect(context.listening()).toBe(0);
-    context.publish(new Said("too late"));
-    expect(following.received).toEqual([count(1)]);
+      expect(talking.closed).toEqual([{ code: 1001, reason: "The server stops" }]);
+      expect(talking.received).toEqual([count(1)]);
+      expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")]]);
+      expect(reported).toEqual([]);
+    });
 
-    // A message that comes while the close ends goes nowhere.
-    following.send('{"word":"late"}');
-    await flushPromises();
-    expect(sent).toEqual([new Ask("follow")]);
+    test.for<[string, (rooms: Rooms) => AbortSignal | undefined]>([
+      ["once the backend stopped", rooms => { rooms.end(); return undefined; }],
+      ["for a client that left already", () => AbortSignal.abort()]
+    ])("when it opens %s, closes at once (1001): it got the message of its output, and takes no message", async ([, before]) => {
+      const { controller, rooms, sent } = setUp(async () => 1);
+      const late = client("greet", { signal: before(rooms) });
 
-    const late = client("follow");
-    await controller.handle(late.request);
-    expect([late.received, late.closed]).toEqual([[count(1)], { code: 1001, reason: "The server stops" }]);
+      await controller.handle(late.request);
+      rooms.to("greet").emit("said", "after");
+      late.send('{"word":"hello"}');
+      await flushPromises();
+
+      expect([late.received, late.closed]).toEqual([[count(1)], [{ code: 1001, reason: "The server stops" }]]);
+      expect(sent).toEqual([[new Ask("greet")]]);
+    });
   });
 
-  test("a socket of the connection closes too when the backend stops", async () => {
-    const { controller, context } = setUp(async () => 1);
-    const talking = client("greet");
-    await controller.handle(talking.request);
+  test("a controller that answers an error itself can report it, as CAITS reports the errors that it does not know", async () => {
+    class ReportingSocketController extends TalkSocketController {
+      protected override toErrorResponse(error: unknown): Response {
+        this.reportError(error);
+        return new Response(null, { status: 502 });
+      }
+    }
+    const { controller, reported } = setUp(() => Promise.reject(new Error("upstream")), ReportingSocketController);
 
-    context.end();
+    expect((await controller.handle(client("greet").request)).status).toBe(502);
+    expect(reported).toEqual([new Error("upstream")]);
+  });
 
-    expect(talking.closed).toEqual({ code: 1001, reason: "The server stops" });
+  test("an error is reported to the console unless the controller is told where", async () => {
+    const written: unknown[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((error: unknown) => { written.push(error); });
+    try {
+      const controller = new PlainSocketController({ send: () => Promise.reject(new Error("lost")) }, new Rooms());
+      expect((await controller.handle(client("greet").request)).status).toBe(500);
+    } finally { spy.mockRestore(); }
+    expect(written).toEqual([new Error("lost")]);
   });
 });

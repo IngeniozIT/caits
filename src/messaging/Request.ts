@@ -102,6 +102,23 @@ export class Request {
   }
 }
 
+/** What runs once a controller answered a request: what CAITS kept for the request, and that its answer did not take. */
+const endings = new WeakMap<Request, (() => void)[]>();
+
+/** Runs this once the controller of the request answered it. */
+export function whenAnswered(request: Request, run: () => void): void {
+  const runs = endings.get(request) ?? [];
+  endings.set(request, runs);
+  runs.push(run);
+}
+
+/** The controller of the request answered it: a response, the start of a stream, or an open socket. */
+export function answered(request: Request): void {
+  const runs = endings.get(request) ?? [];
+  endings.delete(request);
+  for (const run of runs) run();
+}
+
 /** The bytes of the body, read chunk by chunk: the reading stops at the first chunk after `maxSize` bytes. */
 async function bytesOf(request: globalThis.Request, maxSize: number): Promise<Blob> {
   const chunks: Uint8Array<ArrayBuffer>[] = [];

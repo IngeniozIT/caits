@@ -14,13 +14,17 @@ describe("a message bus", () => {
     expect(await bus.send(new Greet())).toBe("hello");
   });
 
-  test("gives the handler what goes with the input: the signal of its request, which aborts when its client leaves", async () => {
+  test("gives the handler the input itself, and the sender the error of a handler that fails", async () => {
     const bus = new InProcessMessageBus();
-    bus.subscribe(Greet, (_input, { signal }) => signal);
-    const client = new AbortController();
+    const handled: unknown[][] = [];
+    bus.subscribe(Double, (...given) => { handled.push(given); });
+    bus.subscribe(Greet, () => { throw new RangeError("nobody to greet"); });
+    const input = new Double(4);
 
-    expect(await bus.send(new Greet(), { signal: client.signal })).toBe(client.signal);
-    expect(await bus.send(new Greet())).toBeUndefined();
+    expect(await bus.send(input)).toBeUndefined();
+    expect(handled).toEqual([[input]]);
+    expect(handled[0][0]).toBe(input);
+    await expect(bus.send(new Greet())).rejects.toThrow(new RangeError("nobody to greet"));
   });
 
   test("refuses an input nobody handles, and names its class", async () => {

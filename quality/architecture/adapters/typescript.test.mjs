@@ -32,6 +32,48 @@ describe("readTypeScript", () => {
     expect(facts.calls.filter(({ name }) => name === "skip").map(({ root, line }) => [root, line])).toEqual([["test", 13]]);
   });
 
+  test("gives the properties that the constructor of a class declares with its parameters, and whether each one is readonly", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.handler.ts", `export class AddNoteHandler {
+  constructor(
+    private readonly notes: NoteRepository,
+    protected clock: Clock,
+    readonly limit = 3,
+    plain: number
+  ) {}
+}
+export class Other {}
+`);
+
+    expect(facts.classes.map(({ name, parameterProperties }) => [name, parameterProperties])).toEqual([
+      ["AddNoteHandler", [{ name: "notes", readonly: true, line: 3 }, { name: "clock", readonly: false, line: 4 }, { name: "limit", readonly: true, line: 5 }]],
+      ["Other", []]
+    ]);
+  });
+
+  test("gives what each call takes first: its name when it is a name, and its text", () => {
+    const facts = readTypeScript("src/backend/notes/di.ts", `export default (container: Container) => {
+  container.setAlias(NoteRepository, InMemoryNoteRepository);
+  container.setLazy(keys[0], () => 1);
+  container.get();
+};
+`);
+
+    expect(facts.calls.map(({ name, subject, first, line }) => [name, subject, first, line])).toEqual([
+      ["setAlias", "NoteRepository", "NoteRepository", 2], ["setLazy", null, "keys[0]", 3], ["get", null, null, 4]
+    ]);
+  });
+
+  test.for(/** @type {[string, string, boolean][]} */ ([
+    ["an arrow function", "export default (container: Container) => {};\n", true],
+    ["a function", "export default function (container: Container) {}\n", true],
+    ["a function with a name", "export default function define(container: Container) {}\n", true],
+    ["a list", "export default [];\n", false],
+    ["a name", "const define = () => {};\nexport default define;\n", false],
+    ["a function that it exports by a name", "export const define = () => {};\n", false]
+  ]))("says whether the file exports a function by default: %s", ([, text, exported]) => {
+    expect(readTypeScript("src/backend/notes/di.ts", text).defaultFunction).toBe(exported);
+  });
+
   test("gives the name of each type that the file names, qualified or not, its arguments too, and its line", () => {
     const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", `const a: Request = x;
 let b: globalThis.Request | Map<string, Note>;
