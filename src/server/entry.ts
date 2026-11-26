@@ -3,7 +3,8 @@
 // a WebSocket to the router too, boots the backend first, and stops it on SIGTERM, on SIGINT, or on an error that nothing handled. It
 // listens on PORT, and boots the backend in the environment ENVIRONMENT, which the environment of the process gives, or the file of
 // variables of --env (node dist/index.mjs --env .infra/prod.env), else the .env file of the project, as for the commands of CAITS: 0 for
-// any free port. The end-to-end tests start it with an IPC channel, and boot its backend again before each test.
+// any free port. The end-to-end tests start it with an IPC channel: its backend boots at the first request of each test, with the
+// variables of the test over those of the process.
 import { createMiddleware } from "@marko/run/adapter/middleware";
 import { fetch } from "@marko/run/router";
 import compression from "compression";
@@ -24,7 +25,8 @@ const serveAssets = createStaticServe(`${folder}/public/assets`, { index: false,
 loadVariables(envFileIn(process.argv.slice(2)).file, ["PORT", "ENVIRONMENT"]);
 const served = await serve({
   port: portOf("PORT"),
-  boot,
+  boot: variables => boot({ variables: { ...process.env, ...variables } }),
+  bootAtFirstRequest: process.send !== undefined,
   route: (request, incoming) => fetch(request, { request: incoming }),
   handle: (request, response) => {
     compress(request, response, () => {

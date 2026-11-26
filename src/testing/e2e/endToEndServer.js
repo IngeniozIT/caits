@@ -1,6 +1,7 @@
 // The server of the app of a worker of the end-to-end tests. JavaScript, not TypeScript: Playwright loads it with Node, which strips no
 // types in node_modules, where a project installs the kernel.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -11,10 +12,14 @@ import { setImmediate as nextTurn } from "node:timers/promises";
  * The server of the app that a worker of the end-to-end tests runs.
  * @typedef {object} EndToEndServer
  * @property {string} url Where the pages and the requests of the tests reach it.
- * @property {() => Promise<void>} reboot Boots its backend again, in the environment of the server: the new backend builds each of its
- *   dependencies again, as a data folder that its di.ts gives anew in this environment. A boot that fails throws, with what the server
- *   printed.
- * @property {() => string} output What the server printed since the last reboot: what a test that fails shows.
+ * @property {(env: Readonly<Record<string, string>>) => Promise<void>} startTest Starts a test: the server stops the backend, if one
+ *   runs, and boots it again at the first request of the test, with these variables over those of the server. The new backend builds each
+ *   of its dependencies again.
+ * @property {(work: () => Promise<void>) => Promise<void>} beforeBoot Runs the work before the backend of the test boots: a request that
+ *   comes meanwhile waits for the work. It throws, and runs nothing, once the first request of the test came.
+ * @property {() => Promise<Error | undefined>} endTest Ends the test: the server stops its backend. It gives the error of the boot of the
+ *   backend of the test, if it failed.
+ * @property {() => string} output What the server printed since the start of the test: what a test that fails shows.
  * @property {() => Promise<void>} stop Closes the IPC channel: the server closes, as on SIGTERM, and ends.
  */
 
@@ -27,19 +32,30 @@ import { setImmediate as nextTurn } from "node:timers/promises";
  */
 
 /**
- * The next message of the server that this says is the one.
+ * The first message of the server: the port on which it listens.
  * @param {ChildProcess} child
- * @param {(message: Record<string, unknown>) => boolean} isIt
+ * @returns {Promise<unknown>}
+ */
+function portOf(child) {
+  return new Promise(resolve => {
+    child.once("message", (/** @type {unknown} */ message) => { resolve(/** @type {{ port?: unknown }} */ (Object.assign({}, message)).port); });
+  });
+}
+
+/**
+ * The answer of the server to the message of this id: its next message with the same id.
+ * @param {ChildProcess} child
+ * @param {string} id
  * @returns {Promise<Record<string, unknown>>}
  */
-function answerOf(child, isIt) {
+function answerTo(child, id) {
   return new Promise(resolve => {
     /** @param {unknown} message */
     const heard = message => {
       // A message that is not an object has none of the fields that the tool reads.
       /** @type {Record<string, unknown>} */
       const answer = Object.assign({}, message);
-      if (!isIt(answer)) return;
+      if (answer.id !== id) return;
       child.off("message", heard);
       resolve(answer);
     };
@@ -74,18 +90,48 @@ export async function startEndToEndServer({ root, env = {}, outDir = process.env
    */
   const ended = doing => exited.then(code => { throw new Error(`The server of the app ended ${doing}, with ${String(code)}:\n${printed}`); });
 
-  const { port } = await Promise.race([answerOf(child, message => typeof message.port === "number"), ended("as it started")]);
+  const port = await Promise.race([portOf(child), ended("as it started")]);
+  /**
+   * Sends a message to the server. A server that ended gets nothing, and the send fails without a word: what the tool waits for then is
+   * the end of the server, which tells what it printed.
+   * @param {Record<string, unknown>} message
+   */
+  const tell = message => { child.send(message, () => {}); };
+  /**
+   * Sends a message to the server, with an id of its own, and waits for its answer, which has the same id.
+   * @param {Record<string, unknown>} message
+   * @param {string} doing what the server does, for the error when it ends meanwhile
+   */
+  const ask = (message, doing) => {
+    const id = randomUUID();
+    const answering = answerTo(child, id);
+    tell({ ...message, id });
+    return Promise.race([answering, ended(doing)]);
+  };
+  /** @type {Readonly<Record<string, string>>} */
+  let testEnv = {};
   return {
     url: `http://127.0.0.1:${String(port)}`,
-    reboot: async () => {
+    startTest: async env => {
       printed = "";
-      const answering = answerOf(child, message => "rebooted" in message || "failed" in message);
-      child.send("reboot");
-      const answer = await Promise.race([answering, ended("as its backend booted again")]);
+      testEnv = env;
+      await ask({ kind: "rebootAtNextRequest", env }, "as the test started");
+    },
+    beforeBoot: async work => {
+      const { id, held } = await ask({ kind: "holdBoot" }, "as the test wrote its data");
+      if (!held) throw new Error("The backend of the test booted already: its first request came. A test runs beforeBoot before its first request, a page or a request of `request`.");
+      try {
+        await work();
+      } finally {
+        tell({ id, kind: "releaseBoot" });
+      }
+    },
+    endTest: async () => {
+      const answer = await ask({ kind: "rebootAtNextRequest", env: testEnv }, "as the test ended");
       // The answer comes on the IPC channel, and what the server printed before it on its pipes: Node reads them in any order. One more
       // turn of the event loop reads the pipes that were ready with the answer.
       await nextTurn();
-      if ("failed" in answer) throw new Error(`The backend of the app did not boot: ${String(answer.failed)}\n${printed}`);
+      return "failed" in answer ? new Error(`The backend of the test did not boot: ${String(answer.failed)}`) : undefined;
     },
     output: () => printed,
     stop: async () => {

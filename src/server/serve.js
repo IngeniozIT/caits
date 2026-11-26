@@ -26,14 +26,17 @@ import { ADDRESS } from "./ports.js";
  *   server offers with the request, and the server writes the response of a route that does not, then closes the connection. No route,
  *   a 404: by default, for each one.
  * @property {number} port The port, 0 for any free port.
- * @property {() => Stop | Promise<Stop>} boot Boots the backend, and gives what stops it.
+ * @property {(variables: Readonly<Record<string, string>>) => Stop | Promise<Stop>} boot Boots the backend, with these variables over
+ *   those of the process, and gives what stops it.
+ * @property {boolean} [bootAtFirstRequest] Boots the backend at the first request, not before the server listens: the server of the
+ *   end-to-end tests, whose tests give the variables of each boot. False by default.
  * @property {number} [grace] How long the requests, the turns of the timers and the reactions that run may still run once the server
- *   stops, in milliseconds: 10 s by default.
- * @property {(error: unknown) => void} [reportError] Reports a boot that fails at a reboot, a handler or a route that fails: the console by
- *   default.
+ *   stops, and the turns and the reactions once `rebootAtNextRequest` stops the backend, in milliseconds: 10 s by default.
+ * @property {(error: unknown) => void} [reportError] Reports a boot that fails at a reboot or at a request, a stop that fails at a reboot,
+ *   a handler or a route that fails: the console by default.
  */
 
-/** What stops no backend: that of a reboot whose boot failed. */
+/** What stops no backend: that of a reboot whose boot failed, or of a server whose backend boots at the next request. */
 const NO_STOP = async () => {};
 
 /** Where a request of the web holds the upgrade that the server offers: messaging/upgrades.ts names the same symbol, for the controllers. */
@@ -121,9 +124,17 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
 
 /**
  * Boots the backend, then serves the requests on the port.
- * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes, and the end-to-end tests before each
- *   test): never two backends at once. A request that comes meanwhile waits for the new backend. A boot that fails is reported: the
- *   server serves on, and the next reboot boots again. The reboot gives the error of the boot, or undefined.
+ * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes): never two backends at once. A request
+ *   that comes meanwhile waits for the new backend. A boot that fails is reported: the server serves on, and the next reboot boots again.
+ *   The reboot gives the error of the boot, or undefined.
+ * - With `bootAtFirstRequest`, the backend boots at the first request, with no variables over those of the process. `rebootAtNextRequest`
+ *   stops the backend, then the next request boots it again, with the variables given. Its stop lets the turns of the timers and the
+ *   reactions to the events end, until the grace ends, but no request: it cuts no first turn of a timer that the boot started. The
+ *   request that boots the backend, and those that come meanwhile, wait for the boot. A boot that fails is reported, and each request until the next `rebootAtNextRequest` gets a 500: no
+ *   backend serves it. `rebootAtNextRequest` gives the error of the boot at a request that it ends, or undefined. A stop that fails is
+ *   reported, and the next boot stops the backend first again.
+ * - `holdBoot` makes the boot at the next request wait until the function that it gives is called, and gives undefined once that boot
+ *   started, or when no boot waits for a request. `rebootAtNextRequest` and `close` call the functions that they find.
  * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,
  *   and the server pings the client, which answers or is gone. The response of a route that does not accept it is written, and closes
  *   the connection. A request that a request of the web cannot hold (an address without a host, a method that fetch refuses) gets a 400.
@@ -131,13 +142,83 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
  * - `close` serves no new request, stops the backend (which ends its feeds and closes its sockets, then stops its timers), lets the
  *   requests that run end (after the grace, it closes their connections, and the backend waits no more), then releases what the backend
  *   built. The connection of a request that ends closes. A request that comes meanwhile on a connection that still serves another gets
- *   a 503, which closes the connection, as a request that asks for an upgrade. A reboot after it boots nothing.
+ *   a 503, which closes the connection, as a request that asks for an upgrade. A reboot after it boots nothing, and a
+ *   `rebootAtNextRequest` stops nothing.
  * @param {ServeOptions} options
  */
-export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_000, reportError = error => { console.error(error); } }) {
-  let stop = await boot();
-  /** @type {Promise<void>} the reboots, one after the other */
+export async function serve({ handle, route = NO_ROUTE, port, boot, bootAtFirstRequest = false, grace = 10_000, reportError = error => { console.error(error); } }) {
+  let stop = bootAtFirstRequest ? NO_STOP : await boot({});
+  /** @type {Promise<void>} the reboots and the boots at a request, one after the other */
   let reboots = Promise.resolve();
+  /**
+   * The variables of the boot that the next request starts, until that request comes: from the start of a server whose backend boots at
+   * the first request, and after each rebootAtNextRequest.
+   * @type {Readonly<Record<string, string>> | undefined}
+   */
+  let nextBoot = bootAtFirstRequest ? {} : undefined;
+  /**
+   * The boot at a request since the start or the last rebootAtNextRequest, once its request came: its error, or undefined.
+   * @type {Promise<unknown> | undefined}
+   */
+  let bootAtRequest;
+  /**
+   * What the boot at the next request waits for, and the function that ends each wait.
+   * @type {Map<Promise<void>, () => void>}
+   */
+  let holds = new Map();
+  const releaseHolds = () => {
+    for (const release of holds.values()) release();
+    holds = new Map();
+  };
+  /** Stops the backend. A reboot lets no request end: no grace. */
+  const stopNow = async () => {
+    await stop(Promise.resolve(), AbortSignal.abort());
+    stop = NO_STOP;
+  };
+  /**
+   * Stops the backend, and lets the turns of its timers and its reactions to the events end until the grace ends, but no request: they
+   * would hold the stop as long as a stream lasts.
+   */
+  const stopWithGrace = async () => {
+    const graceOver = new AbortController();
+    const cut = setTimeout(() => { graceOver.abort(); }, grace);
+    try {
+      await stop(Promise.resolve(), graceOver.signal);
+      stop = NO_STOP;
+    } finally {
+      clearTimeout(cut);
+    }
+  };
+  /**
+   * Stops the backend, then boots it again with these variables: never two backends at once. Gives the error of the stop or of the boot,
+   * which it reports, or undefined.
+   * @param {Readonly<Record<string, string>>} variables
+   */
+  const restart = async variables => {
+    try {
+      await stopNow();
+      stop = await boot(variables);
+      return undefined;
+    } catch (error) {
+      reportError(error);
+      return error;
+    }
+  };
+  /**
+   * What a request waits for before the server serves it: the backend, which the request boots when the backend boots at the next
+   * request. Gives the error of a boot at a request that failed: no backend serves the request.
+   * @returns {Promise<unknown>}
+   */
+  const backendReady = () => {
+    if (nextBoot !== undefined) {
+      const variables = nextBoot;
+      const held = [...holds.keys()];
+      nextBoot = undefined;
+      bootAtRequest = reboots.then(() => Promise.all(held)).then(() => restart(variables));
+      reboots = bootAtRequest.then(() => {});
+    }
+    return bootAtRequest ?? reboots.then(() => undefined);
+  };
   /** @type {Promise<void> | undefined} */
   let closing;
   /**
@@ -155,7 +236,10 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     // the connection stays open, and the client would keep it until its own delay, a few seconds, which the close would wait for.
     response.once("finish", () => { if (closing) server.closeIdleConnections(); });
     // A handler that throws is reported: its request gets a 500, or, once its response started, its connection closes.
-    void reboots.then(() => { handle(request, response); }).catch((/** @type {unknown} */ error) => {
+    void backendReady().then(failed => {
+      if (failed === undefined) handle(request, response);
+      else response.writeHead(500).end();
+    }).catch((/** @type {unknown} */ error) => {
       reportError(error);
       if (response.headersSent) response.destroy();
       else response.writeHead(500).end();
@@ -179,7 +263,7 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     /** The response of the route, which the server writes unless the route took the upgrade. */
     const respond = async () => {
       if (closing) return new Response(null, { status: 503 });
-      await reboots;
+      if (await backendReady() !== undefined) return new Response(null, { status: 500 });
       /** @type {Request} */
       let request;
       try {
@@ -208,24 +292,39 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, grace = 10_0
     /** @returns {Promise<unknown>} */
     reboot: () => {
       /** @type {Promise<unknown>} */
+      const rebooted = reboots.then(() => closing ? undefined : restart({}));
+      reboots = rebooted.then(() => {});
+      return rebooted;
+    },
+    /**
+     * @param {Readonly<Record<string, string>>} variables
+     * @returns {Promise<unknown>}
+     */
+    rebootAtNextRequest: variables => {
+      releaseHolds();
+      const ended = bootAtRequest;
+      nextBoot = variables;
+      bootAtRequest = undefined;
+      /** @type {Promise<unknown>} */
       const rebooted = reboots.then(async () => {
-        if (closing) return undefined;
-        try {
-          // A reboot lets no request end: no grace.
-          await stop(Promise.resolve(), AbortSignal.abort());
-          stop = NO_STOP;
-          stop = await boot();
-          return undefined;
-        } catch (error) {
-          reportError(error);
-          return error;
-        }
+        if (!closing) await stopWithGrace().catch(reportError);
+        return ended;
       });
       reboots = rebooted.then(() => {});
       return rebooted;
     },
+    /** @returns {(() => void) | undefined} */
+    holdBoot: () => {
+      if (nextBoot === undefined) return undefined;
+      /** @type {PromiseWithResolvers<void>} */
+      const held = Promise.withResolvers();
+      const release = () => { held.resolve(); };
+      holds.set(held.promise, release);
+      return release;
+    },
     /** @returns {Promise<void>} */
     close: () => (closing ??= (async () => {
+      releaseHolds();
       await reboots;
       const requestsDone = Promise.all([
         new Promise(resolve => { server.close(() => { resolve(undefined); }); }),
@@ -304,10 +403,14 @@ export function stopOnSignalsAndErrors(close, { events = process, exit = code =>
 
 /**
  * The server that the end-to-end tests start, one for each worker of Playwright, with an IPC channel (`@ingenioz-it/caits/testing/e2e`):
- * it says on which port it listens, then, before each test, boots the backend again, when the test asks it with "reboot", and says when
- * the backend booted, or why its boot failed. A server without the channel, as that of `npm start` in production, does nothing of it: no
- * request can reboot it.
- * @param {{ port: number; reboot: () => Promise<unknown> }} served
+ * it says on which port it listens, then does what each message of the tests asks, as its kind says, and answers it with its id.
+ * - `rebootAtNextRequest` stops the backend, and the next request boots it again, with the variables of the message (`env`) over those of
+ *   the server. The answer gives why the boot that it ends failed, if it did.
+ * - `holdBoot` makes that boot wait until a `releaseBoot` with the id of the message comes. The answer says whether the boot waits, or
+ *   started already. A `releaseBoot` gets no answer.
+ * A message of another kind does nothing.
+ * A server without the channel, as that of `npm start` in production, does nothing of it: no request can reboot it.
+ * @param {{ port: number; rebootAtNextRequest: (variables: Readonly<Record<string, string>>) => Promise<unknown>; holdBoot: () => (() => void) | undefined }} served
  * @param {TestsChannel} [channel]
  */
 export function answerTheEndToEndTests(served, channel = process) {
@@ -315,11 +418,28 @@ export function answerTheEndToEndTests(served, channel = process) {
   if (!send) return;
   /** @param {object} message */
   const tell = message => { if (channel.connected) send.call(channel, message); };
+  /**
+   * What releases each boot that waits, by the id of the message that asked for it.
+   * @type {Map<unknown, () => void>}
+   */
+  const holds = new Map();
   tell({ port: served.port });
   channel.on("message", message => {
-    if (message !== "reboot") return;
-    void served.reboot().then(error => {
-      tell(error === undefined ? { rebooted: true } : { failed: error instanceof Error ? error.message : inspect(error) });
-    });
+    // A message that is not an object has none of the fields that the server reads.
+    /** @type {Record<string, unknown>} */
+    const asked = Object.assign({}, message);
+    const { id, kind } = asked;
+    if (kind === "rebootAtNextRequest") {
+      void served.rebootAtNextRequest(Object.assign({}, asked.env)).then(error => {
+        tell(error === undefined ? { id } : { id, failed: error instanceof Error ? error.message : inspect(error) });
+      });
+    } else if (kind === "holdBoot") {
+      const release = served.holdBoot();
+      if (release) holds.set(id, release);
+      tell({ id, held: release !== undefined });
+    } else if (kind === "releaseBoot") {
+      holds.get(id)?.();
+      holds.delete(id);
+    }
   });
 }

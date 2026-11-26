@@ -26,7 +26,7 @@ const USAGE = `Usage: caits <command>
                        --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.
   e2e                  Builds the app, then runs the end-to-end tests on the production build: a server for each worker of
-                       Playwright, on a free port, whose backend boots again before each test.
+                       Playwright, on a free port, whose backend boots at the first request of each test.
   mutation             Runs the mutation tests (Stryker), then gives the score of each file, the mutants that survived, and those
                        that the clock stopped. Stryker tests again only the mutants whose code or tests changed, and those that it
                        did not kill; all of them when the dependencies or the configuration changed, or with --force. Its exit

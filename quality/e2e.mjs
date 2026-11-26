@@ -1,6 +1,6 @@
 // `caits e2e`: builds the app, then runs the end-to-end tests of quality/playwright.config.ts on the production build. No server runs
-// for all of them: each worker of Playwright starts a server of the app of its own, on a free port, and boots its backend again, empty,
-// before each test (@ingenioz-it/caits/testing/e2e).
+// for all of them: each worker of Playwright starts a server of the app of its own, on a free port, and the backend of each test boots
+// anew at its first request (@ingenioz-it/caits/testing/e2e).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { constants } from "node:os";

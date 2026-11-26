@@ -9,16 +9,18 @@ import { flushPromises } from "../testing/shared/time.js";
 import { answerTheEndToEndTests, serve, stopOnSignalsAndErrors } from "./serve.js";
 
 /**
- * What the backend of a test did, in order: each boot and each stop, and when the requests that its stop waited for were done; and the
- * end of the grace that each stop got, with whether it had come when the stop started.
+ * What the backend of a test did, in order: each boot and each stop, and when the requests that its stop waited for were done; the
+ * variables of each boot; and the end of the grace that each stop got, with whether it had come when the stop started.
  */
 function testBackend() {
   const done: string[] = [];
+  const variables: Readonly<Record<string, string>>[] = [];
   const graces: { signal: AbortSignal; overAtStart: boolean }[] = [];
   let boots = 0;
-  const boot = async () => {
+  const boot = async (given: Readonly<Record<string, string>>) => {
     const number = ++boots;
     done.push(`boot ${number}`);
+    variables.push(given);
     return async (requestsDone: Promise<unknown>, graceOver: AbortSignal) => {
       done.push(`stop ${number}`);
       graces.push({ signal: graceOver, overAtStart: graceOver.aborted });
@@ -26,7 +28,7 @@ function testBackend() {
       done.push(`stopped ${number}`);
     };
   };
-  return { done, graces, boot };
+  return { done, variables, graces, boot };
 }
 
 const answer = (text: string) => (_request: IncomingMessage, response: ServerResponse) => { response.end(text); };
@@ -295,13 +297,14 @@ describe("serve", () => {
     expect(timers()).toBe(before);
   });
 
-  test("close twice closes once, and a reboot after close boots nothing", async () => {
+  test("close twice closes once; after it, a reboot boots nothing, and a rebootAtNextRequest stops nothing", async () => {
     const backend = testBackend();
     const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot });
 
     expect(served.close()).toBe(served.close());
     await served.close();
     expect(await served.reboot()).toBeUndefined();
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
 
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
   });
@@ -314,6 +317,214 @@ describe("serve", () => {
 
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
     await first.close();
+  });
+});
+
+describe("serve, a backend that boots at a request", () => {
+  test("with bootAtFirstRequest, the first request boots the backend, with no variables over those of the process, then the server serves it", async () => {
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true });
+    expect(backend.done).toEqual([]);
+
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+
+    expect([backend.done, backend.variables]).toEqual([["boot 1"], [{}]]);
+    await served.close();
+  });
+
+  test("rebootAtNextRequest stops the backend at once, and the next request boots it again, with the variables given", async () => {
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true });
+    await fetch(url(served.port));
+
+    expect(await served.rebootAtNextRequest({ DATA_DIRECTORY: "tmp/e2e/1" })).toBeUndefined();
+    expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+
+    expect([backend.done, backend.variables]).toEqual([["boot 1", "stop 1", "stopped 1", "boot 2"], [{}, { DATA_DIRECTORY: "tmp/e2e/1" }]]);
+    await served.close();
+  });
+
+  test("the stop of rebootAtNextRequest waits for no request, and lets the turns and the reactions of the backend end until the grace ends", async () => {
+    const done: string[] = [];
+    const graces: boolean[] = [];
+    const served = await serve({
+      handle: (_request, response) => { response.writeHead(200).write("the start of a stream that never ends"); },
+      port: 0,
+      bootAtFirstRequest: true,
+      grace: 20,
+      boot: async () => async (requestsDone, graceOver) => {
+        graces.push(graceOver.aborted);
+        await requestsDone;
+        done.push("no request to wait for");
+        // A turn of a timer that never ends.
+        await new Promise(resolve => { graceOver.addEventListener("abort", resolve); });
+        done.push("the grace ended");
+      }
+    });
+    const streaming = await fetch(url(served.port));
+
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
+
+    expect([graces, done]).toEqual([[false], ["no request to wait for", "the grace ended"]]);
+    await streaming.body?.cancel();
+    await served.close();
+  });
+
+  test("the stop of a backend whose turns and reactions ended waits for no grace, and leaves no timer behind", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true, grace: 60_000 });
+    await rawly(served.port, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    const before = timers();
+
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
+
+    expect([backend.done, backend.graces.map(grace => [grace.overAtStart, grace.signal.aborted]), timers()]).toEqual([["boot 1", "stop 1", "stopped 1"], [[false, false]], before]);
+    await served.close();
+  });
+
+  test("a rebootAtNextRequest that no request follows boots nothing: the next one stops nothing, and gives the variables of the next boot", async () => {
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true });
+
+    expect(await served.rebootAtNextRequest({ DATA_DIRECTORY: "tmp/e2e/1" })).toBeUndefined();
+    expect(await served.rebootAtNextRequest({ DATA_DIRECTORY: "tmp/e2e/2" })).toBeUndefined();
+    expect(backend.done).toEqual([]);
+    await fetch(url(served.port));
+
+    expect([backend.done, backend.variables]).toEqual([["boot 1"], [{ DATA_DIRECTORY: "tmp/e2e/2" }]]);
+    await served.close();
+  });
+
+  test("the requests that come during a boot at a request wait for it, and boot no other backend", async () => {
+    const done: string[] = [];
+    let booted: () => void = () => {};
+    const served = await serve({
+      handle: (request, response) => { done.push(`request ${String(request.url)}`); response.end(); },
+      port: 0,
+      bootAtFirstRequest: true,
+      boot: async () => {
+        done.push("boot");
+        await new Promise<void>(resolve => { booted = resolve; });
+        return async () => {};
+      }
+    });
+    const started = Promise.all([requestStarts("/a"), requestStarts("/b")]);
+    const answered = Promise.all([fetch(`${url(served.port)}a`), fetch(`${url(served.port)}b`)]);
+    // The server has read both requests: one that it would serve now, it would have served once its promises are done.
+    await started;
+    await flushPromises();
+    expect(done).toEqual(["boot"]);
+
+    booted();
+    await answered;
+    expect(done.toSorted()).toEqual(["boot", "request /a", "request /b"]);
+    await served.close();
+  });
+
+  test("a boot at a request that fails is reported, and each request gets a 500 until the next rebootAtNextRequest, which gives the error", async () => {
+    const done: string[] = [];
+    const reported: unknown[] = [];
+    let boots = 0;
+    const served = await serve({
+      handle: answer("hello"),
+      port: 0,
+      bootAtFirstRequest: true,
+      boot: async () => {
+        done.push(`boot ${++boots}`);
+        if (boots === 1) throw new SyntaxError("a typo");
+        return async () => { done.push(`stop ${boots}`); };
+      },
+      reportError: error => { reported.push(error); }
+    });
+
+    expect((await fetch(url(served.port))).status).toBe(500);
+    expect((await fetch(url(served.port))).status).toBe(500);
+    expect(await served.rebootAtNextRequest({})).toEqual(new SyntaxError("a typo"));
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
+
+    expect([done, reported]).toEqual([["boot 1", "boot 2", "stop 2"], [new SyntaxError("a typo")]]);
+    await served.close();
+  });
+
+  test("a stop that fails at rebootAtNextRequest is reported: the next boot stops the backend first again, never two backends at once", async () => {
+    const done: string[] = [];
+    const reported: unknown[] = [];
+    let boots = 0;
+    let stops = 0;
+    const served = await serve({
+      handle: answer("hello"),
+      port: 0,
+      bootAtFirstRequest: true,
+      boot: async () => {
+        done.push(`boot ${++boots}`);
+        return async () => {
+          done.push(`stop ${boots}`);
+          if (++stops === 1) throw new Error("a file that stays open");
+        };
+      },
+      reportError: error => { reported.push(error); }
+    });
+    await fetch(url(served.port));
+
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
+    expect(await (await fetch(url(served.port))).text()).toBe("hello");
+
+    expect([done, reported]).toEqual([["boot 1", "stop 1", "stop 1", "boot 2"], [new Error("a file that stays open")]]);
+    await served.close();
+  });
+
+  test("holdBoot makes the boot at the next request wait until each function that it gave is called; it gives none once that boot started", async () => {
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true });
+    const releaseFirst = served.holdBoot();
+    const releaseSecond = served.holdBoot();
+
+    const started = requestStarts("/");
+    const answering = fetch(url(served.port)).then(response => response.text());
+    await started;
+    await flushPromises();
+    expect(served.holdBoot()).toBeUndefined();
+    releaseFirst?.();
+    await flushPromises();
+    expect(backend.done).toEqual([]);
+    releaseSecond?.();
+
+    expect(await answering).toBe("hello");
+    expect(backend.done).toEqual(["boot 1"]);
+    await served.close();
+  });
+
+  test("holdBoot gives none when the backend boots at once", async () => {
+    const served = await serve({ handle: answer("hello"), port: 0, boot: testBackend().boot });
+
+    expect(served.holdBoot()).toBeUndefined();
+    await served.close();
+  });
+
+  test("rebootAtNextRequest and close end the waits that they find: the boot that waited boots, then stops", async () => {
+    const backend = testBackend();
+    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot, bootAtFirstRequest: true });
+    served.holdBoot();
+    const started = requestStarts("/");
+    const answering = fetch(url(served.port)).then(response => response.text());
+    await started;
+
+    expect(await served.rebootAtNextRequest({})).toBeUndefined();
+    expect(await answering).toBe("hello");
+    expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
+
+    served.holdBoot();
+    const startedAgain = requestStarts("/");
+    const answeringAgain = fetch(url(served.port)).then(response => response.text());
+    await startedAgain;
+    await served.close();
+
+    expect(await answeringAgain).toBe("hello");
+    expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1", "boot 2", "stop 2", "stopped 2"]);
   });
 });
 
@@ -665,6 +876,22 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
+  test("an upgrade whose boot at a request failed gets a 500, which the route never sees", async () => {
+    const { seen, route } = echoRoute();
+    const served = await serve({
+      handle: answer("hello"),
+      route,
+      port: 0,
+      bootAtFirstRequest: true,
+      boot: async () => { throw new SyntaxError("a typo"); },
+      reportError: () => {}
+    });
+
+    expect(await rawly(served.port, HANDSHAKE)).toMatch(/^HTTP\/1\.1 500 Internal Server Error\r\n/);
+    expect(seen.requests).toEqual([]);
+    await served.close();
+  });
+
   test("close takes no new connection, and the requests that it waits for end with the sockets, which the backend closes as it stops", async () => {
     const { seen, route } = echoRoute();
     const done: string[] = [];
@@ -855,47 +1082,80 @@ describe("answerTheEndToEndTests", () => {
     const channel = Object.assign(new EventEmitter(), { connected, sent: [] as unknown[], send: (message: unknown) => { channel.sent.push(message); return true; } });
     return channel;
   };
-  /** A server whose reboots the test reads, and whose boot gives what the test says. */
-  const testServed = (booted: unknown = undefined) => {
-    const done: string[] = [];
-    return { done, served: { port: 4321, reboot: async () => { done.push("reboot"); return booted; } } };
+  /** A server that keeps what the tests ask of it: the boot that a rebootAtNextRequest ends gives what the test says, and holdBoot holds it or not. */
+  const testServed = ({ booted, held = true }: { booted?: unknown; held?: boolean } = {}) => {
+    const done: unknown[] = [];
+    const served = {
+      port: 4321,
+      rebootAtNextRequest: async (variables: Readonly<Record<string, string>>) => {
+        done.push(variables);
+        return booted;
+      },
+      holdBoot: () => held ? () => { done.push("released"); } : undefined
+    };
+    return { done, served };
   };
 
-  test("tells the port; then, each time that the tests ask, boots the backend again, and says that it booted", async () => {
+  test("tells the port; then, at each rebootAtNextRequest, gives its variables to the server, and answers with the id of the message", async () => {
     const channel = testChannel();
     const { done, served } = testServed();
     answerTheEndToEndTests(served, channel);
     expect(channel.sent).toEqual([{ port: 4321 }]);
 
-    channel.emit("message", "reboot");
-    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { rebooted: true }]);
-    channel.emit("message", "reboot");
-    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { rebooted: true }, { rebooted: true }]);
-    expect(done).toEqual(["reboot", "reboot"]);
+    channel.emit("message", { id: 1, kind: "rebootAtNextRequest", env: { DATA_DIRECTORY: "tmp/e2e/1" } });
+    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { id: 1 }]);
+    channel.emit("message", { id: 2, kind: "rebootAtNextRequest", env: {} });
+    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { id: 1 }, { id: 2 }]);
+    expect(done).toEqual([{ DATA_DIRECTORY: "tmp/e2e/1" }, {}]);
   });
 
-  test.for([[new SyntaxError("a typo"), "a typo"], ["lost", "'lost'"]])("a boot that fails says why: %s", async ([error, why]) => {
+  test.for([[new SyntaxError("a typo"), "a typo"], ["lost", "'lost'"]])("the answer of a rebootAtNextRequest says why the boot that it ends failed: %s", async ([error, why]) => {
     const channel = testChannel();
-    answerTheEndToEndTests(testServed(error).served, channel);
-    channel.emit("message", "reboot");
-    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { failed: why }]);
+    answerTheEndToEndTests(testServed({ booted: error }).served, channel);
+    channel.emit("message", { id: 1, kind: "rebootAtNextRequest", env: {} });
+    await expect.poll(() => channel.sent).toEqual([{ port: 4321 }, { id: 1, failed: why }]);
   });
 
-  test("another message boots nothing", async () => {
+  test("holdBoot says that the boot waits, until a releaseBoot with the id of its message comes: it ends the wait, once", () => {
     const channel = testChannel();
     const { done, served } = testServed();
     answerTheEndToEndTests(served, channel);
-    for (const message of [{ reboot: true }, "a text", null]) channel.emit("message", message);
+
+    channel.emit("message", { id: 1, kind: "holdBoot" });
+    expect(channel.sent).toEqual([{ port: 4321 }, { id: 1, held: true }]);
+    channel.emit("message", { id: 2, kind: "releaseBoot" });
+    expect(done).toEqual([]);
+    channel.emit("message", { id: 1, kind: "releaseBoot" });
+    channel.emit("message", { id: 1, kind: "releaseBoot" });
+    expect(done).toEqual(["released"]);
+  });
+
+  test("holdBoot says when the boot started already: nothing waits", () => {
+    const channel = testChannel();
+    const { done, served } = testServed({ held: false });
+    answerTheEndToEndTests(served, channel);
+
+    channel.emit("message", { id: 1, kind: "holdBoot" });
+    channel.emit("message", { id: 1, kind: "releaseBoot" });
+    expect([channel.sent, done]).toEqual([[{ port: 4321 }, { id: 1, held: false }], []]);
+  });
+
+  test("a message of another kind does nothing: it boots nothing, answers nothing, and ends no wait of the boot", async () => {
+    const channel = testChannel();
+    const { done, served } = testServed();
+    answerTheEndToEndTests(served, channel);
+    channel.emit("message", { id: 1, kind: "holdBoot" });
+    for (const message of [{ id: 1 }, { id: 1, kind: "reboot" }, { id: 1, rebootAtNextRequest: {} }, "reboot", "a text", null]) channel.emit("message", message);
     await flushPromises();
-    expect([done, channel.sent]).toEqual([[], [{ port: 4321 }]]);
+    expect([done, channel.sent]).toEqual([[], [{ port: 4321 }, { id: 1, held: true }]]);
   });
 
   test("once the channel closed, the server says nothing more", async () => {
     const channel = testChannel(false);
     const { done, served } = testServed();
     answerTheEndToEndTests(served, channel);
-    channel.emit("message", "reboot");
-    await expect.poll(() => done).toEqual(["reboot"]);
+    channel.emit("message", { id: 1, kind: "rebootAtNextRequest", env: {} });
+    await expect.poll(() => done).toEqual([{}]);
     await flushPromises();
     expect(channel.sent).toEqual([]);
   });
