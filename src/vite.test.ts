@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Plugin, ResolvedConfig, ViteDevServer } from "vite";
+import marko from "@marko/run/vite";
+import { createLogger, resolveConfig, type Plugin, type ResolvedConfig, type UserConfig, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { kernel, testVariables, wholeRouteTypes } from "./vite.js";
 
@@ -24,6 +25,32 @@ describe("kernel: what the development server watches", () => {
     const watch = kernel().find(plugin => plugin.name === "kernel-watch") as Plugin;
 
     expect((watch.config as () => unknown)()).toEqual({ server: { watch: { ignored: ["**/reports/**", "**/tmp/tests/**"] } } });
+  });
+});
+
+describe("kernel: the source maps of the stylesheets during development", () => {
+  /** The source maps of the development server of a project with these plugins, and the warnings of Vite. */
+  async function sourceMaps(dev?: UserConfig["dev"], plugins: Plugin[] = [marko(), kernel()].flat()) {
+    const warnings: string[] = [];
+    const customLogger = { ...createLogger("warn"), warn: (message: string) => { warnings.push(message); }, warnOnce: (message: string) => { warnings.push(message); } };
+    const config = await resolveConfig({ root: newFolder(), configFile: false, customLogger, plugins, dev }, "serve");
+    return { sourcemap: config.dev.sourcemap, warnings };
+  }
+
+  test("are on, as @marko/run asks, through the option of Vite that is not deprecated: Vite warns of nothing", async () => {
+    expect(await sourceMaps()).toEqual({ sourcemap: { js: true, css: true }, warnings: [] });
+  });
+
+  test.for([
+    [false, { js: false, css: false }],
+    [{ css: false }, { js: true, css: false }],
+    [{ js: false }, { js: false, css: true }]
+  ] as const)("keep the choice of the project: %j", async ([sourcemap, resolved]) => {
+    expect(await sourceMaps({ sourcemap })).toEqual({ sourcemap: resolved, warnings: [] });
+  });
+
+  test("are off without @marko/run, as in Vite: the kernel changes nothing", async () => {
+    expect(await sourceMaps(undefined, kernel())).toEqual({ sourcemap: { js: true, css: false }, warnings: [] });
   });
 });
 

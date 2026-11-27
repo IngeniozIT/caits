@@ -32,13 +32,14 @@ const OWN_FOLDER = `${normalizePath(import.meta.dirname)}/`;
  * - the contexts, found by convention in {source}/backend and {source}/frontend (see discovered.ts and discoveredFrontends.ts);
  * - the variables that each page sends to the browser (see pageVariables);
  * - the files that @marko/run generates, without a source map (see generatedFiles);
+ * - the source maps of the stylesheets during development, without the option that Vite deprecates (see stylesheetSourceMaps);
  * - the files that the development server does not watch (see unwatched).
  * @param {KernelOptions} [options]
  * @returns {Plugin[]}
  */
 export function kernel({ source = "src" } = {}) {
   const folder = `/${source.replace(/^\/+|\/+$/g, "")}`;
-  return [dependencies(folder), contexts(folder), pageVariables(), generatedFiles(), unwatched()];
+  return [dependencies(folder), contexts(folder), pageVariables(), generatedFiles(), stylesheetSourceMaps(), unwatched()];
 }
 
 /** The router that @marko/run generates, and the import of the function that builds the context of each request. */
@@ -99,6 +100,27 @@ function generatedFiles() {
     name: "kernel-generated-files",
     enforce: "post",
     transform: (code, id) => GENERATED.test(id) ? { code, map: { mappings: "" } } : undefined
+  };
+}
+
+/**
+ * Turns on the source maps of the stylesheets during development with `dev.sourcemap.css`. @marko/run turns them on with
+ * `css.devSourcemap`, which Vite deprecates, and warns of at each start. The choice of the project in `dev.sourcemap` wins, as in Vite.
+ * The plugin removes the deprecated option from the configuration itself: a configuration that a plugin gives can add a key, not remove
+ * one.
+ * @returns {Plugin}
+ */
+function stylesheetSourceMaps() {
+  return {
+    name: "kernel-stylesheet-source-maps",
+    enforce: "post",
+    config({ css, dev }) {
+      if (css?.devSourcemap === undefined) return undefined;
+      const sourceMaps = css.devSourcemap;
+      delete css.devSourcemap;
+      const chosen = typeof dev?.sourcemap === "boolean" || dev?.sourcemap?.css !== undefined;
+      return chosen ? undefined : { dev: { sourcemap: { css: sourceMaps } } };
+    }
   };
 }
 
