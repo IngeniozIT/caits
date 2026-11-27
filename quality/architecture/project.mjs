@@ -285,13 +285,15 @@ export const kebab = name => name.replace(/(?<!^)([A-Z])/g, "-$1").toLowerCase()
 export const pascal = name => name.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join("");
 
 /**
- * The type of a frontend event: the context, then the name of the event without the context, in kebab-case.
+ * The type of a frontend event: the context, then the name of the event without the context, in kebab-case. The context is a whole word
+ * of the name: NotebookOpened, in the context notes, keeps its first word.
  * @param {string} context
  * @param {string} name
  */
 export function typeOfEvent(context, name) {
   const plural = pascal(context);
   const singular = plural.replace(/s$/, "");
-  const rest = name.startsWith(plural) ? name.slice(plural.length) : name.startsWith(singular) ? name.slice(singular.length) : name;
-  return `${context}.${kebab(rest)}`;
+  /** @type {(word: string) => string | undefined} */
+  const after = word => name.startsWith(word) && /^[A-Z]/.test(name.slice(word.length)) ? name.slice(word.length) : undefined;
+  return `${context}.${kebab(after(plural) ?? after(singular) ?? name)}`;
 }

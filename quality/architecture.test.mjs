@@ -956,6 +956,9 @@ export class AddNoteHttpController extends Controller {
   { rule: "event-type-names-context", branch: "no type", files: { "src/frontend/notes/event/NotesLoaded.ts": "\nexport class NotesLoaded {}\n" }, expected: [
       ["src/frontend/notes/event/NotesLoaded.ts", 2, "NotesLoaded has no type, so TypeScript cannot tell it from an event of the same shape: TypeScript compares classes by their shape. Add `readonly type = \"notes.loaded\" as const`."]
     ] },
+  { rule: "event-type-names-context", branch: "a name that starts with a longer word than the context", files: { "src/frontend/notes/event/NotebookOpened.ts": 'export class NotebookOpened {\n  readonly type = "notes.book-opened" as const;\n}\n' }, expected: [
+      ["src/frontend/notes/event/NotebookOpened.ts", 2, "The type of NotebookOpened is \"notes.book-opened\", but it must be \"notes.notebook-opened\": the name of its context, then the name of the event without the context, in kebab-case. Write `readonly type = \"notes.notebook-opened\" as const`."]
+    ] },
 
   {
     rule: "frontend-presentation-shape", branch: "at the root of the presentation, used by one view",
