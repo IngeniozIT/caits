@@ -100,7 +100,7 @@ const PACKAGE = {
     dev: "caits dev --env .infra/dev.env",
     build: "marko-run build --config quality/vite.config.ts",
     start: "node dist/index.mjs --env .infra/prod.env",
-    typecheck: "npm run build && mtc",
+    typecheck: "npm run build && caits typecheck",
     lint: "npm run lint:code && npm run lint:architecture",
     "lint:code": "eslint --config quality/eslint.config.js .",
     "lint:architecture": "caits architecture",
@@ -138,6 +138,7 @@ const PACKAGE = {
 const FORMER_SCRIPTS = {
   dev: ["caits dev"],
   start: ["node dist/index.mjs"],
+  typecheck: ["npm run build && mtc"],
   "test:e2e": ["caits e2e"],
   "test:mutation": ["caits mutation"],
   check: ["caits check typecheck lint:code lint:architecture test:coverage test:mutation test:e2e"],

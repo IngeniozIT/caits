@@ -25,6 +25,8 @@ const USAGE = `Usage: caits <command>
   check <script>…      Runs the npm scripts of the checks at once. Shows the output of the checks that fail, and only theirs.
                        --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.
+  typecheck            Checks the types of the project and of its Marko templates (mtc), every file at each run: the Marko type check
+                       keeps its results, and checks nothing when no file of the project changed, even when a package changed.
   e2e                  Builds the app, then runs the end-to-end tests on the production build: a server for each worker of
                        Playwright, on a free port, whose backend boots at the first request of each test.
   mutation             Runs the mutation tests (Stryker), then gives the score of each file, the mutants that survived, and those
@@ -54,7 +56,7 @@ starts: after a change of the file, start it again. The tests of Vitest read .in
  * @type {Map<string, readonly import("../src/server/ports.js").Variable[]>}
  */
 const TOOLS = new Map([
-  ["dev", ["PORT", "HMR_PORT", "ENVIRONMENT"]], ["check", []], ["architecture", []], ["e2e", ["ENVIRONMENT"]], ["mutation", ["MUTATION_CONCURRENCY"]], ["mutation-summary", []]
+  ["dev", ["PORT", "HMR_PORT", "ENVIRONMENT"]], ["check", []], ["architecture", []], ["e2e", ["ENVIRONMENT"]], ["mutation", ["MUTATION_CONCURRENCY"]], ["mutation-summary", []], ["typecheck", []]
 ]);
 
 /** The options of `caits init`. */

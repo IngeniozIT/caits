@@ -359,6 +359,7 @@ describe("update", () => {
       write(root, "package.json", JSON.stringify({ scripts: {
         dev: "caits dev",
         start: "node dist/index.mjs",
+        typecheck: "npm run build && mtc",
         test: "vitest run --config quality/vite.config.ts",
         "test:e2e": "caits e2e",
         "test:mutation": "caits mutation",
@@ -370,10 +371,11 @@ describe("update", () => {
 
       const { replaced, removed } = updatePackage(root);
 
-      expect({ replaced, removed }).toEqual({ replaced: ["dev", "start", "test:e2e", "test:mutation", "check"], removed: ["test:unit", "test:contracts", "test:integration"] });
+      expect({ replaced, removed }).toEqual({ replaced: ["dev", "start", "typecheck", "test:e2e", "test:mutation", "check"], removed: ["test:unit", "test:contracts", "test:integration"] });
       expect(packageOf(root).scripts).toMatchObject({
         dev: "caits dev --env .infra/dev.env",
         start: "node dist/index.mjs --env .infra/prod.env",
+        typecheck: "npm run build && caits typecheck",
         "test:e2e": "caits e2e --env .infra/e2e.env",
         "test:mutation": "caits mutation --env .infra/test.env",
         check: "caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation"
