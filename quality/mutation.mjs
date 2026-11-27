@@ -20,6 +20,7 @@ import { existsSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { SIGNALS } from "./check.mjs";
 import { REPORT, run as summary } from "./mutation-summary.mjs";
 
 /** The configuration of Stryker in a project: it imports the defaults of CAITS (quality/caits/stryker.mjs). */
@@ -92,16 +93,32 @@ export async function run(args, config = STRYKER_CONFIG) {
 }
 
 /**
- * Runs Stryker. Ctrl+C and `caits check` stop the whole group of processes: Stryker and its test runners stop with this command.
+ * Runs Stryker in a group of processes of its own. When Stryker ends, the group stops: what its tests left running stops with it, as the
+ * server of a test whose mutant removed the stop of the server. Ctrl+C, SIGTERM and the end of the terminal (SIGHUP) go to the group too:
+ * the group is out of the terminal, which sends them to this command only.
  * @param {string[]} args
  * @param {string} temporary the temporary folder of the tests
  * @returns {Promise<number>}
  */
 function stryker(args, temporary) {
-  const running = spawn("npx", ["stryker", "run", ...args], { stdio: "inherit", env: { ...process.env, TMPDIR: temporary } });
-  return new Promise(resolve => {
+  const running = spawn("npx", ["stryker", "run", ...args], { stdio: "inherit", detached: true, env: { ...process.env, TMPDIR: temporary } });
+  /** @param {NodeJS.Signals} signal */
+  const stop = signal => {
+    try {
+      if (running.pid) process.kill(-running.pid, signal);
+    } catch {
+      // The group stopped already.
+    }
+  };
+  for (const signal of SIGNALS) process.on(signal, stop);
+  /** @type {Promise<number>} */
+  const ended = new Promise(resolve => {
     running.on("error", () => resolve(1));
     running.on("close", code => resolve(code ?? 1));
+  });
+  return ended.finally(() => {
+    for (const signal of SIGNALS) process.off(signal, stop);
+    stop("SIGKILL");
   });
 }
 

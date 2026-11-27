@@ -18,8 +18,8 @@ import { colors, painterOf } from "./terminal.mjs";
 
 export const OUT_DIRS = "node_modules/.caits/check";
 
-/** The signals that stop the command, and the checks with it. @type {NodeJS.Signals[]} */
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+/** The signals that stop a command of CAITS, and the processes that it started with it. @type {NodeJS.Signals[]} */
+export const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** How long the output of a check may still come, after its script ends, from what it left running before it stops. */
 const LAST_OUTPUT = 2000;
