@@ -21,7 +21,8 @@ const USAGE = `Usage: caits <command>
     --caits <source>   Where npm gets CAITS. Default: ${SOURCE}
     --no-install       Write the files, but install nothing.
   update               Writes the defaults of the installed CAITS in ${DEFAULTS_FOLDER}/. Run it after you install another version.
-  dev                  Starts the development server.
+  dev                  Starts the development server, in a process of its own: a new one once the backend or the Vite configuration
+                       changed, and, after an error, at the next change in src/ or quality/.
   check <script>…      Runs the npm scripts of the checks at once. Shows the output of the checks that fail, and only theirs.
                        --then starts a step: its checks run once those before passed, and not at all when one failed.
   architecture         Checks the rules of quality/architecture.mjs.

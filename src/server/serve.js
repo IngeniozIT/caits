@@ -32,11 +32,11 @@ import { ADDRESS } from "./ports.js";
  *   end-to-end tests, whose tests give the variables of each boot. False by default.
  * @property {number} [grace] How long the requests, the turns of the timers and the reactions that run may still run once the server
  *   stops, and the turns and the reactions once `rebootAtNextRequest` stops the backend, in milliseconds: 10 s by default.
- * @property {(error: unknown) => void} [reportError] Reports a boot that fails at a reboot or at a request, a stop that fails at a reboot,
- *   a handler or a route that fails: the console by default.
+ * @property {(error: unknown) => void} [reportError] Reports a boot or a stop that fails at a request or at `rebootAtNextRequest`, a
+ *   handler or a route that fails: the console by default.
  */
 
-/** What stops no backend: that of a reboot whose boot failed, or of a server whose backend boots at the next request. */
+/** What stops no backend: that of a server whose backend boots at the next request, or whose boot at a request failed. */
 const NO_STOP = async () => {};
 
 /** Where a request of the web holds the upgrade that the server offers: messaging/upgrades.ts names the same symbol, for the controllers. */
@@ -124,9 +124,6 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
 
 /**
  * Boots the backend, then serves the requests on the port.
- * - `reboot` stops the backend, then boots it again (`caits dev` does it when its code changes): never two backends at once. A request
- *   that comes meanwhile waits for the new backend. A boot that fails is reported: the server serves on, and the next reboot boots again.
- *   The reboot gives the error of the boot, or undefined.
  * - With `bootAtFirstRequest`, the backend boots at the first request, with no variables over those of the process. `rebootAtNextRequest`
  *   stops the backend, then the next request boots it again, with the variables given. Its stop lets the turns of the timers and the
  *   reactions to the events end, until the grace ends, but no request: it cuts no first turn of a timer that the boot started. The
@@ -142,13 +139,12 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
  * - `close` serves no new request, stops the backend (which ends its feeds and closes its sockets, then stops its timers), lets the
  *   requests that run end (after the grace, it closes their connections, and the backend waits no more), then releases what the backend
  *   built. The connection of a request that ends closes. A request that comes meanwhile on a connection that still serves another gets
- *   a 503, which closes the connection, as a request that asks for an upgrade. A reboot after it boots nothing, and a
- *   `rebootAtNextRequest` stops nothing.
+ *   a 503, which closes the connection, as a request that asks for an upgrade. A `rebootAtNextRequest` after it stops nothing.
  * @param {ServeOptions} options
  */
 export async function serve({ handle, route = NO_ROUTE, port, boot, bootAtFirstRequest = false, grace = 10_000, reportError = error => { console.error(error); } }) {
   let stop = bootAtFirstRequest ? NO_STOP : await boot({});
-  /** @type {Promise<void>} the reboots and the boots at a request, one after the other */
+  /** @type {Promise<void>} the stops of rebootAtNextRequest and the boots at a request, one after the other */
   let reboots = Promise.resolve();
   /**
    * The variables of the boot that the next request starts, until that request comes: from the start of a server whose backend boots at
@@ -170,7 +166,7 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, bootAtFirstR
     for (const release of holds.values()) release();
     holds = new Map();
   };
-  /** Stops the backend. A reboot lets no request end: no grace. */
+  /** Stops at once, with no grace, the backend whose stop failed at rebootAtNextRequest: the next boot never runs beside it. */
   const stopNow = async () => {
     await stop(Promise.resolve(), AbortSignal.abort());
     stop = NO_STOP;
@@ -289,13 +285,6 @@ export async function serve({ handle, route = NO_ROUTE, port, boot, bootAtFirstR
   }
   return {
     port: /** @type {AddressInfo} */ (server.address()).port,
-    /** @returns {Promise<unknown>} */
-    reboot: () => {
-      /** @type {Promise<unknown>} */
-      const rebooted = reboots.then(() => closing ? undefined : restart({}));
-      reboots = rebooted.then(() => {});
-      return rebooted;
-    },
     /**
      * @param {Readonly<Record<string, string>>} variables
      * @returns {Promise<unknown>}

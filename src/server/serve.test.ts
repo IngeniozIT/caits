@@ -57,18 +57,6 @@ describe("serve", () => {
     await served.close();
   });
 
-  test("reboot stops the backend, then boots it again: never two backends at once, even when two reboots come together", async () => {
-    const backend = testBackend();
-    const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot });
-
-    await Promise.all([served.reboot(), served.reboot()]);
-
-    expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1", "boot 2", "stop 2", "stopped 2", "boot 3"]);
-    // A reboot lets no request end: the stop gets no grace.
-    expect(backend.graces.map(grace => grace.overAtStart)).toEqual([true, true]);
-    await served.close();
-  });
-
   test("close serves no new request, and stops the backend once the requests that run end", async () => {
     const backend = testBackend();
     let respond: (() => void) | undefined;
@@ -193,73 +181,11 @@ describe("serve", () => {
     await closing;
   });
 
-  test("a request that comes during a reboot waits for the new backend", async () => {
-    const done: string[] = [];
-    let booted: () => void = () => {};
-    let boots = 0;
-    const served = await serve({
-      handle: (_request, response) => { done.push("request"); response.end("hello"); },
-      port: 0,
-      boot: async () => {
-        done.push(`boot ${++boots}`);
-        if (boots === 2) await new Promise<void>(resolve => { booted = resolve; });
-        return async () => { done.push("stop"); };
-      }
-    });
-    const rebooting = served.reboot();
-    await expect.poll(() => done).toEqual(["boot 1", "stop", "boot 2"]);
-
-    const started = requestStarts("/");
-    const answering = new Promise<string>((resolve, reject) => {
-      httpRequest({ port: served.port }, response => {
-        let text = "";
-        response.on("data", chunk => { text += chunk; }).on("end", () => { resolve(text); });
-      }).on("error", reject).end();
-    });
-    // The server has read the request: one that it would serve now, it would have served once its promises are done.
-    await started;
-    await flushPromises();
-    expect(done).toEqual(["boot 1", "stop", "boot 2"]);
-    booted();
-    expect(await answering).toBe("hello");
-    await rebooting;
-    expect(done).toEqual(["boot 1", "stop", "boot 2", "request"]);
-    await served.close();
-  });
-
-  test("a reboot whose boot fails reports the error, gives it, and serves on: the next reboot boots again, and gives nothing", async () => {
-    const done: string[] = [];
-    const reported: unknown[] = [];
-    let boots = 0;
-    const served = await serve({
-      handle: answer("hello"),
-      port: 0,
-      boot: async () => {
-        done.push(`boot ${++boots}`);
-        if (boots === 2) throw new SyntaxError("a typo");
-        return async () => { done.push(`stop ${boots}`); };
-      },
-      reportError: error => { reported.push(error); }
-    });
-
-    expect(await served.reboot()).toEqual(new SyntaxError("a typo"));
-    expect(reported).toEqual([new SyntaxError("a typo")]);
-    expect(await (await fetch(url(served.port))).text()).toBe("hello");
-    expect(await served.reboot()).toBeUndefined();
-    await served.close();
-
-    expect(done).toEqual(["boot 1", "stop 1", "boot 2", "boot 3", "stop 3"]);
-  });
-
-  test("by default, a boot that fails at a reboot is reported on the console", async () => {
+  test("by default, a boot that fails at a request is reported on the console", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      let boots = 0;
-      const served = await serve({ handle: answer("hello"), port: 0, boot: async () => {
-        if (++boots === 2) throw new SyntaxError("a typo");
-        return async () => {};
-      } });
-      await served.reboot();
+      const served = await serve({ handle: answer("hello"), port: 0, bootAtFirstRequest: true, boot: () => { throw new SyntaxError("a typo"); } });
+      await fetch(url(served.port));
       await served.close();
       expect(error).toHaveBeenCalledWith(new SyntaxError("a typo"));
     } finally {
@@ -297,13 +223,12 @@ describe("serve", () => {
     expect(timers()).toBe(before);
   });
 
-  test("close twice closes once; after it, a reboot boots nothing, and a rebootAtNextRequest stops nothing", async () => {
+  test("close twice closes once; after it, a rebootAtNextRequest stops nothing", async () => {
     const backend = testBackend();
     const served = await serve({ handle: answer("hello"), port: 0, boot: backend.boot });
 
     expect(served.close()).toBe(served.close());
     await served.close();
-    expect(await served.reboot()).toBeUndefined();
     expect(await served.rebootAtNextRequest({})).toBeUndefined();
 
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
@@ -844,22 +769,20 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
-  test("an upgrade that comes during a reboot waits for the new backend", async () => {
+  test("an upgrade that comes during a boot at a request waits for it", async () => {
     const done: string[] = [];
     let booted: () => void = () => {};
-    let boots = 0;
     const served = await serve({
       handle: answer("hello"),
       route: async () => { done.push("upgrade"); return new Response(null, { status: 204 }); },
       port: 0,
+      bootAtFirstRequest: true,
       boot: async () => {
-        done.push(`boot ${++boots}`);
-        if (boots === 2) await new Promise<void>(resolve => { booted = resolve; });
-        return async () => { done.push("stop"); };
+        done.push("boot");
+        await new Promise<void>(resolve => { booted = resolve; });
+        return async () => {};
       }
     });
-    const rebooting = served.reboot();
-    await expect.poll(() => done).toEqual(["boot 1", "stop", "boot 2"]);
 
     const taken = nextServerSocket();
     const received = rawly(served.port, HANDSHAKE);
@@ -867,12 +790,11 @@ describe("serve, the WebSockets", () => {
     const serverSide = await taken;
     await expect.poll(() => serverSide.bytesRead).toBe(HANDSHAKE.length);
     await flushPromises();
-    expect(done).toEqual(["boot 1", "stop", "boot 2"]);
+    expect(done).toEqual(["boot"]);
     booted();
 
     expect(await received).toMatch(/^HTTP\/1\.1 204 No Content\r\n/);
-    await rebooting;
-    expect(done).toEqual(["boot 1", "stop", "boot 2", "upgrade"]);
+    expect(done).toEqual(["boot", "upgrade"]);
     await served.close();
   });
 

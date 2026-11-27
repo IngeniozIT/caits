@@ -13,7 +13,11 @@ const caits = join(import.meta.dirname, "..");
 const example = join(caits, "../caits-example");
 if (!existsSync(example)) throw new Error(`the example is not in ${example}: clone https://github.com/IngeniozIT/caits-example.git there`);
 const folder = mkdtempSync(join(tmpdir(), "caits-template-"));
-const projects = [{ name: "empty", options: [] }, { name: "example", options: ["--example-source", example] }];
+/** The projects, and a file of the backend of each project that has one. */
+const projects = [
+  { name: "empty", options: [], backend: undefined },
+  { name: "example", options: ["--example-source", example], backend: "src/backend/messages/di.ts" }
+];
 
 /**
  * The checks of `npm run check`, one by one: `caits check` shows the output of a check only when it fails, and would hide its warnings. They
@@ -60,11 +64,13 @@ function run(command, args, cwd) {
 /**
  * `npm run dev` keeps its pages after a build, which empties dist/, and after a change of the Vite configuration, which restarts Vite.
  * While the configuration has an error, the server keeps the configuration that it has.
+ * A change of the backend starts a new process of the server. An error of the backend stops the server, until the next change.
  * The server uses the ports of the file .infra/dev.env of the project.
  * @param {string} app
+ * @param {string | undefined} backend a file of the backend of the project, if it has one
  */
-async function checkDevServer(app) {
-  console.log("\n> npm run dev: the pages after a build, after a change of the configuration, and while it has an error");
+async function checkDevServer(app, backend) {
+  console.log("\n> npm run dev: the pages after a build, after a change of the configuration or of the backend, and while they have an error");
   const page = `http://127.0.0.1:${PORTS.PORT}/`;
   const server = spawn("npm", ["run", "dev"], { cwd: app, detached: true, env: { ...process.env, ...WITHOUT_PORTS } });
   let output = "";
@@ -105,6 +111,19 @@ async function checkDevServer(app) {
     writeFileSync(configuration, valid);
     await waitFor(() => listenings() === 3, "restart after the correction of the configuration");
     await expectPage("after the correction of the configuration");
+    if (backend) {
+      const file = join(app, backend);
+      const code = readFileSync(file, "utf8");
+      appendFileSync(file, "\n// changed\n");
+      await waitFor(() => listenings() === 4, "start a new process after a change of the backend");
+      await expectPage("after a change of the backend");
+      appendFileSync(file, "\nexport const broken = ;\n");
+      await waitFor(() => output.includes("starts again at the next change"), "stop on an error of the backend");
+      if (await fetch(page).then(() => true, () => false)) throw new Error(`a server answers while the backend has an error:\n${output}`);
+      writeFileSync(file, code);
+      await waitFor(() => listenings() === 5, "start again after the correction of the backend");
+      await expectPage("after the correction of the backend");
+    }
     expectNoWarning(output, "npm run dev");
     console.log("The development server keeps its pages, and warns of nothing.");
   } finally {
@@ -121,7 +140,7 @@ async function checkDevServer(app) {
 try {
   run("npm", ["pack", "--pack-destination", folder], caits);
   const tarball = join(folder, readdirSync(folder).find(name => name.endsWith(".tgz")) ?? "");
-  for (const { name, options } of projects) {
+  for (const { name, options, backend } of projects) {
     const app = join(folder, name);
     run("node", [join(caits, "bin/caits.js"), "init", app, "--caits", `file:${tarball}`, ...options], folder);
     // The file of variables of dev in the project, with the ports of the test; its other settings keep their defaults.
@@ -130,7 +149,7 @@ try {
     writeFileSync(dev, readFileSync(dev, "utf8").replace(ports, (_, /** @type {keyof typeof PORTS} */ name) => `${name}=${PORTS[name]}`));
     for (const check of CHECKS) run("npm", ["run", check], app);
     run("npm", ["run", "check"], app);
-    await checkDevServer(app);
+    await checkDevServer(app, backend);
   }
   console.log(`\nThe projects that CAITS makes pass all their checks, and warn of nothing.`);
 } finally {
