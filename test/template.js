@@ -65,7 +65,7 @@ function run(command, args, cwd) {
  * `npm run dev` keeps its pages after a build, which empties dist/, and after a change of the Vite configuration, which restarts Vite.
  * While the configuration has an error, the server keeps the configuration that it has.
  * A change of the backend starts a new process of the server. An error of the backend stops the server, until the next change.
- * The server uses the ports of the file .infra/dev.env of the project.
+ * The server uses the ports of the file .infra/dev.env of the project. The page opens its live reload at its own host.
  * @param {string} app
  * @param {string | undefined} backend a file of the backend of the project, if it has one
  */
@@ -96,6 +96,13 @@ async function checkDevServer(app, backend) {
   try {
     await waitFor(() => listenings() === 1, "start");
     await expectPage("at the start");
+    const client = await (await fetch(`${page}@vite/client`)).text();
+    if (client.includes("0.0.0.0")) throw new Error(`the page opens its live reload at 0.0.0.0, which a browser does not reach:\n${/const socketHost = .*/.exec(client)?.[0]}`);
+    await new Promise((resolve, reject) => {
+      const ping = new WebSocket(`ws://127.0.0.1:${PORTS.HMR_PORT}/`, "vite-ping");
+      ping.onopen = () => { ping.close(); resolve(undefined); };
+      ping.onerror = () => { reject(new Error(`the live reload does not answer on 127.0.0.1:${PORTS.HMR_PORT}:\n${output}`)); };
+    });
     run("npm", ["run", "build"], app);
     // A change of a page makes the server read its files again: the page shows the change.
     appendFileSync(join(app, "src/routes/_frontend/+page.marko"), "\n<p>after the build</p>\n");

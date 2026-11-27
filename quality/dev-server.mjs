@@ -11,6 +11,7 @@
 // @marko/run writes the entry files of the server in the build folder. `npm run build` (`npm run check` runs it) empties dist/: the
 // server writes them in a folder of its own, else it fails at the next change of a file. @marko/vite refuses an entry file whose path
 // starts with a dot: the folder is in node_modules/, as the cache of Vite.
+import { createServer } from "node:http";
 import { loadConfigFromFile } from "vite";
 import { adapter, backendImports } from "../src/adapter.js";
 import { ADDRESS, portOf } from "../src/server/ports.js";
@@ -42,11 +43,16 @@ async function serveTheApp(args) {
   const startDev = marko.startDev?.bind(marko);
   if (!getEntryFile || !startDev) throw new Error(`The adapter ${marko.name} of @marko/run cannot start a development server.`);
   const entry = await getEntryFile();
-  /** @type {PromiseWithResolvers<void>} */
-  const listening = Promise.withResolvers();
+  // Vite listens for HMR on the host of server.ws, and gives the same host to the browser, which does not reach 0.0.0.0. Vite takes the
+  // WebSocket requests of a server of the app, and neither listens on it nor closes it: it listens on 0.0.0.0, and the browser opens the
+  // host of its page.
+  const hmr = createServer();
   /** @type {Promise<void> | undefined} */
   let closing;
-  const close = () => (closing ??= (async () => { await (await running).close(); })());
+  const close = () => (closing ??= (async () => {
+    await (await running).close();
+    await new Promise(resolve => { hmr.close(resolve); });
+  })());
   let restarting = false;
   const restart = () => {
     if (restarting) return;
@@ -59,35 +65,31 @@ async function serveTheApp(args) {
       root: process.cwd(),
       configFile: VITE_CONFIG,
       build: { outDir: OUT_DIR },
-      // Vite reads the port and the address of HMR in server.ws. @marko/run reads the port in server.hmr, and else looks for a free port.
-      server: { ws: { port: hmrPort, host: ADDRESS }, hmr: { port: hmrPort } },
-      plugins: [restartsOnChange(restart, listening.promise)]
+      // Vite reads the port of HMR in server.ws, which the browser opens. @marko/run reads it in server.hmr, and else looks for a free port.
+      server: { ws: { port: hmrPort, server: hmr }, hmr: { port: hmrPort } },
+      plugins: [restartsOnChange(restart)]
     },
     options: { cwd: process.cwd(), args, port }
   });
   stopOnSignalsAndErrors(close);
   await running;
-  listening.resolve();
+  // The client of Vite reloads its page once the WebSocket of HMR answers again: it listens once the server listens, else the page would
+  // reload before the server answers.
+  hmr.listen(hmrPort, ADDRESS);
 }
 
 /**
  * A plugin that restarts the server when a file that the backend imports, or the Vite configuration, changes (see serveTheApp).
- * The client of Vite reloads its page once the WebSocket of HMR answers again: that WebSocket listens once the server listens, else the
- * page would reload before the server answers.
  * @param {() => void} restart
- * @param {Promise<void>} listening when the server listens
  * @returns {import("vite").Plugin}
  */
-function restartsOnChange(restart, listening) {
+function restartsOnChange(restart) {
   return {
     name: "caits-dev-restart",
     apply: "serve",
     configureServer: server => {
       server.restart = async () => { if (await configurationLoads()) restart(); };
       server.watcher.on("change", file => { if (backendImports(server, file)) restart(); });
-      const { hot } = server.environments.client;
-      const listen = hot.listen.bind(hot);
-      hot.listen = () => { void listening.then(listen); };
     }
   };
 }
