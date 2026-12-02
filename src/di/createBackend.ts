@@ -1,6 +1,7 @@
 import type { DomainEvent } from "../DomainEvent.js";
 import { BackendEventBus, type Published } from "../messaging/BackendEventBus.js";
 import { ContextMap, type Envelope, type Translation } from "../messaging/ContextMap.js";
+import { giveAnswers } from "../messaging/ErrorResponses.js";
 import { EventController } from "../messaging/EventController.js";
 import { EventPublisher } from "../messaging/EventPublisher.js";
 import { InProcessMessageBus, UnknownInputError } from "../messaging/InProcessMessageBus.js";
@@ -53,6 +54,9 @@ type Listener = (event: DomainEvent) => void;
  * One EventPublisher serves the backend, and the kernel routes an event by its class, with the lines of every context map: the events
  * of shared that the lines that share it give go on the shared bus, to the lines that hear them; an event that a line reacts to goes
  * on the bus of the contexts, to that line. Each line gives input DTOs of its own context. An event carries what ties it to its origin.
+ *
+ * Each controller answers an error with the error responses of its own context, never with those of another: the backend gives them
+ * with the controller.
  */
 export function createBackend(modules: BackendModules, options: BackendOptions = {}) {
   const reportError = options.reportError ?? reportToConsole;
@@ -128,6 +132,8 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     }
   }
   const controllers = Object.values(modules.contexts).flatMap(context => context.controllers);
+  /** The lines of the error responses of the context of each controller. */
+  const answersOf = new Map(Object.values(modules.contexts).flatMap(({ controllers: types, answers }) => types.map(type => [type, answers] as const)));
 
   const schedule = options.schedule ?? everyInterval;
   const cancels: (() => void)[] = [];
@@ -205,8 +211,12 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     },
     /** Sends an input DTO to its handler. */
     send: (input: object): Promise<unknown> => messageBus.send(input),
-    /** A controller: built at its first use, then kept. */
-    controller: <C>(controller: abstract new (...args: never[]) => C): C => container.get(controller),
+    /** A controller, with the error responses of its context: built at its first use, then kept. */
+    controller: <C extends object>(type: abstract new (...args: never[]) => C): C => {
+      const controller = container.get(type);
+      giveAnswers(controller, answersOf.get(type) ?? []);
+      return controller;
+    },
     /** Publishes an event of shared on the shared bus. */
     publish: (event: DomainEvent) => { sharedBus.publish(event); },
     redeliver: (published: Published) => { sharedBus.redeliver(published.event, published.envelope); },

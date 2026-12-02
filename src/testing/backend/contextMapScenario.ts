@@ -15,7 +15,7 @@ class ContextMapScenario {
   toBeConvertedTo(...events: DomainEvent[]): void {
     const reported: unknown[] = [];
     const backend = createBackend(
-      { definitions: [], contexts: { context: { useCases: [], controllers: [], map: this.lines } } },
+      { definitions: [], contexts: { context: { useCases: [], controllers: [], map: this.lines, answers: [] } } },
       { variables: { ENVIRONMENT: "test" }, reportError: error => { reported.push(error); } }
     );
     const shared: DomainEvent[] = [];

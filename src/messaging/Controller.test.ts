@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { Controller, InvalidInputError, MAX_BODY_SIZE, problem } from "./Controller.js";
+import { answer, giveAnswers } from "./ErrorResponses.js";
 import type { MessageBus } from "./MessageBus.js";
 import { whenAnswered, type Request } from "./Request.js";
 import { flushPromises } from "../testing/shared/time.js";
@@ -172,6 +173,56 @@ describe("Controller", () => {
       expect(response.status).toBe(403);
       expect(response.headers.get("content-type")).toBe("application/problem+json");
       expect(await response.json()).toEqual({ type: "urn:caits:problem:cross-site-request", title: "Cross-site request", status: 403, detail: "A browser sent this form from another site" });
+    });
+  });
+
+  describe("the error responses of its context", () => {
+    class Unwelcome extends Error {}
+
+    test("an error that the controller does not answer gets the response of the first line of its context that answers it, else that of CAITS", async () => {
+      let failure: Error = new TypeError("no double");
+      const { controller, reported } = busDoing(() => Promise.reject(failure));
+      giveAnswers(controller, [
+        answer(TypeError, (error, request) => new Response(`${error.message} for ${request.method}`, { status: 409 })),
+        answer(Unwelcome, () => new Response("unwelcome", { status: 403 })),
+        answer(Error, () => new Response("any error", { status: 418 }))
+      ]);
+
+      const typed = await controller.handle(ask("1"));
+      expect([typed.status, await typed.text()]).toEqual([409, "no double for POST"]);
+      failure = new Unwelcome();
+      expect((await controller.handle(ask("1"))).status).toBe(403);
+      failure = new Error("disk full");
+      expect((await controller.handle(ask("1"))).status).toBe(418);
+      expect(reported).toEqual([]);
+    });
+
+    test("the controller answers first, then the lines of its context, then CAITS: a line answers over CAITS, never over the controller", async () => {
+      class Plain extends Controller<Double, number> {
+        protected async toDto(request: Request): Promise<Double> { return new Double(Number(await request.content())); }
+        protected toResponse(output: number): Response { return new Response(String(output)); }
+      }
+      const lines = [answer(RangeError, () => new Response("line", { status: 416 })), answer(InvalidInputError, () => new Response("line", { status: 422 }))];
+      const { controller } = busDoing(() => Promise.reject(new RangeError("too big")));
+      const plain = new Plain({ send: () => Promise.reject(new Error("never called")) });
+      giveAnswers(controller, lines);
+      giveAnswers(plain, lines);
+
+      expect((await controller.handle(ask("1"))).status).toBe(400);
+      expect(await (await controller.handle(ask('"abc"'))).text()).toBe('refused: not a number {"value":"abc"}');
+
+      const malformed = await plain.handle(ask("{not json"));
+      expect([malformed.status, await malformed.text()]).toEqual([422, "line"]);
+    });
+
+    test("an error that no line of its context answers gets the response of CAITS, and is reported", async () => {
+      const { controller, reported } = busDoing(() => Promise.reject(new Error("disk full")));
+      giveAnswers(controller, [answer(Unwelcome, () => new Response("unwelcome", { status: 403 }))]);
+
+      const response = await controller.handle(ask("1"));
+
+      expect([response.status, await response.json()]).toEqual([500, { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 }]);
+      expect(reported).toEqual([new Error("disk full")]);
     });
   });
 

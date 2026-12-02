@@ -158,7 +158,8 @@ const CONTEXT_MODULES = {
     ["definitions", "backend/*/di.ts", true],
     ["handlers", "backend/*/{command,query}/*/*.handler.ts"],
     ["controllers", "backend/*/{command,query}/*/*.controller.ts"],
-    ["maps", "backend/*/context-map.ts", true]
+    ["maps", "backend/*/context-map.ts", true],
+    ["errorResponses", "backend/*/presentation/error-responses.ts", true]
   ],
   "virtual:kernel/frontend": [
     ["definitions", "frontend/*/di.ts", true],

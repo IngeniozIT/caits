@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { GreetCommand, GreetOutput } from "../../../test/project/backend/greetings/command/greet/greet.dto.js";
 import { GreetTimerController } from "../../../test/project/backend/greetings/command/greet/greet.timer.controller.js";
+import { StrangerError } from "../../../test/project/backend/greetings/domain/error/StrangerError.js";
 import { Greeted } from "../../../test/project/backend/greetings/domain/event/Greeted.js";
 import { Greeter } from "../../../test/project/backend/greetings/domain/port/greeter/Greeter.js";
 import { backend } from "../../di/backend.js";
@@ -58,6 +59,17 @@ describe("the application of the presentation tests", () => {
     const response = await app.fetch(greet("Ada"));
 
     expect(await response.json()).toStrictEqual({ greeting: "Hi, Ada" });
+  });
+
+  test("a controller answers an error with the error responses of its context, as on the server", async () => {
+    const app = startPresentationApplication();
+    app.messageBus.expect(new GreetCommand("Bob"));
+    app.messageBus.failTheLast(new StrangerError("Bob"));
+
+    const response = await app.fetch(greet("Bob"));
+
+    expect([response.status, await response.json()]).toStrictEqual([403, { type: "urn:caits:problem:stranger", title: "Stranger", status: 403, detail: "The greeter does not greet Bob." }]);
+    expect(app.reportedErrors).toStrictEqual([]);
   });
 
   test("a request that no route answers fails, and tells its method and its path", async () => {

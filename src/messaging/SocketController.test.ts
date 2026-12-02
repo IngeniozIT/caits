@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
-import { InvalidInputError } from "./Controller.js";
+import { InvalidInputError, problem } from "./Controller.js";
+import { answer, giveAnswers } from "./ErrorResponses.js";
 import type { MessageBus } from "./MessageBus.js";
 import { whenAnswered, type Request } from "./Request.js";
 import { Rooms } from "./Rooms.js";
@@ -138,7 +139,7 @@ const problemOf = (status: number, slug: string, title: string, detail?: string,
 /** The text of a message that the socket writes. */
 const said = (word: string) => JSON.stringify({ event: "said", data: word });
 const count = (words: number) => JSON.stringify({ event: "count", data: words });
-const answer = (message: unknown, output: unknown) => JSON.stringify({ event: "answer", data: { message, output } });
+const answered = (message: unknown, output: unknown) => JSON.stringify({ event: "answer", data: { message, output } });
 /** The problem of an error that tells nothing: in a response, and in a message of the socket. */
 const INTERNAL_PROBLEM = { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 };
 const internal = JSON.stringify({ event: "problem", data: INTERNAL_PROBLEM });
@@ -421,7 +422,7 @@ describe("SocketController", () => {
     await flushPromises();
 
     expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")], [new Tell("nothing")]]);
-    expect(talking.received).toEqual([answer({ word: "hello" }, 5)]);
+    expect(talking.received).toEqual([answered({ word: "hello" }, 5)]);
   });
 
   test("a message that toMessageDto refuses gets its problem, and the socket stays open", async () => {
@@ -440,7 +441,7 @@ describe("SocketController", () => {
     expect(talking.received).toEqual([
       problemOf(400, "invalid-request-body", "Invalid request body", "The message is not JSON"),
       problemOf(422, "invalid-request-body", "Invalid request body", "no word", { issues: [{ path: ["word"] }] }),
-      answer({ word: "hi" }, "hi")
+      answered({ word: "hi" }, "hi")
     ]);
     expect(sent).toEqual([[new Ask("greet")], [new Tell("hi")]]);
     expect([talking.closed, reported]).toEqual([[], []]);
@@ -462,6 +463,32 @@ describe("SocketController", () => {
 
     expect(talking.received).toEqual([JSON.stringify({ event: "problem", data: { title: "not that one" } }), internal]);
     expect([talking.closed, reported]).toEqual([[], [new Error("disk full")]]);
+  });
+
+  test("the lines of the error responses of its context answer the errors that the controller does not answer, before and after the socket opens", async () => {
+    class Unwelcome extends Error {}
+    const { controller, reported } = setUp(async dto => {
+      if (dto instanceof Ask && dto.question === "greet") return 0;
+      throw dto instanceof Tell && dto.word === "secret" ? new RangeError("not that one") : new Unwelcome("go away");
+    });
+    giveAnswers(controller, [
+      answer(Unwelcome, error => problem(403, "unwelcome", "Unwelcome", error.message)),
+      answer(RangeError, () => problem(400, "out-of-range", "Out of range"))
+    ]);
+
+    const refused = await controller.handle(client("stranger").request);
+    expect([refused.status, await refused.json()]).toEqual([403, { type: "urn:caits:problem:unwelcome", title: "Unwelcome", status: 403, detail: "go away" }]);
+
+    const talking = client("greet");
+    await controller.handle(talking.request);
+    talking.send('{"word":"hello"}');
+    await flushPromises();
+    expect(talking.received).toEqual([problemOf(403, "unwelcome", "Unwelcome", "go away")]);
+    talking.send('{"word":"secret"}');
+    await flushPromises();
+
+    expect(talking.received).toEqual([problemOf(403, "unwelcome", "Unwelcome", "go away"), JSON.stringify({ event: "problem", data: { title: "not that one" } })]);
+    expect(reported).toEqual([]);
   });
 
   test("the error of a message gets the value of its JSON, and none for a message that is not JSON", async () => {

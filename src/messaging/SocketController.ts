@@ -1,4 +1,5 @@
 import { errorResponseOf, problem } from "./Controller.js";
+import { answerOf } from "./ErrorResponses.js";
 import type { MessageBus } from "./MessageBus.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
 import { answered, InvalidInputError, MalformedBodyError, MAX_BODY_SIZE, Request } from "./Request.js";
@@ -96,9 +97,12 @@ export abstract class SocketController<Dto extends object, Output> {
     return { event: "problem", data };
   }
 
-  /** The response to an error before the socket opens: as a Controller gives it. A controller answers its own errors first. */
-  protected toErrorResponse(error: unknown, _request: Request): Response | Promise<Response> {
-    return errorResponseOf(error, this.reportError);
+  /**
+   * The response to an error before the socket opens, as a Controller gives it: that of the error responses of its context, else that of
+   * CAITS. A controller answers its own errors first.
+   */
+  protected toErrorResponse(error: unknown, request: Request): Response | Promise<Response> {
+    return answerOf(this, error, request) ?? errorResponseOf(error, this.reportError);
   }
 
   /** Answers a request of the web: the methods of the controller read it through the Request of CAITS. */

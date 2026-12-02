@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { react, share, when, type Envelope } from "../messaging/ContextMap.js";
 import { Controller } from "../messaging/Controller.js";
+import { answer } from "../messaging/ErrorResponses.js";
 import { EventController, on } from "../messaging/EventController.js";
 import { EventPublisher } from "../messaging/EventPublisher.js";
 import { UnknownInputError } from "../messaging/InProcessMessageBus.js";
@@ -88,8 +89,8 @@ const modules = (): BackendModules => ({
     ["src/backend/memory/di.ts", container => { container.setLazy(Memory, () => []); }]
   ],
   contexts: {
-    greeter: { useCases: [{ input: Greet, handler: GreetHandler }], controllers: [GreetController], map: [share(Greeted, event => [new Arrived(event.name)])] },
-    memory: { useCases: [{ input: Remember, handler: RememberHandler }], controllers: [], map: [when(Arrived, event => [new Remember(event.name)])] }
+    greeter: { useCases: [{ input: Greet, handler: GreetHandler }], controllers: [GreetController], map: [share(Greeted, event => [new Arrived(event.name)])], answers: [] },
+    memory: { useCases: [{ input: Remember, handler: RememberHandler }], controllers: [], map: [when(Arrived, event => [new Remember(event.name)])], answers: [] }
   }
 });
 const withMaps = (maps: { greeter?: Context["map"]; memory?: Context["map"] }): BackendModules => {
@@ -306,8 +307,8 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
     const backend = createBackend({
       definitions: [],
       contexts: {
-        bank: { useCases: [{ input: Store, handler: StoreHandler }], controllers: [], map: [] },
-        audit: { useCases: [{ input: Count, handler: CountHandler }], controllers: [], map: [] }
+        bank: { useCases: [{ input: Store, handler: StoreHandler }], controllers: [], map: [], answers: [] },
+        audit: { useCases: [{ input: Count, handler: CountHandler }], controllers: [], map: [], answers: [] }
       }
     });
     await backend.send(new Store("gold"));
@@ -320,6 +321,48 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
     const controller = backend.controller(GreetController);
     expect(await (await controller.handle(new globalThis.Request("http://localhost/?name=Bob"))).text()).toBe("Hello Bob");
     expect(backend.controller(GreetController)).toBe(controller);
+  });
+
+  describe("the error responses of the contexts", () => {
+    class Unwelcome extends Error {}
+    class Forgotten extends Error {}
+    class RememberController extends Controller<Remember, string> {
+      protected toDto(request: Request): Remember { return new Remember(new URL(request.url).searchParams.get("name") ?? ""); }
+      protected toResponse(output: string): Response { return new Response(output); }
+    }
+    /** The greeter answers Unwelcome, and the memory, with a controller of its own, answers Forgotten. */
+    const answering = (): BackendModules => {
+      const { definitions, contexts } = modules();
+      return {
+        definitions,
+        contexts: {
+          greeter: { ...contexts.greeter, answers: [answer(Unwelcome, () => new Response("unwelcome", { status: 403 }))] },
+          memory: { ...contexts.memory, controllers: [RememberController], answers: [answer(Forgotten, () => new Response("forgotten", { status: 410 }))] }
+        }
+      };
+    };
+    const ask = () => new globalThis.Request("http://localhost/?name=Bob");
+
+    test("gives each controller the lines of its own context, never those of another", async () => {
+      const backend = createBackend(answering(), { reportError: () => {} });
+      let failure: Error = new Unwelcome();
+      backend.use(MessageBus, { send: () => Promise.reject(failure) });
+      const statuses = async () => [(await backend.controller(GreetController).handle(ask())).status, (await backend.controller(RememberController).handle(ask())).status];
+
+      expect(await statuses()).toEqual([403, 500]);
+      failure = new Forgotten();
+      expect(await statuses()).toEqual([500, 410]);
+    });
+
+    test("a controller that no context lists gets no line: CAITS answers its errors", async () => {
+      class StrayController extends GreetController {}
+      const reported: unknown[] = [];
+      const backend = createBackend(answering(), { reportError: error => { reported.push(error); } });
+      backend.use(MessageBus, { send: () => Promise.reject(new Unwelcome("go away")) });
+
+      expect((await backend.controller(StrayController).handle(ask())).status).toBe(500);
+      expect(reported).toEqual([new Unwelcome("go away")]);
+    });
   });
 
   test("defines what the kernel gives: the function that reports the failures, the message bus and the publisher of the events", async () => {
@@ -453,7 +496,7 @@ describe("the context maps of the backend", () => {
 
   test("the handlers of the context shared publish its events: an event that a line hears goes on the shared bus itself", async () => {
     const { definitions, contexts } = modules();
-    const backend = createBackend({ definitions, contexts: { ...contexts, shared: { useCases: [{ input: Announce, handler: AnnounceHandler }], controllers: [], map: [] } } }, { nextEventId: () => "e1" });
+    const backend = createBackend({ definitions, contexts: { ...contexts, shared: { useCases: [{ input: Announce, handler: AnnounceHandler }], controllers: [], map: [], answers: [] } } }, { nextEventId: () => "e1" });
     const seen: unknown[] = [];
     backend.subscribe(published => seen.push(published));
 

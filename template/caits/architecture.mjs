@@ -905,17 +905,21 @@ export const rules = [
   },
   {
     name: "context-content",
-    description: "A context holds its domain, its infra, and its use cases in command/ and query/: a use case holds its controllers. A context of the frontend holds its events too, in event/, and its presentation, in presentation/: its views, its components and its store serve several use cases. A context holds also its di.ts (and its package.json, which gives the shortcut #context), and its context map, context-map.ts and its test: the events of the context shared that it hears, and the events of its own that it shares.",
+    description: "A context holds its domain, its infra, and its use cases in command/ and query/: a use case holds its controllers. A context of the backend holds also the error responses of its controllers, presentation/error-responses.ts, which they share. A context of the frontend holds its events too, in event/, and its presentation, in presentation/: its views, its components and its store serve several use cases. A context holds also its di.ts (and its package.json, which gives the shortcut #context), and its context map, context-map.ts and its test: the events of the context shared that it hears, and the events of its own that it shares.",
     on: "file",
     folders: { backend: ["domain", "infra", "command", "query"], frontend: ["domain", "infra", "command", "query", "event", "presentation"] },
     /** @this {{ folders: Record<string, string[]> }} */
     check({ path }) {
       const [, context, side, inside] = /^(src\/(backend|frontend)\/[^/]+)\/(.+)$/.exec(path) ?? [];
       const folders = side && this.folders[side];
-      if (!folders || folders.some(folder => inside.startsWith(`${folder}/`)) || /^(di|context-map(\.test)?)\.ts$/.test(inside)) return;
+      const backend = side === "backend";
+      if (!folders || folders.some(folder => inside.startsWith(`${folder}/`)) || /^(di|context-map(\.test)?)\.ts$/.test(inside) || (backend && inside === "presentation/error-responses.ts")) return;
       const moved = /^application\/((command|query)\/.+)$/.exec(inside)?.[1] ?? (side === "frontend" ? /^application\/(event\/.+)$/.exec(inside)?.[1] : undefined);
       if (moved) return `${inside} is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to ${context}/${moved}.`;
-      return `${inside} is in no folder of its context: a context of the ${side} holds ${listOf(folders.map(folder => `${folder}/`))}, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world.`;
+      if (backend && inside.startsWith("presentation/")) {
+        return `${inside} is in presentation/, but the presentation of a backend context holds only error-responses.ts, the error responses of its controllers: a controller lives in its use case. Move a controller into the folder of its use case, in command/ or query/, and other code into the controller that needs it.`;
+      }
+      return `${inside} is in no folder of its context: a context of the ${side} holds ${listOf(folders.map(folder => `${folder}/`))}, with ${backend ? "di.ts, context-map.ts and presentation/error-responses.ts" : "di.ts and context-map.ts"}. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world.`;
     }
   },
   {

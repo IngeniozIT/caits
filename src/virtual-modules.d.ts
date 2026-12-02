@@ -6,6 +6,7 @@ declare module "virtual:kernel/backend" {
   export const handlers: Modules;
   export const controllers: Modules;
   export const maps: Record<string, Translation[]>;
+  export const errorResponses: Record<string, unknown>;
 }
 
 declare module "virtual:kernel/frontend" {

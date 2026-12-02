@@ -99,7 +99,18 @@ export class AddNoteHttpController extends Controller {
   toDto(): AddNoteCommand { return new AddNoteCommand(); }
 }
 `,
+  "src/backend/notes/presentation/error-responses.ts": `import { problem } from "@ingenioz-it/caits/messaging/Controller";
+import { answer } from "@ingenioz-it/caits/messaging/ErrorResponses";
+import { InvalidNoteError } from "#context/domain/error/InvalidNoteError.js";
+import { EmptyTextError } from "#shared/domain/error/EmptyTextError.js";
+
+export default [
+  answer(InvalidNoteError, error => problem(422, "invalid-note", "Invalid note", error.message)),
+  answer(EmptyTextError, () => problem(422, "empty-text", "Empty text"))
+];
+`,
   "src/backend/shared/di.ts": "export default () => {};\n",
+  "src/backend/shared/domain/error/EmptyTextError.ts": "export class EmptyTextError extends Error {}\n",
   "src/backend/shared/domain/event/UserJoined.ts": "export class UserJoined {}\n",
   "src/backend/shared/domain/event/NotePosted.ts": "export class NotePosted {}\n",
   "src/backend/notes/context-map.ts": `import { share, when } from "@ingenioz-it/caits/messaging/ContextMap";
@@ -1179,7 +1190,13 @@ export class AddNoteHttpController extends Controller {
       ["src/tags/evil.marko", undefined, "src/tags/evil.marko is out of src/backend, src/frontend and src/routes, but src holds only the two sides, with their contexts, and the routes: no rule knows a file elsewhere. A template that the views of several contexts place is a component of src/frontend/shared/presentation/component/, which they place by its tag; one that only the pages place goes in src/routes/_frontend/component/."]
     ] },
   { rule: "context-content", branch: "a file in no folder of a backend context", files: { "src/backend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
-      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+      ["src/backend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, context-map.ts and presentation/error-responses.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
+    ] },
+  { rule: "context-content", branch: "another file in the presentation of a backend context", files: { "src/backend/notes/presentation/issues.ts": "export const issuesOf = () => [];\n" }, expected: [
+      ["src/backend/notes/presentation/issues.ts", undefined, "presentation/issues.ts is in presentation/, but the presentation of a backend context holds only error-responses.ts, the error responses of its controllers: a controller lives in its use case. Move a controller into the folder of its use case, in command/ or query/, and other code into the controller that needs it."]
+    ] },
+  { rule: "context-content", branch: "error responses at the root of a backend context", files: { "src/backend/notes/error-responses.ts": "export default [];\n" }, expected: [
+      ["src/backend/notes/error-responses.ts", undefined, "error-responses.ts is in no folder of its context: a context of the backend holds domain/, infra/, command/ and query/, with di.ts, context-map.ts and presentation/error-responses.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
     ] },
   { rule: "context-content", branch: "a file in no folder of a frontend context", files: { "src/frontend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]

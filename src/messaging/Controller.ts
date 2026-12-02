@@ -1,3 +1,4 @@
+import { answerOf } from "./ErrorResponses.js";
 import type { MessageBus } from "./MessageBus.js";
 import { reportToConsole, type ReportError } from "./ReportError.js";
 import { answered, BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedBodyError, Request, UnsupportedMediaTypeError } from "./Request.js";
@@ -43,13 +44,14 @@ export abstract class Controller<Dto extends object, Output> {
   protected abstract toResponse(output: Output, request: Request): Response | Promise<Response>;
 
   /**
-   * The response to an error of the request or of the application. A body that is neither JSON nor a form is a 415, a
-   * body too large a 413, a form that a browser sends from another site a 403, a body that is not JSON, or not the form that it says, a
-   * 400, a body that toDto refuses a 422 with its issues, and any other error is an internal server error. A controller answers its own
-   * errors first, then calls super.
+   * The response to an error of the request or of the application: that of the first line of the error responses of its context
+   * (presentation/error-responses.ts) that answers the error, in their order. Else CAITS answers: a body that is neither JSON nor a form
+   * is a 415, a body too large a 413, a form that a browser sends from another site a 403, a body that is not JSON, or not the form that
+   * it says, a 400, a body that toDto refuses a 422 with its issues, and any other error is an internal server error. A controller
+   * answers its own errors first, then calls super.
    */
-  protected toErrorResponse(error: unknown, _request: Request): Response | Promise<Response> {
-    return errorResponseOf(error, this.reportError);
+  protected toErrorResponse(error: unknown, request: Request): Response | Promise<Response> {
+    return answerOf(this, error, request) ?? errorResponseOf(error, this.reportError);
   }
 
   /** Answers a request of the web: toDto, toResponse and toErrorResponse read it through the Request of CAITS. */

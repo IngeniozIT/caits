@@ -45,7 +45,7 @@ export function discoverFrontends(found: {
     const context = contexts[contextOf(path)];
     if (!context) throw new Error(`${path} belongs to a frontend without a di.ts`);
     if (contextOf(path) === "shared") throw new Error(`the frontend context shared hears no other context: it has no context map (${path})`);
-    context.map = linesIn(path, map, isLine, "@ingenioz-it/caits/messaging/FrontendContextMap");
+    context.map = linesIn(path, map, isLine, "the lines of its context map, export default [when(…), share(…)], made with @ingenioz-it/caits/messaging/FrontendContextMap");
   }
   for (const [path, module] of Object.entries(found.handlers)) {
     const context = contexts[contextOf(path)];

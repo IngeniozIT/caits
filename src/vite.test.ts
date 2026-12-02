@@ -197,7 +197,8 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     ["a handler comes", "add", "/project/src/backend/notes/query/count-notes/count-notes.handler.ts"],
     ["a controller goes", "unlink", "/project/src/backend/notes/query/count-notes/count-notes.http.controller.ts"],
     ["the di.ts of a new context comes", "add", "/project/src/backend/notes/di.ts"],
-    ["the context map of a context comes", "add", "/project/src/backend/notes/context-map.ts"]
+    ["the context map of a context comes", "add", "/project/src/backend/notes/context-map.ts"],
+    ["the error responses of a context go", "unlink", "/project/src/backend/notes/presentation/error-responses.ts"]
   ])("when %s, Vite finds the files again, and Vitest runs again the tests that use them", ([, event, file]) => {
     const { watcher, changed, invalidated } = serverWithTheContexts();
 
@@ -230,6 +231,7 @@ describe("the contexts, while the server runs (dev server, Vitest in watch mode)
     ["a DTO, which its handler imports", "/project/src/backend/notes/command/add-note/add-note.dto.ts"],
     ["a handler out of a use case", "/project/src/backend/notes/infra/count-notes/count-notes.handler.ts"],
     ["a context map out of a context", "/project/src/backend/context-map.ts"],
+    ["error responses out of the presentation of a context", "/project/src/backend/notes/error-responses.ts"],
     ["a file out of the source folder", "/project/test/backend/notes/di.ts"],
     ["a file of another project", "/other/src/backend/notes/di.ts"]
   ])("changes nothing when %s comes", ([, file]) => {

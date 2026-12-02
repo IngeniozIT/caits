@@ -25,7 +25,7 @@ export function backend(): Backend {
   return current ?? startBackend();
 }
 
-/** The controller that a route gives its request to: the backend builds it once. */
-export function controller<C>(type: abstract new (...args: never[]) => C): C {
+/** The controller that a route gives its request to, with the error responses of its context: the backend builds it once. */
+export function controller<C extends object>(type: abstract new (...args: never[]) => C): C {
   return backend().controller(type);
 }

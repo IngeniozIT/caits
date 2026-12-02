@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { react, share, when } from "../messaging/ContextMap.js";
+import { answer } from "../messaging/ErrorResponses.js";
 import type { MessageBus } from "../messaging/MessageBus.js";
 import { DomainEvent } from "../DomainEvent.js";
 import { discover } from "./discover.js";
@@ -17,7 +18,12 @@ class NoParameter { execute() { return 1; } }
 class TakesText { execute(_text: string) { return 1; } }
 class TakesPort { execute(_bus: MessageBus) { return 1; } }
 
-const nothing = { definitions: {}, handlers: {}, controllers: {}, maps: {} };
+class Unwelcome extends Error {}
+class Forgotten extends Error {}
+const unwelcome = answer(Unwelcome, () => new Response(null, { status: 403 }));
+const forgotten = answer(Forgotten, () => new Response(null, { status: 410 }));
+
+const nothing = { definitions: {}, handlers: {}, controllers: {}, maps: {}, errorResponses: {} };
 const root = "../../backend";
 
 describe("discovering the backend", () => {
@@ -31,7 +37,7 @@ describe("discovering the backend", () => {
       controllers: { [`${root}/notes/command/add/add.form.controller.ts`]: { AddForm, path: "/notes" } }
     });
     expect(found.contexts).toEqual({
-      notes: { useCases: [{ input: AddCommand, handler: AddHandler }, { input: ListQuery, handler: ListHandler }], controllers: [AddForm], map: [] }
+      notes: { useCases: [{ input: AddCommand, handler: AddHandler }, { input: ListQuery, handler: ListHandler }], controllers: [AddForm], map: [], answers: [] }
     });
   });
 
@@ -53,7 +59,7 @@ describe("discovering the backend", () => {
 
   test("each context brings its context map: the events of shared that it hears, and those of its own that it shares or reacts to", () => {
     const found = discover({ ...nothing, maps: { [`${root}/notes/context-map.ts`]: rules } });
-    expect(found.contexts).toEqual({ notes: { useCases: [], controllers: [], map: rules } });
+    expect(found.contexts).toEqual({ notes: { useCases: [], controllers: [], map: rules, answers: [] } });
     expect(found.contexts.notes.map).toBe(rules);
   });
 
@@ -73,6 +79,33 @@ describe("discovering the backend", () => {
   ])("a context map that gives %s is refused when the backend starts: the kernel would lose it without a word", ([, map, what]) => {
     expect(() => discover({ ...nothing, maps: { [mapPath]: map as never } }))
       .toThrow(`${mapPath} lists the lines of its context map, export default [when(…), share(…)], made with @ingenioz-it/caits/messaging/ContextMap: ${what}`);
+  });
+
+  const answersPath = `${root}/notes/presentation/error-responses.ts`;
+  test("the error responses of a context give the lines that its controllers answer with, in their order", () => {
+    const lines = [unwelcome, forgotten];
+    const found = discover({ ...nothing, errorResponses: { [answersPath]: lines } });
+    expect(found.contexts).toEqual({ notes: { useCases: [], controllers: [], map: [], answers: lines } });
+    expect(found.contexts.notes.answers).toBe(lines);
+  });
+
+  test.for<[string, unknown, string]>([
+    ["a single line", unwelcome, "{} is not a list"],
+    ["no default export", undefined, "undefined is not a list"],
+    ["a text", ["Stryker was here"], '"Stryker was here" is not a line'],
+    ["nothing", [null], "null is not a line"],
+    ["a line without its error class", [{ response: () => new Response() }], "{} is not a line"],
+    ["a line whose error class is a name", [{ error: "Unwelcome", response: () => new Response() }], '{"error":"Unwelcome"} is not a line'],
+    ["a line without its response", [{ error: Unwelcome }], "{} is not a line"],
+    ["a line whose response is a status", [{ error: Unwelcome, response: 403 }], '{"response":403} is not a line']
+  ])("error responses that give %s are refused when the backend starts: the kernel would lose them without a word", ([, lines, what]) => {
+    expect(() => discover({ ...nothing, errorResponses: { [answersPath]: lines } }))
+      .toThrow(`${answersPath} lists the lines of its error responses, export default [answer(SomeError, error => problem(…))], made with @ingenioz-it/caits/messaging/ErrorResponses: ${what}`);
+  });
+
+  test("error responses that answer an error class twice are refused when the backend starts: the first line answers, and the second never would", () => {
+    expect(() => discover({ ...nothing, errorResponses: { [answersPath]: [unwelcome, forgotten, answer(Unwelcome, () => new Response())] } }))
+      .toThrow(`${answersPath} answers Unwelcome twice, but a context answers an error class once: its first line answers, and the second never would. Keep one line for Unwelcome.`);
   });
 
   test("the context shared has no context map: it hears no other context", () => {
