@@ -36,7 +36,7 @@ function newExample(page = "<h1>Example</h1>"): string {
   return example;
 }
 
-const DEFAULTS = ["architecture.mjs", "eslint.js", "imports.mjs", "marko-modules.d.ts", "playwright.ts", "stryker.mjs", "tsconfig.json", "tsconfig.mutation.json", "vite.ts"].map(file => `quality/caits/${file}`);
+const DEFAULTS = [".gitattributes", "architecture.mjs","eslint.js", "imports.mjs", "marko-modules.d.ts", "playwright.ts", "stryker.mjs", "tsconfig.json", "tsconfig.mutation.json", "vite.ts"].map(file => `quality/caits/${file}`);
 
 describe("init", () => {
   test("makes a project in a new folder: the files of the project (AGENTS.md for the AI agents), the defaults of CAITS, the folders of the contexts and package.json", () => {
@@ -266,11 +266,14 @@ describe("update", () => {
     init(root, "caits");
     write(root, "quality/caits/eslint.js", "changed by hand\n");
     write(root, "quality/caits/old.js", "a default that CAITS no longer gives\n");
+    write(root, "quality/caits/former/old.js", "a default in a folder that CAITS no longer gives\n");
 
     expect(update(root)).toEqual(DEFAULTS);
 
     expect(read(root, "quality/caits/eslint.js")).toMatch(new RegExp(`^// CAITS ${VERSION} wrote this file\\. Do not change it`));
+    expect(read(root, "quality/caits/.gitattributes")).toMatch(new RegExp(`^# CAITS ${VERSION} wrote this file\\. Do not change it`));
     expect(existsSync(join(root, "quality/caits/old.js"))).toBe(false);
+    expect(existsSync(join(root, "quality/caits/former/old.js"))).toBe(false);
   });
 
   test("leaves quality/caits/ as it is when it holds the defaults already: a development server that watches it does not restart", () => {
@@ -289,7 +292,8 @@ describe("update", () => {
     update(root);
     const before = new Date("2020-01-01T00:00:00Z");
     for (const file of DEFAULTS) utimesSync(join(root, file), before, before);
-    const [changed, ...others] = DEFAULTS;
+    const changed = "quality/caits/eslint.js";
+    const others = DEFAULTS.filter(file => file !== changed);
     write(root, changed, "an older default\n");
     utimesSync(join(root, changed), before, before);
 
@@ -298,6 +302,17 @@ describe("update", () => {
     expect(statSync(join(root, changed)).mtime).not.toEqual(before);
     expect(read(root, changed)).toMatch(new RegExp(`^// CAITS ${VERSION} wrote this file`));
     for (const file of others) expect(statSync(join(root, file)).mtime).toEqual(before);
+  });
+
+  test("marks the defaults as generated files, which a review of the project and the diff of a pull request leave aside", () => {
+    const root = newFolder();
+    git(root, "init");
+    write(root, "quality/vite.config.ts", "// a file of the project\n");
+
+    update(root);
+
+    const attributes = execFileSync("git", ["check-attr", "linguist-generated", "--", ...DEFAULTS, "quality/vite.config.ts"], { cwd: root, encoding: "utf8" });
+    expect(attributes).toBe([...DEFAULTS.map(file => `${file}: linguist-generated: set\n`), "quality/vite.config.ts: linguist-generated: unspecified\n"].join(""));
   });
 
   test("the versions of the defaults tell whether quality/caits/ comes from the installed CAITS", () => {
@@ -309,6 +324,14 @@ describe("update", () => {
 
     write(root, "quality/caits/vite.ts", read(root, "quality/caits/vite.ts").replace(`CAITS ${VERSION}`, "CAITS 0.0.1"));
     expect(defaultsVersions(root)).toEqual(expect.arrayContaining([VERSION, "0.0.1"]));
+  });
+
+  test("a default whose first line is not the mark of CAITS comes from an unknown version", () => {
+    const root = newFolder();
+    update(root);
+    write(root, "quality/caits/vite.ts", `// changed by hand\n${read(root, "quality/caits/vite.ts")}`);
+
+    expect(defaultsVersions(root)).toEqual([VERSION, "unknown"]);
   });
 
   test("tells which packages of the project have another version than the one that CAITS suggests, or another override, and changes none", () => {

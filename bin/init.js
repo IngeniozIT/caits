@@ -79,9 +79,12 @@ const EXAMPLE_FOLDERS = ["src", "test"];
 /** The defaults of CAITS: `init` and `update` write them in quality/caits/. CAITS owns this folder: `update` replaces it. */
 const DEFAULTS = fileURLToPath(new URL("../template/caits/", import.meta.url));
 export const DEFAULTS_FOLDER = "quality/caits";
-/** @param {string} version */
-const headerOf = version => `// CAITS ${version} wrote this file. Do not change it: \`npx caits update\` writes it again. Change the file of the project that uses it.\n`;
-const HEADER = /^\/\/ CAITS (\S+) wrote this file\./;
+/**
+ * @param {string} version
+ * @param {string} comment what starts a comment in the file
+ */
+const headerOf = (version, comment = "//") => `${comment} CAITS ${version} wrote this file. Do not change it: \`npx caits update\` writes it again. Change the file of the project that uses it.\n`;
+const HEADER = /^(?:\/\/|#) CAITS (\S+) wrote this file\./;
 
 /**
  * What CAITS adds to the package.json of a project. The scripts run the tools with the configuration files of quality/.
@@ -256,11 +259,15 @@ function cloneExample(source) {
  */
 export function update(root) {
   const folder = join(root, DEFAULTS_FOLDER);
-  const defaults = new Map(filesOf(DEFAULTS).map(file => [file, headerOf(VERSION) + readFileSync(join(DEFAULTS, file), "utf8")]));
+  const defaults = new Map([
+    // In template/caits/, this file would mark the sources of CAITS as generated.
+    [".gitattributes", `${headerOf(VERSION, "#")}* linguist-generated\n`],
+    ...filesOf(DEFAULTS).map(file => /** @type {const} */ ([file, headerOf(VERSION) + readFileSync(join(DEFAULTS, file), "utf8")]))
+  ]);
   mkdirSync(folder, { recursive: true });
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
     const file = relative(folder, join(entry.parentPath, entry.name)).split(sep).join("/");
-    if (!entry.isDirectory() && !(entry.isFile() && defaults.has(file))) rmSync(join(folder, file), { force: true });
+    if (!entry.isDirectory() && !(entry.isFile() && defaults.has(file))) rmSync(join(folder, file));
   }
   // Only the files that change are written: a development server that watches the others (vite.ts, tsconfig.json) does not restart.
   for (const [file, text] of defaults) {
