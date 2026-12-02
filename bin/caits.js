@@ -29,7 +29,8 @@ const USAGE = `Usage: caits <command>
   typecheck            Checks the types of the project and of its Marko templates (mtc), every file at each run: the Marko type check
                        keeps its results, and checks nothing when no file of the project changed, even when a package changed.
   e2e                  Builds the app, then runs the end-to-end tests on the production build: a server for each worker of
-                       Playwright, on a free port, whose backend boots at the first request of each test.
+                       Playwright, on a free port, whose backend boots at the first request of each test. A project without
+                       end-to-end tests passes.
   mutation             Runs the mutation tests (Stryker), then gives the score of each file, the mutants that survived, and those
                        that the clock stopped. Stryker tests again only the mutants whose code or tests changed, and those that it
                        did not kill; all of them when the dependencies or the configuration changed, or with --force. Its exit

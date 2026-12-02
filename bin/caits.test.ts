@@ -170,14 +170,14 @@ describe("the command caits", () => {
     test("a command gives its tool every variable of the file, for the app: those that the command does not read too", () => {
       const folder = projectWithEnv("PORT=3177\nHMR_PORT=24777\nENVIRONMENT=e2e\nDATA_DIR=/data\n");
 
-      expect(run(false, folder, ["e2e"], none).stdout).toContain("playwright: port 3177, hmr 24777, environment e2e, data /data, test --config quality/playwright.config.ts\n");
+      expect(run(false, folder, ["e2e"], none).stdout).toContain("playwright: port 3177, hmr 24777, environment e2e, data /data, test --config quality/playwright.config.ts --pass-with-no-tests\n");
       expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port 3177, hmr 24777, environment e2e, data /data, run quality/stryker.config.mjs\n");
     });
 
     test("a variable of the environment wins over the file", () => {
       const folder = projectWithEnv("ENVIRONMENT=e2e\nDATA_DIR=/data\n");
 
-      expect(run(false, folder, ["e2e"], { ...none, DATA_DIR: "/other" }).stdout).toContain("playwright: port none, hmr none, environment e2e, data /other, test --config quality/playwright.config.ts\n");
+      expect(run(false, folder, ["e2e"], { ...none, DATA_DIR: "/other" }).stdout).toContain("playwright: port none, hmr none, environment e2e, data /other, test --config quality/playwright.config.ts --pass-with-no-tests\n");
     });
 
     test("--env gives the file of variables: the command reads its variables there, not in .env, and its tool gets the other arguments", () => {
@@ -186,7 +186,7 @@ describe("the command caits", () => {
       writeFileSync(join(folder, ".infra/e2e.env"), "ENVIRONMENT=e2e\nMUTATION_CONCURRENCY=6\n");
 
       expect(run(false, folder, ["e2e", "--env", ".infra/e2e.env", "--grep", "notes"], none).stdout)
-        .toContain("playwright: port none, hmr none, environment e2e, data none, test --config quality/playwright.config.ts --grep notes\n");
+        .toContain("playwright: port none, hmr none, environment e2e, data none, test --config quality/playwright.config.ts --pass-with-no-tests --grep notes\n");
       expect(run(false, folder, ["mutation", "--env=.infra/e2e.env"], none).stdout).toContain("stryker: port none, hmr none, environment e2e, data none, run quality/stryker.config.mjs --concurrency 6\n");
     });
 
@@ -203,10 +203,10 @@ describe("the command caits", () => {
       expect(run(false, folder, ["check", "--env"], none).stdout).toContain("--env passed in");
     });
 
-    test("the end-to-end tests build the app first, then run Playwright with the arguments given; a build that fails runs no test", () => {
+    test("the end-to-end tests build the app first, then run Playwright with the arguments given, and pass without a test; a build that fails runs no test", () => {
       const folder = projectWithEnv("");
       writeFileSync(join(folder, "node_modules/.bin/playwright"), '#!/bin/sh\necho "playwright $*"\n');
-      expect(run(false, folder, ["e2e", "--grep", "messages"], none).stdout).toContain("playwright test --config quality/playwright.config.ts --grep messages\n");
+      expect(run(false, folder, ["e2e", "--grep", "messages"], none).stdout).toContain("playwright test --config quality/playwright.config.ts --pass-with-no-tests --grep messages\n");
       writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true, "scripts": { "build": "exit 3" } }\n`);
       const failed = run(false, folder, ["e2e"], none);
       expect([failed.status, failed.stdout.includes("playwright")]).toEqual([3, false]);

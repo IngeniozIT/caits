@@ -39,7 +39,8 @@ function runGroup(command, args, started) {
 
 /**
  * Builds the app (`npm run build`, in the build folder that quality/caits/vite.ts writes: CAITS_OUT_DIR, or dist), then runs Playwright,
- * whose workers run that build. A build that fails runs no test. The end of the command stops what runs, also when Ctrl+C (SIGINT) or
+ * whose workers run that build. A build that fails runs no test. A project without end-to-end tests passes, as with Vitest: a part of
+ * an app that serves only an API, or only pages, has nothing to test end to end yet. The end of the command stops what runs, also when Ctrl+C (SIGINT) or
  * `caits check` (SIGTERM) stops it: the exit code then tells the signal, 130 or 143.
  * @param {string[]} args the arguments of Playwright
  * @returns {Promise<number>}
@@ -59,7 +60,7 @@ export async function run(args) {
   try {
     const built = await runGroup("npm", ["run", "build"], keep);
     if (built !== 0) return built;
-    return await runGroup("npx", ["playwright", "test", "--config", PLAYWRIGHT_CONFIG, ...args], keep);
+    return await runGroup("npx", ["playwright", "test", "--config", PLAYWRIGHT_CONFIG, "--pass-with-no-tests", ...args], keep);
   } finally {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
