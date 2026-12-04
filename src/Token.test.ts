@@ -9,8 +9,11 @@ const Named = new Token<string>("named");
 const Unnamed = new Token<string>();
 
 describe("a token", () => {
-  test("keeps the name it is given, or gets the name of its constant from the build", () => {
+  test("keeps the name it is given", () => {
     expect(Named.name).toBe("named");
+  });
+
+  test("gets the name of its constant from the build", () => {
     expect(Unnamed.name).toBe("Unnamed");
   });
 

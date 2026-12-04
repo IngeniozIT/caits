@@ -25,15 +25,24 @@ describe("the lines of a store", () => {
     expect(line.answer(2, new Added(3))).toStrictEqual({ state: 5, input: new SaveTotal(2) });
   });
 
-  test("a line without reduce keeps the state, and a line without send sends nothing", () => {
+  test("a line without reduce keeps the state", () => {
     expect(on(Saved, { send: (state: number) => new SaveTotal(state) }).answer(4, new Saved())).toStrictEqual({ state: 4, input: new SaveTotal(4) });
+  });
+
+  test("a line without send sends nothing", () => {
     expect(on(Added, { reduce: (state: number, event) => state + event.amount }).answer(4, new Added(1))).toStrictEqual({ state: 5, input: undefined });
   });
 
-  test("a line gives nothing for an event of another class, and reads an event of a class that extends its own", () => {
+  test("a line gives nothing for an event of another class", () => {
+    const line = on(Added, { reduce: (state: number, event) => state + event.amount });
+
+    expect(line.answer(1, new Saved())).toBeUndefined();
+  });
+
+  test("a line reads an event of a class that extends its own", () => {
     class AddedTwice extends Added {}
     const line = on(Added, { reduce: (state: number, event) => state + event.amount });
 
-    expect([line.answer(1, new Saved()), line.answer(1, new AddedTwice(2))]).toStrictEqual([undefined, { state: 3, input: undefined }]);
+    expect(line.answer(1, new AddedTwice(2))).toStrictEqual({ state: 3, input: undefined });
   });
 });

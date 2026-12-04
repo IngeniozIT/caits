@@ -55,6 +55,9 @@ describe("the scenario of an adapter that calls an API", () => {
       .expectTheRequest("POST", "/api/notes", '{"text":"Hello"}')
       .givenTheServerReplies(201)
       .expectTheCallToEnd();
+  });
+
+  test("a body given as a string fails when the text of the request differs", async () => {
     await expect(notes
       .givenTheCall(adapter => adapter.add("Hello"))
       .expectTheRequest("POST", "/api/notes", '{ "text": "Hello" }')
@@ -78,6 +81,9 @@ describe("the scenario of an adapter that calls an API", () => {
       .expectTheRequest("GET", "/api/notes")
       .givenTheServerReplies(503, "down")
       .expectTheErrorToBe(new Error("HTTP 503"));
+  });
+
+  test("an error other than the test expects fails it", async () => {
     await expect(notes
       .givenTheCall(adapter => adapter.list())
       .expectTheRequest("GET", "/api/notes")
@@ -193,13 +199,19 @@ describe("the scenario of an adapter that calls an API", () => {
       .expectTheErrorToBe(new Error("HTTP 503"))).rejects.toThrow('HttpScenario: the call gave a result instead of an error: ["Hello"]');
   });
 
-  test("a reply goes after its request, and each request has its reply", async () => {
+  test("a reply needs a request before it", () => {
     expect(() => notes.givenTheCall(adapter => adapter.list()).givenTheServerReplies(200)).toThrow("HttpScenario: call expectTheRequest(...) before each givenTheServerReplies(...).");
+  });
+
+  test("a request takes one reply", () => {
     expect(() => notes
       .givenTheCall(adapter => adapter.list())
       .expectTheRequest("GET", "/api/notes")
       .givenTheServerReplies(200)
       .givenTheServerReplies(200)).toThrow("HttpScenario: call expectTheRequest(...) before each givenTheServerReplies(...).");
+  });
+
+  test("each request needs its reply", async () => {
     await expect(notes
       .givenTheCall(adapter => adapter.list())
       .expectTheRequest("GET", "/api/notes")

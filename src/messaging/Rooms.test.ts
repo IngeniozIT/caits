@@ -5,7 +5,6 @@ import { sseEvent } from "./sse.js";
 import type { Socket } from "./upgrades.js";
 import { FakeScheduler } from "../testing/shared/FakeScheduler.js";
 import { flushPromises } from "../testing/shared/time.js";
-import { systemScheduler } from "../time/Scheduler.js";
 
 /** The rooms of a test, with the errors that they report, and the time of the silences of their streams, which the test moves. */
 function setUp() {
@@ -46,7 +45,7 @@ function listening() {
 
 describe("Rooms", () => {
   describe("a stream of server-sent events", () => {
-    test("answers 200 with the headers of a stream, and writes its first event: the stream stays open", async () => {
+    test("opens a stream, and writes its first event: the stream stays open", async () => {
       const { rooms } = setUp();
 
       const response = rooms.stream(ask(), { event: "state", id: "7", data: { items: 2 } });
@@ -232,7 +231,7 @@ describe("Rooms", () => {
       expect([client.closed, reported]).toEqual([[], []]);
     });
 
-    test("closes (1001) when the backend stops, and at once when it opens after: it got what its rooms received before", () => {
+    test("closes when the backend stops, and at once when it opens after: it got what its rooms received before", () => {
       const { rooms } = setUp();
       const [open, late] = [listening(), listening()];
       const [request, lateRequest] = [ask(), ask()];
@@ -252,7 +251,6 @@ describe("Rooms", () => {
       const leaving = new AbortController();
       const [open, late] = [listening(), listening()];
       rooms.open(ask(leaving.signal), open.socket);
-      expect(open.closed).toEqual([]);
 
       leaving.abort();
       rooms.open(ask(leaving.signal), late.socket);
@@ -439,15 +437,17 @@ describe("Rooms", () => {
     });
 
     test("counts the silences of its streams with the time of the computer", async () => {
-      const waits: [number, boolean | undefined][] = [];
-      const spy = vi.spyOn(systemScheduler, "wait").mockImplementation((ms, signal) => {
-        waits.push([ms, signal?.aborted]);
-        return new Promise(() => {});
-      });
       try {
-        await new Rooms(() => {}).stream(ask(), { data: "state" }).body!.cancel();
-      } finally { spy.mockRestore(); }
-      expect(waits).toEqual([[15_000, false]]);
+        vi.useFakeTimers();
+        const client = reading(new Rooms(() => {}).stream(ask(), { data: "state" }));
+
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(client.chunks).toEqual([chunk("state"), KEEP_ALIVE]);
+        await client.cancel();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

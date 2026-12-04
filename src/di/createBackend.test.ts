@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { react, share, when, type Envelope } from "../messaging/ContextMap.js";
@@ -11,6 +12,7 @@ import { ReportError } from "../messaging/ReportError.js";
 import { Request } from "../messaging/Request.js";
 import { Rooms } from "../messaging/Rooms.js";
 import { TimerController } from "../messaging/TimerController.js";
+import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
 import { flushPromises } from "../testing/shared/time.js";
 import { Token } from "../Token.js";
 import { createBackend, type Backend, type Schedule } from "./createBackend.js";
@@ -101,6 +103,8 @@ const noting = (map: Context["map"]): BackendModules => {
   const { definitions, contexts } = modules();
   return { definitions, contexts: { ...contexts, greeter: { ...contexts.greeter, useCases: [...contexts.greeter.useCases, { input: Note, handler: NoteHandler }], map } } };
 };
+/** The greeter notes each greeting, and shares each note as an arrival, which the memory remembers. */
+const chain = () => noting([react(Greeted, notes), share(Noted, event => [new Arrived(`${event.name} noted`)])]);
 /** The controllers that each context adds to its own, and the handler that remembers. */
 const withControllers = ({ greeter = [], memory = [] }: { greeter?: Context["controllers"]; memory?: Context["controllers"] }, handler: Handler = RememberHandler): BackendModules => {
   const { definitions, contexts } = modules();
@@ -179,6 +183,14 @@ class RememberTockController extends TimerController<Remember> {
 class BrokenTimerController extends TimerController<Remember> {
   readonly every = Number.NaN;
   protected toDto(): Remember { return new Remember("never"); }
+}
+class CountedTickController extends TimerController<Remember> {
+  readonly every = 1000;
+  turns = 0;
+  protected toDto(): Remember {
+    this.turns++;
+    return new Remember("tick");
+  }
 }
 /** Ends the work of the slow handler: the test lets it end. */
 let finishWork: () => void = () => {};
@@ -266,18 +278,19 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
   });
 
   test("builds nothing when it is created: a handler is built at its first input, then serves every input; an entry is made when something needs it, once", async () => {
-    const memory = vi.fn((): Memory => []);
+    let made = 0;
+    const memory = (): Memory => { made++; return []; };
     const { definitions: [greeter], contexts } = modules();
     const backend = createBackend({ definitions: [greeter, ["src/backend/memory/di.ts", container => { container.setLazy(Memory, memory); }]], contexts });
     expect(built).toEqual([]);
-    expect(memory).not.toHaveBeenCalled();
+    expect(made).toBe(0);
 
     await backend.send(new Greet("Ada"));
     await backend.send(new Greet("Bob"));
     await backend.settled();
 
     expect(built).toEqual(["GreetHandler"]);
-    expect(memory).toHaveBeenCalledTimes(1);
+    expect(made).toBe(1);
     expect(backend.get(Memory)).toEqual(["Ada", "Bob"]);
   });
 
@@ -345,12 +358,17 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
 
     test("gives each controller the lines of its own context, never those of another", async () => {
       const backend = createBackend(answering(), { reportError: () => {} });
-      let failure: Error = new Unwelcome();
-      backend.use(MessageBus, { send: () => Promise.reject(failure) });
+      const bus = new FakeMessageBus();
+      for (const failure of [new Unwelcome(), new Forgotten()]) {
+        for (const dto of [new Greet("Bob"), new Remember("Bob")]) {
+          bus.expect(dto);
+          bus.failTheLast(failure);
+        }
+      }
+      backend.use(MessageBus, bus);
       const statuses = async () => [(await backend.controller(GreetController).handle(ask())).status, (await backend.controller(RememberController).handle(ask())).status];
 
       expect(await statuses()).toEqual([403, 500]);
-      failure = new Forgotten();
       expect(await statuses()).toEqual([500, 410]);
     });
 
@@ -358,7 +376,10 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
       class StrayController extends GreetController {}
       const reported: unknown[] = [];
       const backend = createBackend(answering(), { reportError: error => { reported.push(error); } });
-      backend.use(MessageBus, { send: () => Promise.reject(new Unwelcome("go away")) });
+      const bus = new FakeMessageBus();
+      bus.expect(new Greet("Bob"));
+      bus.failTheLast(new Unwelcome("go away"));
+      backend.use(MessageBus, bus);
 
       expect((await backend.controller(StrayController).handle(ask())).status).toBe(500);
       expect(reported).toEqual([new Unwelcome("go away")]);
@@ -391,20 +412,16 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
   });
 
   test("an entry of a di.ts replaces the one that the kernel gives for its key: the controllers send to the message bus of the di.ts", async () => {
-    const sent: object[] = [];
-    const bus: MessageBus = {
-      send: dto => {
-        sent.push(dto);
-        return Promise.resolve("recorded");
-      }
-    };
+    const bus = new FakeMessageBus();
+    bus.expect(new Greet("Bob"));
+    bus.replyToTheLast("recorded");
     const { definitions, contexts } = modules();
     const backend = createBackend({ definitions: [...definitions, ["src/backend/shared/di.ts", container => { container.setValue(MessageBus, bus); }]], contexts });
 
     const response = await backend.controller(GreetController).handle(new globalThis.Request("http://localhost/?name=Bob"));
 
     expect(await response.text()).toBe("recorded");
-    expect(sent).toEqual([new Greet("Bob")]);
+    bus.verify();
   });
 
   test("a test reads what a key stands for, and gives the dependency that the backend uses from now on, before the backend uses its own", async () => {
@@ -422,35 +439,61 @@ describe("a backend built in one container, from the di.ts of its contexts", () 
       .toThrow("Greeting is used already, and what the container built keeps it. Replace a dependency at the start of the test, before the app uses it; or keep the fake that the test gave, and change it.");
   });
 
-  test("publishes an event of shared, delivers it again in its envelope, lets anyone watch the shared bus until it stops, and settles", async () => {
+  test("publishes an event of shared on the shared bus, in a new envelope: the contexts that hear it react", async () => {
+    const backend = createBackend(modules(), { nextEventId: () => "e1" });
+    const seen: unknown[] = [];
+    backend.subscribe(published => seen.push(published));
+
+    backend.publish(new Arrived("Ada"));
+    await backend.settled();
+
+    expect(seen).toEqual([{ event: new Arrived("Ada"), envelope: { eventId: "e1" } }]);
+    expect(backend.get(Memory)).toEqual(["Ada"]);
+  });
+
+  test("delivers an event of shared again, in its first envelope", async () => {
+    const backend = createBackend(modules(), { nextEventId: () => "e1" });
+    const seen: unknown[] = [];
+    backend.subscribe(published => seen.push(published));
+
+    backend.redeliver({ event: new Arrived("Ada"), envelope: { eventId: "e7" } });
+    await backend.settled();
+
+    expect(seen).toEqual([{ event: new Arrived("Ada"), envelope: { eventId: "e7" } }]);
+    expect(backend.get(Memory)).toEqual(["Ada"]);
+  });
+
+  test("lets a test watch the shared bus until it stops", async () => {
     const backend = createBackend(modules(), { nextEventId: () => "e1" });
     const seen: unknown[] = [];
     const stop = backend.subscribe(published => seen.push(published));
 
-    backend.publish(new Arrived("Ada"));
-    backend.redeliver({ event: new Arrived("Ada"), envelope: { eventId: "e7" } });
-    await backend.settled();
     stop();
     backend.publish(new Arrived("Bob"));
     await backend.settled();
 
-    expect(seen).toEqual([
-      { event: new Arrived("Ada"), envelope: { eventId: "e1" } },
-      { event: new Arrived("Ada"), envelope: { eventId: "e7" } }
-    ]);
-    expect(backend.get(Memory)).toEqual(["Ada", "Ada", "Bob"]);
+    expect(seen).toEqual([]);
+    expect(backend.get(Memory)).toEqual(["Bob"]);
   });
 
-  test("by default, gives each event a random id and writes the failures to the console", async () => {
-    const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => undefined);
-    const backend = createBackend(withControllers({}, FailingRememberHandler));
+  test("by default, gives each event a random id", async () => {
+    const backend = createBackend(modules());
     const seen: string[] = [];
     backend.subscribe(({ envelope }) => seen.push(envelope.eventId));
+
+    await backend.send(new Greet("Ada"));
+    await backend.settled();
+
+    expect(seen).toEqual([expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)]);
+  });
+
+  test("by default, writes the failures to the console: the sender still gets its answer", async () => {
+    const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => undefined);
+    const backend = createBackend(withControllers({}, FailingRememberHandler));
 
     expect(await backend.send(new Greet("Ada"))).toBe("Hello Ada");
     await backend.settled();
 
-    expect(seen).toEqual([expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)]);
     expect(console.mock.calls).toEqual([[new Error("cannot remember Ada")]]);
   });
 });
@@ -469,7 +512,8 @@ describe("the context maps of the backend", () => {
   });
 
   test("an event that no line of a context map names goes on no bus: it takes no id, and no context hears it", async () => {
-    const nextEventId = vi.fn(() => "e1");
+    let idsGiven = 0;
+    const nextEventId = () => { idsGiven++; return "e1"; };
     const backend = createBackend(withMaps({ greeter: [] }), { nextEventId });
     const seen: unknown[] = [];
     backend.subscribe(published => seen.push(published));
@@ -477,7 +521,7 @@ describe("the context maps of the backend", () => {
     await backend.send(new Greet("Ada"));
     await backend.settled();
 
-    expect(nextEventId).not.toHaveBeenCalled();
+    expect(idsGiven).toBe(0);
     expect(seen).toEqual([]);
     expect(backend.get(Memory)).toEqual([]);
   });
@@ -609,18 +653,13 @@ describe("the context maps of the backend", () => {
     expect(backend.get(Memory)).toEqual(["Ada"]);
   });
 
-  test("the backend settles, and stops, once the reactions of the contexts and every event that they led to, on every bus, are carried", async () => {
-    const chain = () => noting([react(Greeted, notes), share(Noted, event => [new Arrived(`${event.name} noted`)])]);
-    const settling = createBackend(chain(), { nextEventId: () => "e1" });
-    await settling.send(new Greet("Ada"));
-    await settling.settled();
-    expect([settling.get(Notes), settling.get(Memory)]).toEqual([["Ada#e1"], ["Ada noted"]]);
+  test("the backend settles once the reactions of the contexts and every event that they led to, on every bus, are carried", async () => {
+    const backend = createBackend(chain(), { nextEventId: () => "e1" });
+    await backend.send(new Greet("Ada"));
 
-    const stopping = createBackend(chain(), { nextEventId: () => "e1" });
-    const [noted, remembered] = [stopping.get(Notes), stopping.get(Memory)];
-    await stopping.send(new Greet("Bob"));
-    await stopping.stop();
-    expect([noted, remembered]).toEqual([["Bob#e1"], ["Bob noted"]]);
+    await backend.settled();
+
+    expect([backend.get(Notes), backend.get(Memory)]).toEqual([["Ada#e1"], ["Ada noted"]]);
   });
 });
 
@@ -673,15 +712,15 @@ describe("a backend that starts", () => {
 
   test("keeps one timer controller: each turn is a turn of the controller that the backend gives", async () => {
     const clock = testClock();
-    const backend = createBackend(withTimers([RememberTickController]), { schedule: clock.schedule });
-    const tick = vi.spyOn(backend.controller(RememberTickController), "tick");
+    const backend = createBackend(withTimers([CountedTickController]), { schedule: clock.schedule });
+    const timer = backend.controller(CountedTickController);
 
     backend.start();
     await flushPromises();
     clock.timers[0].turn();
     await flushPromises();
 
-    expect(tick).toHaveBeenCalledTimes(2);
+    expect(timer.turns).toBe(2);
   });
 
   test("a turn that comes while the last one runs is skipped: the next one runs once the last one ended", async () => {
@@ -771,6 +810,16 @@ describe("a backend that starts", () => {
 });
 
 describe("a backend that stops", () => {
+  test("waits for the reactions of the contexts and every event that they led to, on every bus", async () => {
+    const backend = createBackend(chain(), { nextEventId: () => "e1" });
+    const [noted, remembered] = [backend.get(Notes), backend.get(Memory)];
+    await backend.send(new Greet("Bob"));
+
+    await backend.stop();
+
+    expect([noted, remembered]).toEqual([["Bob#e1"], ["Bob noted"]]);
+  });
+
   test("ends the rooms, then cancels the timers, before it waits for anything: a stream has no end, and would hold the requests that the server waits for", async () => {
     const log: string[] = [];
     const backend = createBackend(withTimers([RememberTickController]), { schedule: () => () => { log.push("timer cancelled"); } });
@@ -898,6 +947,26 @@ describe("a backend that stops", () => {
     await stopping;
 
     expect(log).toEqual(["reported: The backend stopped before these ended: a turn of RememberTickController, a reaction with Remember", "box released"]);
+  });
+
+  test("with a grace whose work ends, leaves no listener on its signal", async () => {
+    const grace = new AbortController();
+
+    await createBackend(modules()).stop(Promise.resolve(), grace.signal);
+
+    expect(getEventListeners(grace.signal, "abort")).toEqual([]);
+  });
+
+  test("with a grace, fails with the error of the requests that the server serves, when they fail", async () => {
+    await expect(createBackend(modules()).stop(Promise.reject(new Error("the server failed")), new AbortController().signal)).rejects.toThrow("the server failed");
+  });
+
+  test("with a grace, leaves no listener on its signal when it fails", async () => {
+    const grace = new AbortController();
+
+    await createBackend(modules()).stop(Promise.reject(new Error("the server failed")), grace.signal).catch(() => undefined);
+
+    expect(getEventListeners(grace.signal, "abort")).toEqual([]);
   });
 
   test("once the grace ended, a request that still runs is the server's: the backend reports nothing, and releases", async () => {

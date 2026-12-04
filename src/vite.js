@@ -6,6 +6,7 @@ import { normalizePath, parseSync } from "vite";
 import { declareDependencies } from "./di/declareDependencies.js";
 import { fileVariables } from "./server/ports.js";
 
+export { STYLE_FOLDER } from "../quality/architecture/adapters/scss.mjs";
 export { adapter } from "./adapter.js";
 export { testProjects } from "./testKinds.js";
 
@@ -238,6 +239,7 @@ function contexts(source) {
 /** The file of the types of the routes, which @marko/run writes in the folder .marko-run of the project. */
 const ROUTE_TYPES = /[\\/]\.marko-run[\\/]routes\.d\.ts$/;
 let routeTypesWrittenWhole = false;
+let drafts = 0;
 
 /**
  * Makes @marko/run write the types of the routes (.marko-run/routes.d.ts) whole. It writes the file in place each time it reads the
@@ -254,7 +256,7 @@ export function wholeRouteTypes() {
     /** @type {typeof files.writeFile} */
     const writeWhole = async (file, data, options) => {
       if (typeof file !== "string" || !ROUTE_TYPES.test(file)) return writeFile(file, data, options);
-      const draft = `${file}.${process.pid}.tmp`;
+      const draft = `${file}.${process.pid}.${++drafts}.tmp`;
       await writeFile(draft, data, options);
       await rename(draft, file);
     };

@@ -65,8 +65,8 @@ describe("globalWith", () => {
 });
 
 describe("mountView", () => {
-  test("places the view in the page with the presentation of the context of the test, its input and the address of the page", async () => {
-    testAt(IN_GREETINGS);
+  /** A view that writes "Greetings" in its container, and records its input, its update and its end. */
+  const recordingView = () => {
     const mounted: { input?: Record<string, unknown>; updated?: unknown; destroyed: boolean } = { destroyed: false };
     const view = {
       mount: (input: Record<string, unknown>, container: Element) => {
@@ -75,17 +75,48 @@ describe("mountView", () => {
         return { update: (next: unknown) => { mounted.updated = next; }, destroy: () => { mounted.destroyed = true; } };
       }
     };
+    return { view, mounted };
+  };
+  const placedAtGreetings = (view: ReturnType<typeof recordingView>["view"]) => mountView(view, { input: { title: "Hi" }, url: "http://localhost/greetings" });
 
-    const placed = await mountView(view, { input: { title: "Hi" }, url: "http://localhost/greetings" });
-    placed.events.publish(new GreetingsRequested());
+  test("places the view in the page with the presentation of the context of the test, its input and the address of the page", async () => {
+    testAt(IN_GREETINGS);
+    const { view, mounted } = recordingView();
+
+    const placed = await placedAtGreetings(view);
 
     expect(placed.container.textContent).toBe("Greetings");
     expect(mounted.input).toEqual({ title: "Hi", $global: placed.$global });
     expect([String(placed.$global.url), frontendOf(placed.$global, "greetings").events]).toEqual(["http://localhost/greetings", placed.events]);
+  });
+
+  test("the store of the context of the test sends the DTOs of the events that the view publishes", async () => {
+    testAt(IN_GREETINGS);
+    const placed = await placedAtGreetings(recordingView().view);
+
+    placed.events.publish(new GreetingsRequested());
+
     expect(placed.sent).toStrictEqual([new ListGreetingsQuery()]);
+  });
+
+  test("updates the view with its new input", async () => {
+    testAt(IN_GREETINGS);
+    const { view, mounted } = recordingView();
+    const placed = await placedAtGreetings(view);
+
     await placed.update({ title: "Bye" });
+
+    expect(mounted.updated).toEqual({ title: "Bye" });
+  });
+
+  test("destroys the view, and takes its container out of the page", async () => {
+    testAt(IN_GREETINGS);
+    const { view, mounted } = recordingView();
+    const placed = await placedAtGreetings(view);
+
     await placed.destroy();
-    expect([mounted.updated, mounted.destroyed, placed.container.isConnected]).toEqual([{ title: "Bye" }, true, false]);
+
+    expect([mounted.destroyed, placed.container.isConnected]).toEqual([true, false]);
   });
 
   test("a view without an input gets its $global, at the address of the home page", async () => {

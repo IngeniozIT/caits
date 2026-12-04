@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { RESTART, supervise } from "./dev.mjs";
+import { RESTART, run, supervise } from "./dev.mjs";
 
 /**
  * A server that does, at each of its starts, what its plan says, and writes what it does in its log:
@@ -65,6 +65,23 @@ function newProject() {
 }
 
 
+describe("caits dev", () => {
+  test("in a project without the configuration of Vite, gives a promise that refuses, and says how to get the file", async () => {
+    const start = process.cwd();
+    const folder = mkdtempSync(join(tmpdir(), "caits-dev-"));
+    process.chdir(folder);
+    try {
+      const running = run([]);
+
+      expect(running).toBeInstanceOf(Promise);
+      await expect(running).rejects.toThrow("quality/vite.config.ts is missing: it gives the configuration of Vite. Run `npx caits init .` to write it.");
+    } finally {
+      process.chdir(start);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("caits dev, the process of the server", () => {
   test("starts the server in a process of its own, and a new one each time that it ends with RESTART: never two at once", async () => {
     const project = newProject();
@@ -77,17 +94,15 @@ describe("caits dev, the process of the server", () => {
     expect([project.lines(), project.reports]).toEqual([["start restart", "start restart", "start run", "stopped"], []]);
   });
 
-  test("SIGINT (Ctrl+C) or SIGTERM passes on to the server: the command ends once it ended, with its exit code", async () => {
-    for (const signal of ["SIGINT", "SIGTERM"]) {
-      const project = newProject();
-      project.start("run");
-      await expect.poll(project.lines, SLOW).toEqual(["start run"]);
+  test.for(/** @type {NodeJS.Signals[]} */ (["SIGINT", "SIGTERM"]))("%s passes on to the server: the command ends once it ended, with its exit code", async signal => {
+    const project = newProject();
+    project.start("run");
+    await expect.poll(project.lines, SLOW).toEqual(["start run"]);
 
-      project.signals.emit(signal, signal);
+    project.signals.emit(signal, signal);
 
-      await expect.poll(() => project.exits, SLOW).toEqual([0]);
-      expect(project.lines()).toEqual(["start run", "stopped"]);
-    }
+    await expect.poll(() => project.exits, SLOW).toEqual([0]);
+    expect(project.lines()).toEqual(["start run", "stopped"]);
   });
 
   test("a server that the signal ends at once gives the code of the signal: 128 and its number", async () => {

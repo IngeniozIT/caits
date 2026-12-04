@@ -5,8 +5,9 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "vite";
+import { VITE_CONFIG } from "./dev.mjs";
 
-export const VITE_CONFIG = "quality/vite.config.ts";
+export { VITE_CONFIG };
 
 /**
  * @marko/run writes the entry files of the routes in the build folder: each run has one of its own, as `caits dev` has, which it removes

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { OUT_DIR, writeRouteTypes } from "./route-types.mjs";
+import { VITE_CONFIG as DEV_VITE_CONFIG } from "./dev.mjs";
+import { OUT_DIR, VITE_CONFIG, writeRouteTypes } from "./route-types.mjs";
 
 /** @type {string[]} */
 const folders = [];
@@ -29,7 +30,11 @@ function newProject() {
 }
 
 describe("the types of the routes", () => {
-  test("are written in .marko-run/routes.d.ts, with the routes of the project; the build folders stay empty", async () => {
+  test("are written with the configuration of Vite that caits dev reads", () => {
+    expect(VITE_CONFIG).toBe(DEV_VITE_CONFIG);
+  });
+
+  test("are written in .marko-run/routes.d.ts, with the routes of the project", async () => {
     const root = newProject();
 
     await writeRouteTypes(root);
@@ -37,6 +42,13 @@ describe("the types of the routes", () => {
     const types = readFileSync(join(root, ".marko-run/routes.d.ts"), "utf8");
     expect(types).toContain('"/api/notes"');
     expect(types).toContain('"/notes"');
+  }, 30_000);
+
+  test("leave the build folders empty", async () => {
+    const root = newProject();
+
+    await writeRouteTypes(root);
+
     expect(existsSync(join(root, "dist"))).toBe(false);
     expect(existsSync(join(root, OUT_DIR, String(process.pid)))).toBe(false);
   }, 30_000);

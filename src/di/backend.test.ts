@@ -50,12 +50,17 @@ describe("the backend that serves the routes", () => {
     requestsEnd();
     await stopping;
     expect(backend()).not.toBe(first);
+  });
 
-    // A backend that starts while another one stops is the one that serves once the stop ends.
-    const stoppingThird = stopBackend();
-    const fourth = startBackend();
-    await stoppingThird;
-    expect(backend()).toBe(fourth);
+  test("a backend that starts while another one stops is the one that serves once the stop ends", async () => {
+    const { backend, stopBackend, startBackend } = await fresh();
+    startBackend();
+    const stopping = stopBackend();
+    const next = startBackend();
+
+    await stopping;
+
+    expect(backend()).toBe(next);
     await stopBackend();
   });
 

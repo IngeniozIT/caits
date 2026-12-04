@@ -64,11 +64,11 @@ export const KERNEL = { name: "@ingenioz-it/caits" };
 export const kernelPathOf = specifier => specifier.startsWith(`${KERNEL.name}/`) ? specifier.slice(KERNEL.name.length + 1) : null;
 
 /**
- * Where a file lives: the routes of one side, the context map, a layer of a context (its di.ts is a
- * layer too), or elsewhere. The folders of a context say its layers: a use case, in command/ or query/, is of the application, but its
- * controllers ({usecase}.{name}.controller.ts) and their tests ({usecase}.{name}.presentation.test.ts), which are of the presentation;
- * the events of the frontend, in event/, are of the domain: they are the facts of the context, which its ports may give. The path may be the target of an import, with the extension of a file of
- * code or without one: an import of add-note.http.controller is of the presentation too.
+ * Where a file lives: the routes of one side, the context map, a layer of a context (its di.ts is a layer too), or elsewhere. The folders
+ * of a context say its layers: a use case, in command/ or query/, is of the application, but its controllers
+ * ({usecase}.{name}.controller.ts) and their tests ({usecase}.{name}.presentation.test.ts), which are of the presentation; the events of
+ * the frontend, in event/, are of the domain: they are the facts of the context, which its ports may give. The path may be the target of an
+ * import, with the extension of a file of code or without one: an import of add-note.http.controller is of the presentation too.
  * @param {string} path
  * @returns {Location}
  */

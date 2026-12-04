@@ -129,6 +129,32 @@ describe("caits check", () => {
     expect(report).toContain("── fails-leaving ──\nthe output of a check that leaves a process");
   }, 30_000);
 
+  test("gives each check a build folder of its own, named after its script: test:unit and test-unit have two", async () => {
+    const root = newProject();
+
+    await checkOf(root, ["test:unit", "test:e2e", "test-unit"]);
+
+    expect(readFileSync(join(root, "unit.out"), "utf8")).toBe(join("node_modules/.caits/check", "test%3Aunit"));
+    expect(readFileSync(join(root, "e2e.out"), "utf8")).toBe(join("node_modules/.caits/check", "test%3Ae2e"));
+    expect(readFileSync(join(root, "unit-dash.out"), "utf8")).toBe(join("node_modules/.caits/check", "test-unit"));
+  }, 30_000);
+
+  /** @type {[NodeJS.Signals, number][]} */
+  const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
+  test.for(signals)("when %s stops it, stops the checks, and exits with %i", { timeout: 30_000 }, async ([signal, code]) => {
+    const root = newProject();
+    const command = `import { check } from ${JSON.stringify(new URL("./check.mjs", import.meta.url).href)};\nawait check(${JSON.stringify(root)}, ["waits"], () => {});`;
+    const caits = spawn(process.execPath, ["--input-type=module", "-e", command], { stdio: "ignore" });
+    const exited = new Promise(resolve => caits.on("exit", resolve));
+    await expect.poll(() => existsSync(join(root, "waits.pid")), { timeout: 10_000 }).toBe(true);
+    const check = Number(readFileSync(join(root, "waits.pid"), "utf8"));
+
+    caits.kill(signal);
+
+    expect(await exited).toBe(code);
+    await expect.poll(() => { try { process.kill(check, 0); return "runs"; } catch { return "stopped"; } }).toBe("stopped");
+  });
+
   describe("in steps, apart with --then", () => {
     test("runs a step once all the checks of the step before passed, and tells each step", async () => {
       const { status, report } = await checkOf(newProject(), ["marks", "passes", "--then", "needs-mark"]);
@@ -152,6 +178,12 @@ describe("caits check", () => {
       expect(report).toMatch(/^1 of 4 checks failed: fails\. 3 did not run, as a check of a step before failed: marks, passes, needs-mark\.$/m);
     }, 30_000);
 
+    test("in a terminal, colors the step dim, and each check that did not run", async () => {
+      const { report } = await checkOf(newProject(), ["fails", "--then", "marks"], marks);
+
+      expect(report).toMatch(/^<dim>-<\/> marks {2}<dim>not run<\/>$/m);
+    }, 30_000);
+
     test.for([
       ["before the first step", ["--then", "passes"]],
       ["after the last step", ["passes", "--then"]],
@@ -171,75 +203,6 @@ describe("caits check", () => {
       expect(status).toBe(1);
       expect(report).toBe("Give each check once: passes is given twice.");
     });
-
-    test("in a terminal, colors the step dim, and each check that did not run", async () => {
-      const { report } = await checkOf(newProject(), ["fails", "--then", "marks"], marks);
-
-      expect(report).toMatch(/^<dim>-<\/> marks {2}<dim>not run<\/>$/m);
-    }, 30_000);
-  });
-
-  test("names the scripts that package.json does not have, and runs no check", async () => {
-    const root = newProject();
-
-    const { status, report } = await checkOf(root, ["test:unit", "missing", "other"]);
-
-    expect(status).toBe(1);
-    expect(report).toBe("package.json has no script missing, other.");
-    expect(existsSync(join(root, "unit.out"))).toBe(false);
-  });
-
-  test("gives each check a build folder of its own, named after its script: test:unit and test-unit have two", async () => {
-    const root = newProject();
-
-    await checkOf(root, ["test:unit", "test:e2e", "test-unit"]);
-
-    expect(readFileSync(join(root, "unit.out"), "utf8")).toBe(join("node_modules/.caits/check", "test%3Aunit"));
-    expect(readFileSync(join(root, "e2e.out"), "utf8")).toBe(join("node_modules/.caits/check", "test%3Ae2e"));
-    expect(readFileSync(join(root, "unit-dash.out"), "utf8")).toBe(join("node_modules/.caits/check", "test-unit"));
-  }, 30_000);
-
-  test("refuses a script given twice, and runs no check: two runs of a check at once would share its build folder", async () => {
-    const root = newProject();
-
-    const { status, report } = await checkOf(root, ["test:unit", "passes", "test:unit", "passes"]);
-
-    expect(status).toBe(1);
-    expect(report).toBe("Give each check once: test:unit and passes are given twice.");
-    expect(existsSync(join(root, "unit.out"))).toBe(false);
-  });
-
-  test("in a folder without a package.json, says so, and runs no check", async () => {
-    const root = mkdtempSync(join(tmpdir(), "caits-check-"));
-    folders.push(root);
-
-    const { status, report } = await checkOf(root, ["lint"]);
-
-    expect(status).toBe(1);
-    expect(report).toBe("This folder has no package.json, so it has no npm scripts to check: run caits check in the folder of the project.");
-  });
-
-  /** @type {[NodeJS.Signals, number][]} */
-  const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
-  test.for(signals)("when %s stops it, stops the checks, and exits with %i", { timeout: 30_000 }, async ([signal, code]) => {
-    const root = newProject();
-    const command = `import { check } from ${JSON.stringify(new URL("./check.mjs", import.meta.url).href)};\nawait check(${JSON.stringify(root)}, ["waits"], () => {});`;
-    const caits = spawn(process.execPath, ["--input-type=module", "-e", command], { stdio: "ignore" });
-    const exited = new Promise(resolve => caits.on("exit", resolve));
-    await expect.poll(() => existsSync(join(root, "waits.pid")), { timeout: 10_000 }).toBe(true);
-    const check = Number(readFileSync(join(root, "waits.pid"), "utf8"));
-
-    caits.kill(signal);
-
-    expect(await exited).toBe(code);
-    await expect.poll(() => { try { process.kill(check, 0); return "runs"; } catch { return "stopped"; } }).toBe("stopped");
-  });
-
-  test("without a script, tells how to give them", async () => {
-    const { status, report } = await checkOf(newProject(), []);
-
-    expect(status).toBe(1);
-    expect(report).toBe("Give the npm scripts of the checks: caits check typecheck lint test");
   });
 
   describe("in a terminal", () => {
@@ -259,14 +222,6 @@ describe("caits check", () => {
       expect(report).toMatch(/\n<green bold>All 2 checks passed in \d+s\.<\/>$/);
     }, 30_000);
 
-    /** @type {[string[], string][]} */
-    const errors = [[[], "Give the npm scripts of the checks: caits check typecheck lint test"], [["missing"], "package.json has no script missing."]];
-    test.for(errors)("colors in red the error %j", async ([scripts, error]) => {
-      const { report } = await checkOf(newProject(), scripts, marks);
-
-      expect(report).toBe(`<red>${error}</>`);
-    });
-
     test("runs the checks with FORCE_COLOR, so that the output of a check that fails keeps the colors of its tool", async () => {
       const root = newProject();
 
@@ -274,6 +229,14 @@ describe("caits check", () => {
 
       expect(readFileSync(join(root, "colors.out"), "utf8")).toBe("1|");
     }, 30_000);
+
+    /** @type {[string[], string][]} */
+    const errors = [[[], "Give the npm scripts of the checks: caits check typecheck lint test"], [["missing"], "package.json has no script missing."]];
+    test.for(errors)("colors in red the error %j", async ([scripts, error]) => {
+      const { report } = await checkOf(newProject(), scripts, marks);
+
+      expect(report).toBe(`<red>${error}</>`);
+    });
   });
 
   test("in a pipe, runs the checks with NO_COLOR: an AI agent reads no code of color", async () => {
@@ -283,4 +246,41 @@ describe("caits check", () => {
 
     expect(readFileSync(join(root, "colors.out"), "utf8")).toBe("|1");
   }, 30_000);
+
+  test("names the scripts that package.json does not have, and runs no check", async () => {
+    const root = newProject();
+
+    const { status, report } = await checkOf(root, ["test:unit", "missing", "other"]);
+
+    expect(status).toBe(1);
+    expect(report).toBe("package.json has no script missing, other.");
+    expect(existsSync(join(root, "unit.out"))).toBe(false);
+  });
+
+  test("refuses a script given twice, and runs no check: two runs of a check at once would share its build folder", async () => {
+    const root = newProject();
+
+    const { status, report } = await checkOf(root, ["test:unit", "passes", "test:unit", "passes"]);
+
+    expect(status).toBe(1);
+    expect(report).toBe("Give each check once: test:unit and passes are given twice.");
+    expect(existsSync(join(root, "unit.out"))).toBe(false);
+  });
+
+  test("without a script, tells how to give them", async () => {
+    const { status, report } = await checkOf(newProject(), []);
+
+    expect(status).toBe(1);
+    expect(report).toBe("Give the npm scripts of the checks: caits check typecheck lint test");
+  });
+
+  test("in a folder without a package.json, says so, and runs no check", async () => {
+    const root = mkdtempSync(join(tmpdir(), "caits-check-"));
+    folders.push(root);
+
+    const { status, report } = await checkOf(root, ["lint"]);
+
+    expect(status).toBe(1);
+    expect(report).toBe("This folder has no package.json, so it has no npm scripts to check: run caits check in the folder of the project.");
+  });
 });

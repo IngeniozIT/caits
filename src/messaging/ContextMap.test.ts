@@ -13,19 +13,39 @@ class Store { constructor(readonly times: number, readonly eventId: string) {} }
 const envelope = { eventId: "e1" };
 
 describe("a context map", () => {
-  test("a line hears, shares or reacts, one only: the kernel reads the first on the shared bus, the others on the events of the context", () => {
-    const map = new ContextMap([when(Rang, event => [new Count(), new Listen(event.times, "")]), share(Asked, () => [new Heard(1)]), react(Answered, () => [new Count()])]);
-    expect(map.eventsFor(new Rang(1))).toEqual([]);
-    expect(map.inputsFor(new Asked(), envelope)).toEqual([]);
-    expect([map.inputsFor(new Answered(1), envelope), map.eventsFor(new Answered(1)), map.reactionsFor(new Rang(1), envelope), map.reactionsFor(new Asked(), envelope)]).toEqual([[], [], [], []]);
+  const lines = () => new ContextMap([when(Rang, event => [new Count(), new Listen(event.times, "")]), share(Asked, () => [new Heard(1)]), react(Answered, () => [new Count()])]);
+
+  test("when makes a line that hears", () => {
     expect(when(Rang, () => [])).toMatchObject({ kind: "hears", event: Rang });
+  });
+
+  test("share makes a line that shares", () => {
     expect(share(Asked, () => [])).toMatchObject({ kind: "shares", event: Asked });
+  });
+
+  test("react makes a line that reacts", () => {
     expect(react(Answered, () => [])).toMatchObject({ kind: "reacts", event: Answered });
+  });
+
+  test("only the lines that hear give the inputs of an event of shared", () => {
+    expect([lines().inputsFor(new Asked(), envelope), lines().inputsFor(new Answered(1), envelope)]).toEqual([[], []]);
+  });
+
+  test("only the lines that share give events of shared", () => {
+    expect([lines().eventsFor(new Rang(1)), lines().eventsFor(new Answered(1))]).toEqual([[], []]);
+  });
+
+  test("only the lines that react give reactions", () => {
+    expect([lines().reactionsFor(new Rang(1), envelope), lines().reactionsFor(new Asked(), envelope)]).toEqual([[], []]);
   });
 
   test("an event of the context that lines react to gives the input DTOs of each, in their order, with what the envelope says", () => {
     const map = new ContextMap([react(Answered, ({ times }, { eventId }) => [new Store(times, eventId)]), react(Asked, () => [new Count()]), react(Answered, () => [new Count()])]);
     expect(map.reactionsFor(new Answered(2), envelope)).toStrictEqual([new Store(2, "e1"), new Count()]);
+  });
+
+  test("a context map reacts to the events that one of its lines reacts to", () => {
+    const map = new ContextMap([react(Answered, () => []), react(Asked, () => [])]);
     expect([map.reactsTo(new Answered(2)), map.reactsTo(new Asked()), map.reactsTo(new Rang(1))]).toEqual([true, true, false]);
   });
 
@@ -36,6 +56,10 @@ describe("a context map", () => {
   test("an event of shared that lines hear gives the input DTOs of each, in their order, with what the envelope says", () => {
     const map = new ContextMap([when(Rang, ({ times }, { eventId }) => [new Listen(times, eventId)]), when(Asked, () => [new Count()]), when(Rang, () => [new Count()])]);
     expect(map.inputsFor(new Rang(2), envelope)).toStrictEqual([new Listen(2, "e1"), new Count()]);
+  });
+
+  test("a context map hears the events of shared that one of its lines hears", () => {
+    const map = new ContextMap([when(Rang, () => []), when(Asked, () => [])]);
     expect([map.hears(new Rang(2)), map.hears(new Asked()), map.hears(new Answered(1))]).toEqual([true, true, false]);
   });
 
@@ -43,11 +67,16 @@ describe("a context map", () => {
     expect(new ContextMap([share(Rang, () => [new Heard(1)]), react(Rang, () => [new Count()])]).hears(new Rang(1))).toBe(false);
   });
 
-  test("a line reads an event of a class that extends its own", () => {
+  test("a line translates an event of a class that extends its own", () => {
     class RangLoud extends Rang {}
     const map = new ContextMap([when(Rang, ({ times }) => [new Listen(times, "")]), share(Rang, ({ times }) => [new Heard(times)]), react(Rang, ({ times }) => [new Store(times, "")])]);
     const loud = new RangLoud(3);
     expect([map.inputsFor(loud, envelope), map.eventsFor(loud), map.reactionsFor(loud, envelope)]).toStrictEqual([[new Listen(3, "")], [new Heard(3)], [new Store(3, "")]]);
-    expect([map.hears(loud), map.reactsTo(loud)]).toEqual([true, true]);
+  });
+
+  test("a line hears, or reacts to, an event of a class that extends its own", () => {
+    class RangLoud extends Rang {}
+    const map = new ContextMap([when(Rang, () => []), react(Rang, () => [])]);
+    expect([map.hears(new RangLoud(3)), map.reactsTo(new RangLoud(3))]).toEqual([true, true]);
   });
 });

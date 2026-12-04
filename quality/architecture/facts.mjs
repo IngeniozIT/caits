@@ -56,8 +56,8 @@
  * }} Call
  */
 /**
- * A test: a call of `test` that takes a function, as `test("adds a note", () => …)` and `test.for(cases)("adds %s", () => …)`; its title
- * when it is a string, else null; the name that each call of its function calls, null for a call of no name; and its line.
+ * A test: a call of `test` or `it` that takes a function, as `test("adds a note", () => …)` and `test.for(cases)("adds %s", () => …)`; its
+ * title when it is a string, else null; the name that each call of its function calls, null for a call of no name; and its line.
  * @typedef {{ title: string | null; calls: (string | null)[]; line: number }} Test
  */
 /**
@@ -115,15 +115,26 @@ const stringOf = node => {
 };
 /** @type {(node: Node) => string | null} */
 const nameOf = node => node?.type === "Identifier" ? node.name : node?.type === "MemberExpression" && !node.computed ? node.property.name : null;
-/** The name that a callee starts from: `test` for `test.skip`, `test.skipIf(x)` and `test.describe.only`. @type {(node: Node) => string | null} */
+/**
+ * The name that a callee starts from: `test` for `test.skip`, `test.skipIf(x)`, `test.describe.only`, and the table of a tagged template,
+ * ``test.each`a | b` ``.
+ * @type {(node: Node) => string | null}
+ */
 const rootOf = node => {
-  while (node?.type === "MemberExpression" || node?.type === "CallExpression") node = node.type === "MemberExpression" ? node.object : node.callee;
+  while (node?.type === "MemberExpression" || node?.type === "CallExpression" || node?.type === "TaggedTemplateExpression") {
+    node = node.type === "MemberExpression" ? node.object : node.type === "TaggedTemplateExpression" ? node.tag : node.callee;
+  }
   return node?.type === "Identifier" ? node.name : null;
 };
-/** The properties that a callee reads after the name that it starts from, up to the call: only and each for `test.only.each`. @type {(node: Node) => string[]} */
+/**
+ * The properties that a callee reads after the name that it starts from, up to the call: only and each for `test.only.each`, and for the
+ * table of a tagged template, ``test.only.each`a | b` ``.
+ * @type {(node: Node) => string[]}
+ */
 const propertiesOf = node => {
   /** @type {string[]} */
   const names = [];
+  if (node?.type === "TaggedTemplateExpression") node = node.tag;
   while (node?.type === "MemberExpression" && !node.computed) {
     names.unshift(node.property.name);
     node = node.object;
@@ -257,6 +268,7 @@ export function stylesOf(node) {
  *   and Note);
  * - calls: each call, with the properties that it reads after the name that it starts from, the value of its arguments that are strings
  *   (null for the others), and what it takes first: its name when it is a name, and its text;
+ * - tests: each test (see Test), with its title, the name that each call of its function calls, and its line;
  * - objectTypes: the value of each `type: "…"` of an object literal;
  * - strings: every string of the code (comments and import paths aside: those of the imports, of `import(…)`, of the types that import, and
  *   the patterns of `import.meta.glob(…)`);
@@ -371,7 +383,7 @@ export function factsOf(program, text, comments = []) {
         subject: first?.type === "Identifier" ? first.name : null, first: first ? text.slice(first.start, first.end) : null, line: lineOf(node)
       });
       for (const { body, test } of tests) if (body.start <= node.start && node.end <= body.end) test.calls.push(name);
-      const body = root === "test" ? node.arguments.find(isFunction) : undefined;
+      const body = root === "test" || root === "it" ? node.arguments.find(isFunction) : undefined;
       if (body) {
         /** @type {Test} */
         const test = { title: stringOf(first), calls: [], line: lineOf(node) };

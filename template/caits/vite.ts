@@ -1,14 +1,14 @@
 import { fileURLToPath } from "node:url";
 import marko from "@marko/run/vite";
 import { defineConfig } from "vitest/config";
-import { adapter, kernel, testProjects, testVariables, wholeRouteTypes } from "@ingenioz-it/caits/vite";
+import { adapter, kernel, STYLE_FOLDER, testProjects, testVariables, wholeRouteTypes } from "@ingenioz-it/caits/vite";
 
 /**
  * The folder of the stylesheets of the app. Sass looks in it after the folder of a stylesheet: each stylesheet of the routes loads the
  * partials of style/ by their name (`@use "values"`), from any folder. The architecture check reads the same load path: a context
  * does not load the stylesheets of the routes.
  */
-const STYLE_FOLDER = fileURLToPath(new URL("../../src/routes/_frontend/style", import.meta.url));
+const STYLE_LOAD_PATH = fileURLToPath(new URL(`../../${STYLE_FOLDER}`, import.meta.url));
 
 /**
  * The build folder. `caits check` runs the checks at once: it gives each one a build folder of its own (CAITS_OUT_DIR), else they empty
@@ -25,7 +25,7 @@ export default defineConfig({
   // The build keeps the names of the classes: the errors of CAITS name them, and the build would else number a class that has the name
   // of another, as a DTO of the backend and one of the frontend (`No handler takes AddMessageCommand$1`).
   build: { outDir: OUT_DIR, rolldownOptions: { output: { keepNames: true } } },
-  css: { preprocessorOptions: { scss: { loadPaths: [STYLE_FOLDER] } } },
+  css: { preprocessorOptions: { scss: { loadPaths: [STYLE_LOAD_PATH] } } },
   test: {
     // One project of Vitest per kind of test, which the name of each test says, as back:domain or front:presentation: each npm script
     // test:<kind> runs one (`npm run test:back:infra`), and test:back and test:front those of a side.

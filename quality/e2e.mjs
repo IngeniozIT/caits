@@ -21,7 +21,8 @@ function stopGroup(child) {
 }
 
 /**
- * Runs a command in a group of processes of its own, as the terminal would, and gives its exit code. `started` gets the process.
+ * Runs a command in a group of processes of its own, as the terminal would, and gives its exit code, or the error of a command that
+ * does not start. `started` gets the process.
  * @param {string} command
  * @param {string[]} args
  * @param {(child: import("node:child_process").ChildProcess) => void} started
@@ -31,8 +32,8 @@ function runGroup(command, args, started) {
   // It reads nothing from the terminal: Ctrl+C reaches this command, which stops the group.
   const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], detached: true });
   started(child);
-  return new Promise(resolve => {
-    child.on("error", () => resolve(1));
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
     child.on("close", code => resolve(code ?? 1));
   });
 }

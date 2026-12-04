@@ -193,16 +193,24 @@ describe("the presentation test of a socket controller", () => {
     expect(app.reportedErrors).toEqual([new Error("boom")]);
   });
 
-  test("a socket whose controller reports the errors that the test expects passes: a failure that it did not expect, or one that does not come, fails", async () => {
-    const failing = () => presentationScenario(application())
-      .givenTheSocket("/ask")
-      .expectItToSend(new Ask("hello"))
-      .givenTheApplicationReplies("hi")
-      .givenTheClientSends({ question: "broken" })
-      .expectItToSend(new Ask("broken"))
-      .givenTheApplicationFails(new Error("boom"));
+  /** The client asks a question whose handler fails with "boom": the controller reports the error. */
+  const failing = () => presentationScenario(application())
+    .givenTheSocket("/ask")
+    .expectItToSend(new Ask("hello"))
+    .givenTheApplicationReplies("hi")
+    .givenTheClientSends({ question: "broken" })
+    .expectItToSend(new Ask("broken"))
+    .givenTheApplicationFails(new Error("boom"));
+
+  test("a socket whose controller reports the errors that the test expects passes", async () => {
     await failing().expectItToReport(new Error("boom")).expectTheSocketToReceive(answer("hi"), internal);
+  });
+
+  test("a socket whose controller reports an error that the test does not expect fails", async () => {
     await expect(failing().expectItToReport(new Error("other")).expectTheSocketToReceive(answer("hi"), internal)).rejects.toThrow("the errors that the controller reported");
+  });
+
+  test("a socket whose controller does not report the error that the test expects fails", async () => {
     const quiet = presentationScenario(application()).givenTheSocket("/ask").expectItToSend(new Ask("hello")).givenTheApplicationReplies("hi");
     await expect(quiet.expectItToReport(new Error("boom")).expectTheSocketToReceive(answer("hi"))).rejects.toThrow("the errors that the controller reported");
   });
@@ -464,11 +472,18 @@ describe("the presentation test of an event controller", () => {
     expect(() => { presentationScenario(application()).givenTheEvent(new Said("hello")).expectTheRoomToReceive("neighbours", said("hello")); }).toThrow("expected");
   });
 
-  test("an event controller that reports an error fails the test, unless the test expects the error; an error that does not come fails it too", () => {
-    const unspeakable = () => presentationScenario(application()).givenTheEvent(new Said("unspeakable"));
+  const unspeakable = () => presentationScenario(application()).givenTheEvent(new Said("unspeakable"));
+
+  test("an event controller that reports the error that the test expects passes the test", () => {
     unspeakable().expectItToReport(new Error("cannot say")).expectTheRoomToReceive("words");
+  });
+
+  test("an error of an event controller that the test does not expect fails the test", () => {
     expect(() => { unspeakable().expectTheRoomToReceive("words"); }).toThrow("the errors that the event controllers reported");
     expect(() => { unspeakable().expectItToReport(new Error("other")).expectTheRoomToReceive("words"); }).toThrow("the errors that the event controllers reported");
+  });
+
+  test("an error that the test expects but that no event controller reports fails the test", () => {
     const spoken = presentationScenario(application()).givenTheEvent(new Said("hello")).expectItToReport(new Error("cannot say"));
     expect(() => { spoken.expectTheRoomToReceive("words", said("hello")); }).toThrow("the errors that the event controllers reported");
   });

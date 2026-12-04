@@ -149,7 +149,6 @@ export abstract class SocketController<Dto extends object, Output> {
       end();
       return new Response(null, { status: 499 });
     }
-    // A message gets the answer of its handler, or its error: the socket stays open, unless the controller cannot write the error.
     const receive = async (text: string) => {
       let answer: string | undefined;
       let message: unknown;

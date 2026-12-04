@@ -91,15 +91,21 @@ describe("the command caits", () => {
     expect(stdout).toContain("\nNext:\n  cd 'My App'\n  npm install\n");
   });
 
-  test("init: the next steps give the port of the app, which the file of variables of dev, .infra/dev.env, or the environment gives", () => {
+  /** A project whose file of variables of dev, .infra/dev.env, gives the port 3177. */
+  function projectOnPort3177() {
     const folder = newFolder();
     writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true }\n`);
     mkdirSync(join(folder, ".infra"));
     writeFileSync(join(folder, ".infra/dev.env"), "PORT=3177\n");
+    return folder;
+  }
 
-    expect(run(false, folder, ["init", ".", "--no-install"], { PORT: "" }).stdout).toContain("  npm run dev      starts the app on http://localhost:3177\n");
-    expect(run(false, folder, ["init", ".", "--no-install"], { PORT: "0" }).stdout).toContain("  npm run dev      starts the app on a free port, which it gives\n");
-    expect(run(false, newFolder(), ["init", "app", "--no-install"], { PORT: "" }).stdout).toContain("  npm run dev      starts the app on http://localhost:3000\n");
+  test("init: the next steps give the port of the app that the file of variables of dev, .infra/dev.env, gives", () => {
+    expect(run(false, projectOnPort3177(), ["init", ".", "--no-install"], { PORT: "" }).stdout).toContain("  npm run dev      starts the app on http://localhost:3177\n");
+  });
+
+  test("init: with the port 0, the next steps say that the app starts on a free port", () => {
+    expect(run(false, projectOnPort3177(), ["init", ".", "--no-install"], { PORT: "0" }).stdout).toContain("  npm run dev      starts the app on a free port, which it gives\n");
   });
 
   test("init: a package.json that is not JSON is named, and nothing is written", () => {
@@ -203,23 +209,39 @@ describe("the command caits", () => {
       expect(run(false, folder, ["check", "--env"], none).stdout).toContain("--env passed in");
     });
 
-    test("the end-to-end tests build the app first, then run Playwright with the arguments given, and pass without a test; a build that fails runs no test", () => {
+    test("the end-to-end tests build the app first, then run Playwright with the arguments given, and pass without a test", () => {
       const folder = projectWithEnv("");
       writeFileSync(join(folder, "node_modules/.bin/playwright"), '#!/bin/sh\necho "playwright $*"\n');
+
       expect(run(false, folder, ["e2e", "--grep", "messages"], none).stdout).toContain("playwright test --config quality/playwright.config.ts --pass-with-no-tests --grep messages\n");
-      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true, "scripts": { "build": "exit 3" } }\n`);
-      const failed = run(false, folder, ["e2e"], none);
-      expect([failed.status, failed.stdout.includes("playwright")]).toEqual([3, false]);
     });
 
-    test("a port that is not one stops the command that reads it before its tool, and says why; a command that reads no port runs", () => {
-      const folder = projectWithEnv("HMR_PORT=43a1\n");
+    test("a build that fails runs no end-to-end test, and keeps its exit code", () => {
+      const folder = projectWithEnv("");
+      writeFileSync(join(folder, "package.json"), `{ "name": "app", "private": true, "scripts": { "build": "exit 3" } }\n`);
 
-      const { status, stdout, stderr } = run(false, folder, ["dev"], none);
+      const { status, stdout } = run(false, folder, ["e2e"], none);
+
+      expect([status, stdout.includes("playwright")]).toEqual([3, false]);
+    });
+
+    test("end-to-end tests that cannot start their tool stop, and say why", () => {
+      const { status, stderr } = run(false, projectWithEnv(""), ["e2e"], { ...none, PATH: newFolder() });
+
+      expect(status).toBe(1);
+      expect(stderr).toContain("\nspawn npm ENOENT\n");
+    });
+
+    test("a port that is not one stops the command that reads it before its tool, and says why", () => {
+      const { status, stdout, stderr } = run(false, projectWithEnv("HMR_PORT=43a1\n"), ["dev"], none);
+
       expect(status).toBe(1);
       expect(stdout).toBe("");
       expect(stderr).toBe('HMR_PORT is "43a1" in .env: a port is a whole number from 1 to 65535.\n');
-      expect(run(false, folder, ["mutation"], none).stdout).toContain("stryker: port none, hmr 43a1, environment none, data none, run quality/stryker.config.mjs\n");
+    });
+
+    test("a port that is not one does not stop a command that does not read it", () => {
+      expect(run(false, projectWithEnv("HMR_PORT=43a1\n"), ["mutation"], none).stdout).toContain("stryker: port none, hmr 43a1, environment none, data none, run quality/stryker.config.mjs\n");
     });
   });
 
@@ -289,7 +311,7 @@ describe("the command caits", () => {
     });
   });
 
-  test("update: replaces in package.json the scripts of a former CAITS, removes those that CAITS gives no more, and then tells nothing more", () => {
+  test("update: replaces in package.json the scripts of a former CAITS, and removes those that CAITS gives no more", () => {
     const folder = newFolder();
     writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts: {
       "test:unit": "vitest run --config quality/vite.config.ts --exclude '**/infra/**/*.test.ts' --exclude '**/*.integration.test.ts'",
@@ -299,8 +321,13 @@ describe("the command caits", () => {
     const { stdout } = caits(folder, "update");
 
     expect(stdout).toContain(", scripts.check.\n  Removed scripts.test:unit, which CAITS gives no more.\n");
-    const written = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(written.scripts["test:back:infra"]).toBe("vitest run --config quality/vite.config.ts --project back:infra");
+  });
+
+  test("update: tells nothing of package.json when it is up to date", () => {
+    const folder = newFolder();
+    writeFileSync(join(folder, "package.json"), "{}");
+    caits(folder, "update");
+
     expect(caits(folder, "update").stdout).not.toContain("package.json.");
   });
 
@@ -554,6 +581,27 @@ describe("the command caits", () => {
       expect(left).toContain("other");
     });
 
+    test("at its start, leaves the temporary folder of a stopped run that it may not remove, as that of another user, and removes the others, whatever the order in which it finds them", () => {
+      const folder = projectWithStryker(0, reportOf("Killed"));
+      const temporary = newFolder();
+      const stopped = spawnSync(process.execPath, ["-e", ""]).pid;
+      const orphan = (name: string) => join(temporary, `caits-mutation-${stopped}-${name}`);
+      const locked = orphan("locked");
+      // In the order of the names and in the order of creation, from each end, a folder to remove comes after the locked folder.
+      for (const run of [orphan("a"), locked, orphan("z")]) mkdirSync(run);
+      writeFileSync(join(locked, "left"), "");
+      chmodSync(locked, 0o500);
+      vi.stubEnv("TMPDIR", temporary);
+      try {
+        expect(caits(folder, "mutation").status).toBe(0);
+      } finally {
+        vi.unstubAllEnvs();
+        chmodSync(locked, 0o700);
+      }
+
+      expect(readdirSync(temporary)).toEqual([`caits-mutation-${stopped}-locked`]);
+    });
+
     test("without code to mutate, as in a new project, runs no Stryker, which would warn, and passes", () => {
       const folder = projectWithStryker(0, reportOf("Killed"), { config: "export default { mutate: [] };\n" });
 
@@ -569,13 +617,19 @@ describe("the command caits", () => {
       expect(stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 2\n");
     });
 
-    test("gives Stryker the number of processes of MUTATION_CONCURRENCY, in the .env file of the project, before its options: they win over it", () => {
+    /** A project whose .env file gives MUTATION_CONCURRENCY=6. */
+    function projectWithConcurrency6() {
       const folder = projectWithStryker(0, reportOf("Killed"));
       writeFileSync(join(folder, ".env"), "MUTATION_CONCURRENCY=6\n");
+      return folder;
+    }
 
-      expect(caits(folder, "mutation").stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 6\n");
-      expect(run(false, folder, ["mutation"], { MUTATION_CONCURRENCY: "25%" }).stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 25%\n");
-      expect(caits(folder, "mutation", "--concurrency", "2").stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 6 --concurrency 2\n");
+    test("gives Stryker the number of processes of MUTATION_CONCURRENCY, in the .env file of the project, before its options: they win over it", () => {
+      expect(caits(projectWithConcurrency6(), "mutation", "--concurrency", "2").stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 6 --concurrency 2\n");
+    });
+
+    test("a MUTATION_CONCURRENCY of the environment wins over the .env file of the project", () => {
+      expect(run(false, projectWithConcurrency6(), ["mutation"], { MUTATION_CONCURRENCY: "25%" }).stdout).toContain("stryker run quality/stryker.config.mjs --concurrency 25%\n");
     });
 
     test("a MUTATION_CONCURRENCY that is neither a number nor a share of the cores stops the command before Stryker, which names the variable and where it is", () => {
@@ -586,6 +640,13 @@ describe("the command caits", () => {
       expect(status).toBe(1);
       expect(stdout).not.toContain("stryker run");
       expect(stderr).toContain('MUTATION_CONCURRENCY is "all" in the environment: it is a number of processes from 1, or a share of the cores of the processor from 1% to 100%.\n');
+    });
+
+    test("when Stryker cannot start, stops, and says why", () => {
+      const { status, stderr } = run(false, projectWithStryker(0, reportOf("Killed")), ["mutation"], { PATH: newFolder() });
+
+      expect(status).toBe(1);
+      expect(stderr).toContain("\nspawn npx ENOENT\n");
     });
 
     test("when Stryker stops before its report, shows no summary, not even that of the run before, and fails", () => {

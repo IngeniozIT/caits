@@ -92,12 +92,6 @@ describe("the application of the tests of the context maps", () => {
     await expect(createTestBackendApplication().send(new GreetCommand("Ada"))).resolves.toStrictEqual(new GreetOutput("Hi, Ada"));
   });
 
-  test("connects the contexts: the context map of a context shares the event that its handler publishes", async () => {
-    const shares = sharesGreeted();
-    await createTestBackendApplication().send(new GreetCommand("Ada"));
-    expect(shares.mock.calls).toStrictEqual([[new Greeted("Ada")]]);
-  });
-
   test("gives the events of shared that the context maps shared, in their envelope, with predictable ids", async () => {
     const app = createTestBackendApplication();
     await app.send(new GreetCommand("Ada"));

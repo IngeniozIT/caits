@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { EventPublisher } from "../messaging/EventPublisher.js";
 import { share, when } from "../messaging/FrontendContextMap.js";
 import { defineStore, on } from "../state/defineStore.js";
@@ -65,20 +65,11 @@ function storeOf(page: ReturnType<typeof createFrontend>, name: string) {
 }
 
 describe("the frontend of a page", () => {
-  test("starts in an environment: without the variable ENVIRONMENT, it refuses to start, and says where the variable comes from", () => {
-    expect(() => createFrontend(modules, { fetch: quiet, variables: {} }))
-      .toThrow("The frontend starts in an environment, but the variable ENVIRONMENT is not set: the page gives it with the variables of the server, and the tests read .infra/test.env.");
-  });
-
   test("gives the views of a context the event bus of the page and the store of the context, none for a context without a store", () => {
     const page = createFrontend(modules, inTests);
 
     expect(page.frontendOf("echo")).toStrictEqual({ events: page.events, store: storeOf(page, "echo") });
     expect(page.frontendOf("page")).toStrictEqual({ events: page.events, store: undefined });
-  });
-
-  test("refuses a context that it does not have", () => {
-    expect(() => createFrontend(modules, inTests).frontendOf("ghost")).toThrow("No frontend context is named ghost");
   });
 
   test("an event of a view goes through the store, the message bus and the handler, and the answer comes back to the store", () => {
@@ -101,9 +92,10 @@ describe("the frontend of a page", () => {
   });
 
   test("the dependencies of its di.ts reach the API with the fetch it is given", () => {
-    const fetch = vi.fn(quiet);
+    const asked: string[] = [];
+    const fetch: Fetcher = input => { asked.push(input); return quiet(input); };
     createFrontend(modules, { ...inTests, fetch }).events.publish(new Asked("hi"));
-    expect(fetch).toHaveBeenCalledWith("/echo/hi");
+    expect(asked).toEqual(["/echo/hi"]);
   });
 
   test("the handlers publish on the event bus of the page", async () => {
@@ -119,18 +111,11 @@ describe("the frontend of a page", () => {
   test("builds a handler at its first DTO, then keeps it for the page", async () => {
     const page = createFrontend(modules, inTests);
     built.length = 0;
-    expect(built).toHaveLength(0);
 
     await page.bus.send(new Ping("a"));
     await page.bus.send(new Ping("b"));
 
     expect(built).toHaveLength(1);
-  });
-
-  test("a handler that needs a dependency that nothing defines fails at its first DTO, not when the page starts", async () => {
-    const page = createFrontend({ ...modules, definitions: [] }, inTests);
-
-    await expect(page.bus.send(new Ping("hi"))).rejects.toThrow("Nothing defines PingHandler → Echo");
   });
 
   test("each page has a container and an event bus of its own", () => {
@@ -151,11 +136,6 @@ describe("the frontend of a page", () => {
     expect(page.container.get(Echo).say("Ada")).toBe("Hello, Ada");
   });
 
-  test("refuses a key that two di.ts define, and names both files", () => {
-    expect(() => createFrontend({ ...modules, definitions: [["/frontend/echo/di.ts", withEcho], ["/frontend/alerts/di.ts", withEcho]] }, inTests))
-      .toThrow("Echo is defined by /frontend/echo/di.ts and by /frontend/alerts/di.ts");
-  });
-
   test("a di.ts defines the entries of an environment in inEnvironment: those of the environment of the page hold", () => {
     const page = (environment: string) => createFrontend({ ...modules, definitions: [["/frontend/shared/di.ts", container => {
       container.setValue(Greeting, "Hello");
@@ -170,6 +150,26 @@ describe("the frontend of a page", () => {
 
     expect([page.container.env("ENVIRONMENT"), page.container.env("CAITS_PUBLIC_API_URL")]).toEqual(["test", "https://api.test"]);
     expect([page.container.optionalEnv("CAITS_PUBLIC_API_URL"), page.container.optionalEnv("CAITS_PUBLIC_STATS_ID")]).toEqual(["https://api.test", undefined]);
+  });
+
+  test("starts in an environment: without the variable ENVIRONMENT, it refuses to start, and says where the variable comes from", () => {
+    expect(() => createFrontend(modules, { fetch: quiet, variables: {} }))
+      .toThrow("The frontend starts in an environment, but the variable ENVIRONMENT is not set: the page gives it with the variables of the server, and the tests read .infra/test.env.");
+  });
+
+  test("refuses a context that it does not have", () => {
+    expect(() => createFrontend(modules, inTests).frontendOf("ghost")).toThrow("No frontend context is named ghost");
+  });
+
+  test("a handler that needs a dependency that nothing defines fails at its first DTO, not when the page starts", async () => {
+    const page = createFrontend({ ...modules, definitions: [] }, inTests);
+
+    await expect(page.bus.send(new Ping("hi"))).rejects.toThrow("Nothing defines PingHandler → Echo");
+  });
+
+  test("refuses a key that two di.ts define, and names both files", () => {
+    expect(() => createFrontend({ ...modules, definitions: [["/frontend/echo/di.ts", withEcho], ["/frontend/alerts/di.ts", withEcho]] }, inTests))
+      .toThrow("Echo is defined by /frontend/echo/di.ts and by /frontend/alerts/di.ts");
   });
 
   test("a di.ts that reads another variable is refused, even when it is set: it stays in the backend, and the error says how to read it", () => {

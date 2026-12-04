@@ -567,7 +567,7 @@ export const rules = [
       const one = side === "backend" ? "one request" : "one DTO";
       return classes.filter(({ exported }) => exported).flatMap(({ name, properties, parameterProperties, methods }) => {
         const label = name ?? "Its class";
-        const declared = properties.filter(property => !methods.some(method => method.line === property.line)).map(property => ({ ...property, declared: true }));
+        const declared = properties.filter(property => !methods.some(method => method.name === property.name && method.line === property.line)).map(property => ({ ...property, declared: true }));
         return [...declared, ...parameterProperties.map(property => ({ ...property, declared: false }))].sort((first, second) => first.line - second.line).flatMap(property => {
           if (!property.readonly) {
             return [at(property.line, `${label} has the property ${property.name}, which is not readonly, but a ${kind} is immutable: ${why}. Write \`readonly ${property.name}\`, and keep what belongs to ${one} in the method that serves it.`)];
@@ -703,15 +703,15 @@ export const rules = [
   },
   {
     name: "dtos-sent-by-store",
-    description: "In the frontend, only the store and the application (the use cases and the events) import the input DTOs, and no file imports a handler but its test. A view publishes events; the store turns them into DTOs and sends them to the message bus, which gives each one to its handler.",
+    description: "In the frontend, only the store and the use cases import the input DTOs, and no file imports a handler but its test. A view publishes events; the store turns them into DTOs and sends them to the message bus, which gives each one to its handler.",
     on: "import",
     check: ({ file, from, to, specifier, target }, { paths }) => {
       /** @type {(context: string | undefined) => string} */
       const storeOf = context => [...paths].sort().find(path => path.startsWith(`${context}/presentation/store/`) && path.endsWith("Store.ts")) ?? "the store of the context";
       const names = file.imported.filter(({ from: module }) => module === specifier).map(({ name }) => name);
       const named = names.length > 0 ? `${listOf(names)} (${target})` : target;
-      // The handlers that the other rules leave aside: those that the presentation, the infra and the events of its context import.
-      if (isHandler(target) && to.side === "frontend" && withinContext(from, to) && !from.useCase && ["presentation", "infra", "application"].includes(from.layer ?? "")) {
+      // The handlers that the other rules leave aside: those that the presentation and the infra of its context import.
+      if (isHandler(target) && to.side === "frontend" && withinContext(from, to) && !from.useCase && ["presentation", "infra"].includes(from.layer ?? "")) {
         const useCase = /\/((?:command|query)\/[^/]+)\/[^/]+$/.exec(target)?.[1];
         const head = `This file imports ${named}, the handler of the use case ${useCase}, but in the frontend the message bus gives each handler its DTO`;
         return /\/presentation\/store\//.test(file.path) ? `${head}. Send the DTO of ${useCase} to the message bus instead.`
@@ -914,9 +914,6 @@ export const rules = [
       }
       const [, side, inside] = /^src\/(backend|frontend)\/([^/]+)$/.exec(path) ?? [];
       if (!side) return;
-      if (/^context-map\.(js|ts)$/.test(inside)) {
-        return `${path} is not in a context, but src/${side} holds only its contexts. Move each of its lines into the context map of the context that reacts, src/${side}/{context}/context-map.ts.`;
-      }
       const contexts = [...new Set([...paths].flatMap(other => new RegExp(`^src/${side}/[^/]+/`).exec(other)?.[0] ?? []))].sort();
       return `${inside} is in src/${side} but in no context: src/${side} holds only its contexts. Move it into the context that it belongs to${contexts.length > 0 ? `, such as ${contexts.join(" or ")}` : ""}.`;
     }
@@ -928,12 +925,10 @@ export const rules = [
     folders: { backend: ["domain", "infra", "command", "query"], frontend: ["domain", "infra", "command", "query", "event", "presentation"] },
     /** @this {{ folders: Record<string, string[]> }} */
     check({ path }) {
-      const [, context, side, inside] = /^(src\/(backend|frontend)\/[^/]+)\/(.+)$/.exec(path) ?? [];
+      const [, side, inside] = /^src\/(backend|frontend)\/[^/]+\/(.+)$/.exec(path) ?? [];
       const folders = side && this.folders[side];
       const backend = side === "backend";
       if (!folders || folders.some(folder => inside.startsWith(`${folder}/`)) || /^(di|context-map(\.test)?)\.ts$/.test(inside) || (backend && inside === "presentation/error-responses.ts")) return;
-      const moved = /^application\/((command|query)\/.+)$/.exec(inside)?.[1] ?? (side === "frontend" ? /^application\/(event\/.+)$/.exec(inside)?.[1] : undefined);
-      if (moved) return `${inside} is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to ${context}/${moved}.`;
       if (backend && inside.startsWith("presentation/")) {
         return `${inside} is in presentation/, but the presentation of a backend context holds only error-responses.ts, the error responses of its controllers: a controller lives in its use case. Move a controller into the folder of its use case, in command/ or query/, and other code into the controller that needs it.`;
       }

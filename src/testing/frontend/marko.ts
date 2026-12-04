@@ -45,4 +45,8 @@ export async function settle(): Promise<void> {
   }
 }
 
-export const press = async (element: Element | null | undefined) => { (element as HTMLElement).click(); await settle(); };
+export const press = async (element: Element | null | undefined) => {
+  if (!(element instanceof HTMLElement)) throw new Error(`press clicks an HTML element of the page, but the test gave ${element ? `<${element.localName}>` : String(element)}.`);
+  element.click();
+  await settle();
+};

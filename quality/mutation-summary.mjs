@@ -2,16 +2,14 @@
 // In a terminal: the score in green when every mutant is killed, else in red; the score of each file the same way, and its path in cyan;
 // for each survivor, its line dim, its status in red, its mutator in yellow, and why a mutant is not judged, dim. The mutants that the
 // clock stopped count as killed, and come with --survivors too, their status in yellow: one may be a survivor on a machine too loaded.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readJson } from "./json.mjs";
 import { painterOf } from "./terminal.mjs";
 
 /** The report that Stryker writes in JSON (quality/caits/stryker.mjs). */
 export const REPORT = "reports/mutation/mutation.json";
 
 /** @typedef {{ status: string; statusReason?: string; mutatorName: string; replacement?: string; location: { start: { line: number } } }} Mutant */
-
-/** @type {(file: string) => unknown} */
-const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
 /**
  * Stryker leaves out of the score a mutant whose tests ended in an error that is not a failed test: an error outside the tests, or a test

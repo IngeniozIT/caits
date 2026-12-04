@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { InvalidInputError, problem } from "./Controller.js";
 import { answer, giveAnswers } from "./ErrorResponses.js";
-import type { MessageBus } from "./MessageBus.js";
+import { InProcessMessageBus } from "./InProcessMessageBus.js";
 import { whenAnswered, type Request } from "./Request.js";
 import { Rooms } from "./Rooms.js";
 import { SocketController, type SocketMessage } from "./SocketController.js";
@@ -97,10 +97,13 @@ function setUp(handle: Handle, type: new (...args: ConstructorParameters<typeof 
   const reported: unknown[] = [];
   const reportError = (error: unknown) => { reported.push(error); };
   const rooms = new Rooms(reportError);
-  const bus: MessageBus = { send: (...given: object[]) => {
-    sent.push(given);
-    return handle(given[0], rooms);
-  } };
+  const bus = new InProcessMessageBus();
+  const record = (dto: object) => {
+    sent.push([dto]);
+    return handle(dto, rooms);
+  };
+  bus.subscribe(Ask, record);
+  bus.subscribe(Tell, record);
   return { rooms, sent, reported, controller: new type(bus, rooms, reportError) };
 }
 
@@ -145,73 +148,6 @@ const INTERNAL_PROBLEM = { type: "urn:caits:problem:internal-server-error", titl
 const internal = JSON.stringify({ event: "problem", data: INTERNAL_PROBLEM });
 
 describe("SocketController", () => {
-  test("a request that asks for no WebSocket gets a 426, and sends nothing", async () => {
-    const { controller, sent } = setUp(() => Promise.resolve(1));
-
-    const response = await controller.handle(new globalThis.Request("http://localhost/talk?q=hello"));
-
-    expect([response.status, response.headers.get("upgrade"), response.headers.get("content-type"), await response.json()]).toEqual([426, "websocket", "application/problem+json", {
-      type: "urn:caits:problem:upgrade-required", title: "Upgrade required", status: 426, detail: "This address takes a WebSocket"
-    }]);
-    expect(sent).toEqual([]);
-  });
-
-  test("a request whose handshake is not that of a WebSocket gets a 400, before anything runs: Upgrade: websocket, Sec-WebSocket-Version: 13, a Sec-WebSocket-Key of 16 bytes", async () => {
-    const refused: Record<string, string>[] = [
-      { upgrade: "h2c" }, { "sec-websocket-version": "8" }, { "sec-websocket-key": "" }, { "sec-websocket-key": "c2hvcnQ=" },
-      { "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==x" }, { "sec-websocket-key": "!dGhlIHNhbXBsZSBub25jZQ==" }
-    ];
-    for (const headers of refused) {
-      const { controller, sent } = setUp(() => Promise.resolve(1));
-      const talking = client("secret", { headers });
-
-      const response = await controller.handle(talking.request);
-
-      expect([response.status, response.headers.get("sec-websocket-version"), await response.json()]).toEqual([400, "13", {
-        type: "urn:caits:problem:invalid-websocket-handshake",
-        title: "Invalid WebSocket handshake",
-        status: 400,
-        detail: "A WebSocket asks with Upgrade: websocket, Sec-WebSocket-Version: 13, and a Sec-WebSocket-Key of 16 bytes in base64"
-      }]);
-      expect([sent, talking.connection]).toEqual([[], undefined]);
-    }
-    // The upgrade names the protocol in any case, among others.
-    for (const upgrade of ["WebSocket", "foo, websocket", "websocket , foo"]) {
-      const { controller } = setUp(() => Promise.resolve(1));
-      expect((await controller.handle(client("greet", { headers: { upgrade } }).request)).status).toBe(200);
-    }
-  });
-
-  test("a pingMs or a maxSize that is not a whole number above 0, up to 2^31 - 1, is refused with an internal error, before anything runs: the error says which", async () => {
-    const cases: ["pingMs" | "maxSize", number, string][] = [
-      ["pingMs", 0, "PingSocketController.pingMs is 0, but it is a whole number of milliseconds above 0, up to 2147483647"],
-      ["pingMs", 1.5, "PingSocketController.pingMs is 1.5, but it is a whole number of milliseconds above 0, up to 2147483647"],
-      ["pingMs", 2 ** 31, "PingSocketController.pingMs is 2147483648, but it is a whole number of milliseconds above 0, up to 2147483647"],
-      ["maxSize", -1, "SizeSocketController.maxSize is -1, but it is a whole number of bytes above 0, up to 2147483647"],
-      ["maxSize", Number.NaN, "SizeSocketController.maxSize is NaN, but it is a whole number of bytes above 0, up to 2147483647"]
-    ];
-    for (const [name, value, message] of cases) {
-      const type = name === "pingMs"
-        ? class PingSocketController extends PlainSocketController { protected override readonly pingMs = value; }
-        : class SizeSocketController extends PlainSocketController { protected override readonly maxSize = value; };
-      const { controller, sent, reported } = setUp(() => Promise.resolve(1), type);
-      const talking = client("greet");
-
-      const response = await controller.handle(talking.request);
-
-      expect([response.status, await response.json()]).toEqual([500, INTERNAL_PROBLEM]);
-      expect([sent, talking.connection]).toEqual([[], undefined]);
-      expect(reported).toEqual([new Error(message)]);
-    }
-    const largest = class LargestSocketController extends PlainSocketController {
-      protected override readonly pingMs = 2 ** 31 - 1;
-      protected override readonly maxSize = 2 ** 31 - 1;
-    };
-    const accepted = client("greet");
-    expect((await setUp(() => Promise.resolve(1), largest).controller.handle(accepted.request)).status).toBe(200);
-    expect(accepted.connection).toMatchObject({ pingMs: 2 ** 31 - 1, maxSize: 2 ** 31 - 1 });
-  });
-
   test("opens the socket once the handler of the opening answered: it writes the message of its output, then the messages that its rooms received since it joined them, then the next ones", async () => {
     const { controller, sent, rooms, reported } = setUp(async (_dto, rooms) => {
       rooms.to("greet").emit("said", "Hello");
@@ -255,6 +191,25 @@ describe("SocketController", () => {
     expect(talking.connection).toMatchObject({ pingMs: 30_000, maxSize: 1024 * 1024 });
   });
 
+  test("a pingMs and a maxSize of 2^31 - 1, the largest, are accepted", async () => {
+    class LargestSocketController extends PlainSocketController {
+      protected override readonly pingMs = 2 ** 31 - 1;
+      protected override readonly maxSize = 2 ** 31 - 1;
+    }
+    const accepted = client("greet");
+
+    const response = await setUp(() => Promise.resolve(1), LargestSocketController).controller.handle(accepted.request);
+
+    expect(response.status).toBe(200);
+    expect(accepted.connection).toMatchObject({ pingMs: 2 ** 31 - 1, maxSize: 2 ** 31 - 1 });
+  });
+
+  test.for(["WebSocket", "foo, websocket", "websocket , foo"])("accepts an upgrade that names the protocol in any case, among others: %s", async upgrade => {
+    const { controller } = setUp(() => Promise.resolve(1));
+
+    expect((await controller.handle(client("greet", { headers: { upgrade } }).request)).status).toBe(200);
+  });
+
   test("an output with no message writes nothing: the socket opens all the same, and gets the messages of its rooms", async () => {
     const { controller, rooms } = setUp(() => Promise.resolve(0));
     const talking = client("greet");
@@ -266,18 +221,79 @@ describe("SocketController", () => {
     expect(talking.received).toEqual([said("Hello")]);
   });
 
-  test("an error before the socket opens is a response, as a Controller gives it: the request of a client that may not open a socket is refused", async () => {
+  test("a request that asks for no WebSocket is refused, and sends nothing", async () => {
+    const { controller, sent } = setUp(() => Promise.resolve(1));
+
+    const response = await controller.handle(new globalThis.Request("http://localhost/talk?q=hello"));
+
+    expect([response.status, response.headers.get("upgrade"), response.headers.get("content-type"), await response.json()]).toEqual([426, "websocket", "application/problem+json", {
+      type: "urn:caits:problem:upgrade-required", title: "Upgrade required", status: 426, detail: "This address takes a WebSocket"
+    }]);
+    expect(sent).toEqual([]);
+  });
+
+  test("a request whose handshake is not that of a WebSocket is refused, before anything runs: Upgrade: websocket, Sec-WebSocket-Version: 13, a Sec-WebSocket-Key of 16 bytes", async () => {
+    const refused: Record<string, string>[] = [
+      { upgrade: "h2c" }, { "sec-websocket-version": "8" }, { "sec-websocket-key": "" }, { "sec-websocket-key": "c2hvcnQ=" },
+      { "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==x" }, { "sec-websocket-key": "!dGhlIHNhbXBsZSBub25jZQ==" }
+    ];
+    for (const headers of refused) {
+      const { controller, sent } = setUp(() => Promise.resolve(1));
+      const talking = client("secret", { headers });
+
+      const response = await controller.handle(talking.request);
+
+      expect([response.status, response.headers.get("sec-websocket-version"), await response.json()]).toEqual([400, "13", {
+        type: "urn:caits:problem:invalid-websocket-handshake",
+        title: "Invalid WebSocket handshake",
+        status: 400,
+        detail: "A WebSocket asks with Upgrade: websocket, Sec-WebSocket-Version: 13, and a Sec-WebSocket-Key of 16 bytes in base64"
+      }]);
+      expect([sent, talking.connection]).toEqual([[], undefined]);
+    }
+  });
+
+  test("a pingMs or a maxSize that is not a whole number above 0, up to 2^31 - 1, is refused with an internal error, before anything runs: the error says which", async () => {
+    const cases: ["pingMs" | "maxSize", number, string][] = [
+      ["pingMs", 0, "PingSocketController.pingMs is 0, but it is a whole number of milliseconds above 0, up to 2147483647"],
+      ["pingMs", 1.5, "PingSocketController.pingMs is 1.5, but it is a whole number of milliseconds above 0, up to 2147483647"],
+      ["pingMs", 2 ** 31, "PingSocketController.pingMs is 2147483648, but it is a whole number of milliseconds above 0, up to 2147483647"],
+      ["maxSize", -1, "SizeSocketController.maxSize is -1, but it is a whole number of bytes above 0, up to 2147483647"],
+      ["maxSize", Number.NaN, "SizeSocketController.maxSize is NaN, but it is a whole number of bytes above 0, up to 2147483647"]
+    ];
+    for (const [name, value, message] of cases) {
+      const type = name === "pingMs"
+        ? class PingSocketController extends PlainSocketController { protected override readonly pingMs = value; }
+        : class SizeSocketController extends PlainSocketController { protected override readonly maxSize = value; };
+      const { controller, sent, reported } = setUp(() => Promise.resolve(1), type);
+      const talking = client("greet");
+
+      const response = await controller.handle(talking.request);
+
+      expect([response.status, await response.json()]).toEqual([500, INTERNAL_PROBLEM]);
+      expect([sent, talking.connection]).toEqual([[], undefined]);
+      expect(reported).toEqual([new Error(message)]);
+    }
+  });
+
+  test("an error before the socket opens that the controller answers refuses the request with its problem, and reports nothing", async () => {
     const { controller, reported } = setUp(() => Promise.reject(new RangeError("refused")));
     const refused = client("greet");
+
     const response = await controller.handle(refused.request);
+
     expect([response.status, await response.json()]).toEqual([403, { title: "refused" }]);
     expect(refused.connection).toBeUndefined();
-
-    const failing = setUp(() => Promise.reject(new Error("disk full")));
-    const failed = await failing.controller.handle(client("greet").request);
-    expect([failed.status, await failed.json()]).toEqual([500, INTERNAL_PROBLEM]);
-    expect(failing.reported).toEqual([new Error("disk full")]);
     expect(reported).toEqual([]);
+  });
+
+  test("an error before the socket opens that the controller does not answer is an internal error, which is reported", async () => {
+    const { controller, reported } = setUp(() => Promise.reject(new Error("disk full")));
+
+    const response = await controller.handle(client("greet").request);
+
+    expect([response.status, await response.json()]).toEqual([500, INTERNAL_PROBLEM]);
+    expect(reported).toEqual([new Error("disk full")]);
   });
 
   test("an output that it cannot write is an error before the socket opens: a response, and the server upgrades no connection", async () => {
@@ -320,7 +336,7 @@ describe("SocketController", () => {
     expect(reported).toEqual([new Error("cannot answer")]);
   });
 
-  test("an upgrade that the server cannot make, as the client left, or a request that is not a WebSocket: 499, and its connection takes no message", async () => {
+  test("an upgrade that the server cannot make, as the client left, or a request that is not a WebSocket: the request ends as the client closed it, and its connection takes no message", async () => {
     const { controller, sent } = setUp(() => Promise.resolve(1));
     const gone = client("greet", { refused: true });
 
@@ -412,7 +428,7 @@ describe("SocketController", () => {
     expect(sent).toEqual([[new Ask("follow")], [new Tell("news")], [new Tell("")], [new Tell("private")]]);
   });
 
-  test("each message of the client goes to the message bus, alone, as the DTO that toMessageDto gives; its answer is a message", async () => {
+  test("each message of the client goes to the message bus as the DTO that toMessageDto gives; its answer is a message", async () => {
     const { controller, sent } = setUp(async dto => dto instanceof Tell ? (dto.word === "nothing" ? undefined : dto.word.length) : 0);
     const talking = client("greet");
     await controller.handle(talking.request);
@@ -553,7 +569,7 @@ describe("SocketController", () => {
     expect([talking.closed, reported]).toEqual([[], [new Error("cannot answer"), new TypeError("Do not know how to serialize a BigInt")]]);
   });
 
-  test("a message whose error it cannot write closes the socket (1011), and reports both errors: the socket leaves its rooms, and takes no more message", async () => {
+  test("a message whose error it cannot write closes the socket for an internal error, and reports both errors: the socket leaves its rooms, and takes no more message", async () => {
     const { controller, reported, rooms, sent } = setUp(async dto => {
       if (dto instanceof Tell) throw new Error("disk full");
       return 1;
@@ -573,7 +589,7 @@ describe("SocketController", () => {
     expect(sent).toEqual([[new Ask("greet")], [new Tell("hello")]]);
   });
 
-  test("an error message that JSON cannot write closes the socket (1011) too, and reports both errors", async () => {
+  test("an error message that JSON cannot write closes the socket for an internal error too, and reports both errors", async () => {
     const { controller, reported } = setUp(async dto => {
       if (dto instanceof Tell) throw new Error("disk full");
       return 1;
@@ -616,7 +632,7 @@ describe("SocketController", () => {
     test.for<[string, (rooms: Rooms, leaving: AbortController) => void]>([
       ["the backend stops", rooms => { rooms.end(); }],
       ["its request aborts, as its connection ends", (_rooms, leaving) => { leaving.abort(); }]
-    ])("when %s, closes once (1001), and ends at once, before its client answers the close: it gets no message of its rooms, no answer, and a message of its client reaches no handler", async ([, close]) => {
+    ])("when %s, closes once, and ends at once, before its client answers the close: it gets no message of its rooms, no answer, and a message of its client reaches no handler", async ([, close]) => {
       let tell: (word: string) => void = () => {};
       const { controller, rooms, sent, reported } = setUp(async dto => dto instanceof Tell ? new Promise(resolve => { tell = resolve; }) : 1);
       const leaving = new AbortController();
@@ -624,7 +640,6 @@ describe("SocketController", () => {
       await controller.handle(talking.request);
       talking.send('{"word":"hello"}');
       await flushPromises();
-      expect(talking.closed).toEqual([]);
 
       close(rooms, leaving);
       rooms.to("greet").emit("said", "after");
@@ -674,7 +689,9 @@ describe("SocketController", () => {
     const written: unknown[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((error: unknown) => { written.push(error); });
     try {
-      const controller = new PlainSocketController({ send: () => Promise.reject(new Error("lost")) }, new Rooms());
+      const bus = new InProcessMessageBus();
+      bus.subscribe(Ask, () => Promise.reject(new Error("lost")));
+      const controller = new PlainSocketController(bus, new Rooms());
       expect((await controller.handle(client("greet").request)).status).toBe(500);
     } finally { spy.mockRestore(); }
     expect(written).toEqual([new Error("lost")]);

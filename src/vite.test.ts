@@ -123,6 +123,16 @@ describe("wholeRouteTypes", () => {
     expect(readdirSync(join(types, ".."))).toEqual(["routes.d.ts"]);
   });
 
+  test("two writes of the types at once each go through a file of their own: both end, and the file is whole", async () => {
+    wholeRouteTypes();
+    const types = join(newFolder(), ".marko-run/routes.d.ts");
+
+    await Promise.all([writeFile(types, "the first types"), writeFile(types, "the second types")]);
+
+    expect(["the first types", "the second types"]).toContain(readFileSync(types, "utf8"));
+    expect(readdirSync(join(types, ".."))).toEqual(["routes.d.ts"]);
+  });
+
   test("writes the other files as node:fs does, in place", async () => {
     wholeRouteTypes();
     const other = join(newFolder(), ".marko-run/other.d.ts");

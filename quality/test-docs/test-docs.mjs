@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { readJson } from "../json.mjs";
 import { renderPage } from "./page.mjs";
 
 /** @typedef {"passed" | "failed" | "skipped"} State */
@@ -23,9 +24,6 @@ const RUNS = {
   unit: { title: "Unit tests", command: "npm run test:coverage" }
 };
 
-/** @type {(file: string) => unknown} */
-const readJson = file => JSON.parse(readFileSync(file, "utf8"));
-
 /** @type {Record<string, number>} */
 const PROJECTS = { "End-to-end": 0, Backend: 1, Frontend: 2, Other: 3 };
 const LAYERS = ["presentation", "command", "query", "event", "domain", "infra"];
@@ -33,7 +31,7 @@ const LAYERS = ["presentation", "command", "query", "event", "domain", "infra"];
 /** A path relative to the project root, with "/" on every system. @type {(file: string) => string} */
 export const fromProjectRoot = file => relative(projectRoot, file).split(sep).join("/");
 
-/** Removes the terminal colors from an error message. @type {(text: string) => string} */
+/** @type {(text: string) => string} */
 export const withoutColors = text => text.replace(/\u001b\[[0-9;]*m/g, "");
 
 /**

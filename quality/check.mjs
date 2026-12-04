@@ -6,14 +6,15 @@
 // The builds of Marko and the starts of Vitest write their files in the build folder: the checks that run at once would empty the
 // folder of each other. Each check gets a folder of its own in CAITS_OUT_DIR, which quality/caits/vite.ts reads: the name of its script,
 // where each character that is not a letter, a digit, - or _ is written as in a URL (test:unit gives test%3Aunit), so that two scripts
-// never share a folder; a script given twice is refused. The end-to-end tests build in dist/ all the same: `npm start` runs dist/index.mjs.
+// never share a folder; a script given twice is refused.
 // A check ends with its script: what its script leaves running in the background stops then, and keeps no check waiting.
 // In a terminal, the report has colors, and so has the output of a check that fails: the checks run with FORCE_COLOR. In a pipe (an AI
 // agent, a log), the report and the checks have none: they run with NO_COLOR.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
+import { readJson } from "./json.mjs";
 import { colors, painterOf } from "./terminal.mjs";
 
 export const OUT_DIRS = "node_modules/.caits/check";
@@ -23,9 +24,6 @@ export const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** How long the output of a check may still come, after its script ends, from what it left running before it stops. */
 const LAST_OUTPUT = 2000;
-
-/** @type {(file: string) => unknown} */
-const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
 /** The build folder of a check, in OUT_DIRS: the name of its script, which no other script has. @type {(script: string) => string} */
 const outDirOf = script => join(OUT_DIRS, encodeURIComponent(script).replace(/[!'()*.~]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`));

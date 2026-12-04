@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SIGNALS } from "./check.mjs";
+import { readJson } from "./json.mjs";
 import { REPORT, run as summary } from "./mutation-summary.mjs";
 
 /** The configuration of Stryker in a project: it imports the defaults of CAITS (quality/caits/stryker.mjs). */
@@ -112,8 +113,8 @@ function stryker(args, temporary) {
   };
   for (const signal of SIGNALS) process.on(signal, stop);
   /** @type {Promise<number>} */
-  const ended = new Promise(resolve => {
-    running.on("error", () => resolve(1));
+  const ended = new Promise((resolve, reject) => {
+    running.on("error", reject);
     running.on("close", code => resolve(code ?? 1));
   });
   return ended.finally(() => {
@@ -121,9 +122,6 @@ function stryker(args, temporary) {
     stop("SIGKILL");
   });
 }
-
-/** @type {(file: string) => unknown} */
-const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
 /**
  * The test files of the mutant failed to load, and nothing else: each line of its reason is a test file that failed to load. An error
@@ -200,8 +198,10 @@ function removeOrphans() {
     if (pid === undefined || runs(Number(pid))) continue;
     try {
       rmSync(join(tmpdir(), entry), { recursive: true, force: true });
-    } catch {
+    } catch (error) {
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
       // The folder of another user.
+      if (code !== "EACCES" && code !== "EPERM") throw error;
     }
   }
 }

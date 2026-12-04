@@ -34,8 +34,7 @@ export type Upgrade = { accept(connection: Connection): Socket | undefined };
 /** Where a request of the web holds the upgrade that the server offers: serve.js names the same symbol. */
 const UPGRADE = Symbol.for("caits.upgrade");
 
-
-/** Offers an upgrade with a request of the web, as the server does: the presentation tests of a socket controller do it too. */
+/** Offers an upgrade with a request of the web, as the server does. */
 export function offerUpgrade(request: Request, upgrade: Upgrade): void {
   Object.defineProperty(request, UPGRADE, { value: upgrade });
 }

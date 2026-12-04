@@ -4,6 +4,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readd
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readJson } from "../quality/json.mjs";
 import { painterOf } from "../quality/terminal.mjs";
 import { testScripts } from "../src/testKinds.js";
 
@@ -14,12 +15,6 @@ import { testScripts } from "../src/testKinds.js";
 /** @typedef {{ key: string; name?: string; value: unknown }} MissingValue */
 /** @typedef {{ added: MissingValue[]; replaced: string[]; removed: string[] }} PackageUpdate */
 /** @typedef {{ written: string[]; kept: string[]; ignored: string[]; values: KeptValue[] }} Report */
-
-/**
- * @param {URL | string} file
- * @returns {unknown}
- */
-const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
 /**
  * A package.json: its object, or an error that names the file and tells what is wrong.
@@ -270,13 +265,16 @@ export function update(root) {
     if (!entry.isDirectory() && !(entry.isFile() && defaults.has(file))) rmSync(join(folder, file));
   }
   // Only the files that change are written: a development server that watches the others (vite.ts, tsconfig.json) does not restart.
+  /** @type {string[]} */
+  const written = [];
   for (const [file, text] of defaults) {
     const path = join(folder, file);
     if (existsSync(path) && readFileSync(path, "utf8") === text) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
+    written.push(`${DEFAULTS_FOLDER}/${file}`);
   }
-  return [...defaults.keys()].map(file => `${DEFAULTS_FOLDER}/${file}`);
+  return written;
 }
 
 /**
@@ -323,7 +321,6 @@ export function otherVersions(root) {
 export function updatePackage(root) {
   const file = join(root, "package.json");
   if (!existsSync(file)) return { added: [], replaced: [], removed: [] };
-  const text = readFileSync(file, "utf8");
   const project = readPackage(file);
   const { scripts, replaced, removed, added } = updatedScripts(sectionOf(project, "scripts") ?? {});
   project.scripts = scripts;
@@ -333,9 +330,7 @@ export function updatePackage(root) {
     return Object.entries(value).filter(([name]) => section?.[name] === undefined).map(([name, item]) => ({ key, name, value: item }));
   });
   for (const { key, name, value } of others) project[key] = name === undefined ? value : { ...sectionOf(project, key), [name]: value };
-  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 2;
-  const updated = `${JSON.stringify(project, null, indent)}\n`;
-  if (updated !== text) writeFileSync(file, updated);
+  writePackage(file, project);
   return { added: [...added, ...others], replaced, removed };
 }
 
@@ -472,8 +467,21 @@ function addToPackage(file, project, caits, example) {
     const section = sectionOf(project, key);
     if (section) project[key] = Object.fromEntries(Object.entries(section).sort(([a], [b]) => a.localeCompare(b)));
   }
-  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+  writePackage(file, project);
   return kept;
+}
+
+/**
+ * Writes the values of a package.json in its file, with the indentation of the file (two spaces for a new file or a file on one line),
+ * only when they change its text.
+ * @param {string} file
+ * @param {PackageJson} project
+ */
+function writePackage(file, project) {
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 2;
+  const updated = `${JSON.stringify(project, null, indent)}\n`;
+  if (updated !== text) writeFileSync(file, updated);
 }
 
 /**

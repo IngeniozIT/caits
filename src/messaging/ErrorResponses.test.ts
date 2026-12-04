@@ -22,8 +22,16 @@ describe("the error responses of a context", () => {
 
     expect(await read(line.response(new NoteMissingError("n1"), request))).toEqual([404, "n1 at http://localhost/notes/n1"]);
     expect(await read(line.response(new NoteArchivedError("n2"), request))).toEqual([404, "n2 at http://localhost/notes/n1"]);
+  });
+
+  test("a line gives no response to an error of another class", () => {
+    const line = answer(NoteMissingError, () => new Response("missing", { status: 404 }));
+
     expect(line.response(new NoteLockedError(), request)).toBeUndefined();
-    expect(line.error).toBe(NoteMissingError);
+  });
+
+  test("a line names the class of the errors that it answers", () => {
+    expect(answer(NoteMissingError, () => new Response("missing", { status: 404 })).error).toBe(NoteMissingError);
   });
 
   test("a controller gets the response of the first line of its context that answers the error, in their order, also a response that comes later", async () => {
@@ -39,11 +47,14 @@ describe("the error responses of a context", () => {
     expect(await read(answerOf(controller, new NoteLockedError(), request))).toEqual([423, "locked"]);
   });
 
-  test("a controller gets no response for an error that no line of its context answers, nor before the backend gives it its lines", () => {
+  test("a controller gets no response for an error that no line of its context answers", () => {
     const given = {};
     giveAnswers(given, [answer(NoteLockedError, () => new Response("locked", { status: 423 }))]);
 
     expect(answerOf(given, new NoteMissingError("n1"), request)).toBeUndefined();
+  });
+
+  test("a controller gets no response before the backend gives it its lines", () => {
     expect(answerOf({}, new NoteLockedError(), request)).toBeUndefined();
   });
 

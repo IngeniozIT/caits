@@ -18,18 +18,18 @@ test.skip(() => import("./lazy.js"));
 `;
 
 describe("readTypeScript", () => {
-  test("gives the line of each construct that a rule points at", () => {
-    const facts = readTypeScript("src/backend/notes/infra/clock/adapter.ts", TEXT);
-
-    expect(facts.imports.map((specifier, index) => [specifier, facts.lines.imports[index]])).toEqual([["#context/domain/port/clock/Clock.js", 2], ["./lazy.js", 13]]);
-    expect(facts.imported).toEqual([{ name: "Port", original: "Port", from: "#context/domain/port/clock/Clock.js", line: 2 }]);
-    expect(facts.exports.map(({ name, line }) => [name, line])).toEqual([["LIMIT", 3], ["Adapter", 5], ["default", 9]]);
-    expect(facts.comments.map((comment, index) => [comment.trim(), facts.lines.comments[index]])).toEqual([["É, ñ, 😀: the lines count characters, not bytes", 1], ["eslint-disable", 4]]);
-    expect(facts.classes.map(({ name, line, properties }) => [name, line, properties.map(property => [property.name, property.line])])).toEqual([["Adapter", 5, [["type", 6]]]]);
-    expect(facts.constructed.map((name, index) => [name, facts.lines.constructed[index]])).toEqual([["Date", 7]]);
-    expect(facts.defaultArray?.map(({ source, line }) => [source, line])).toEqual([["bind(Port).to(Adapter)", 10], ['{ type: "notes.asked" }', 11]]);
-    expect(facts.objectTypes.map((type, index) => [type, facts.lines.objectTypes[index]])).toEqual([["notes.asked", 11]]);
-    expect(facts.calls.filter(({ name }) => name === "skip").map(({ root, line }) => [root, line])).toEqual([["test", 13]]);
+  test.for(/** @type {[string, (facts: ReturnType<typeof readTypeScript>) => unknown, unknown][]} */ ([
+    ["each import", facts => facts.imports.map((specifier, index) => [specifier, facts.lines.imports[index]]), [["#context/domain/port/clock/Clock.js", 2], ["./lazy.js", 13]]],
+    ["each imported name", facts => facts.imported, [{ name: "Port", original: "Port", from: "#context/domain/port/clock/Clock.js", line: 2 }]],
+    ["each export", facts => facts.exports.map(({ name, line }) => [name, line]), [["LIMIT", 3], ["Adapter", 5], ["default", 9]]],
+    ["each comment", facts => facts.comments.map((comment, index) => [comment.trim(), facts.lines.comments[index]]), [["É, ñ, 😀: the lines count characters, not bytes", 1], ["eslint-disable", 4]]],
+    ["each class and its properties", facts => facts.classes.map(({ name, line, properties }) => [name, line, properties.map(property => [property.name, property.line])]), [["Adapter", 5, [["type", 6]]]]],
+    ["each new", facts => facts.constructed.map((name, index) => [name, facts.lines.constructed[index]]), [["Date", 7]]],
+    ["each item of the default list", facts => facts.defaultArray?.map(({ source, line }) => [source, line]), [["bind(Port).to(Adapter)", 10], ['{ type: "notes.asked" }', 11]]],
+    ["each type of an object", facts => facts.objectTypes.map((type, index) => [type, facts.lines.objectTypes[index]]), [["notes.asked", 11]]],
+    ["each call", facts => facts.calls.filter(({ name }) => name === "skip").map(({ root, line }) => [root, line]), [["test", 13]]]
+  ]))("gives the line of %s", ([, read, expected]) => {
+    expect(read(readTypeScript("src/backend/notes/infra/clock/adapter.ts", TEXT))).toEqual(expected);
   });
 
   test("gives the properties that the constructor of a class declares with its parameters, and whether each one is readonly", () => {

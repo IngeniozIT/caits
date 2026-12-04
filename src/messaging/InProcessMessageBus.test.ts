@@ -14,16 +14,21 @@ describe("a message bus", () => {
     expect(await bus.send(new Greet())).toBe("hello");
   });
 
-  test("gives the handler the input itself, and the sender the error of a handler that fails", async () => {
+  test("gives the handler the input itself", async () => {
     const bus = new InProcessMessageBus();
     const handled: unknown[][] = [];
     bus.subscribe(Double, (...given) => { handled.push(given); });
-    bus.subscribe(Greet, () => { throw new RangeError("nobody to greet"); });
     const input = new Double(4);
 
     expect(await bus.send(input)).toBeUndefined();
     expect(handled).toEqual([[input]]);
     expect(handled[0][0]).toBe(input);
+  });
+
+  test("gives the sender the error of a handler that fails", async () => {
+    const bus = new InProcessMessageBus();
+    bus.subscribe(Greet, () => { throw new RangeError("nobody to greet"); });
+
     await expect(bus.send(new Greet())).rejects.toThrow(new RangeError("nobody to greet"));
   });
 
@@ -39,12 +44,19 @@ describe("a message bus", () => {
     await expect(bus.send({ constructor: Double, value: 2 })).rejects.toStrictEqual(new UnknownInputError("Double"));
   });
 
-  test("refuses a second handler for the same input, names it, and keeps the first", async () => {
+  test("refuses a second handler for the same input, and names it", () => {
     const bus = new InProcessMessageBus();
     bus.subscribe(Greet, () => "first");
     const attempt = () => { bus.subscribe(Greet, () => "second"); };
     expect(attempt).toThrow(DuplicateHandlerError);
     expect(attempt).toThrow(expect.objectContaining({ name: "DuplicateHandlerError", inputName: "Greet", message: "A handler already subscribes to Greet" }));
+  });
+
+  test("keeps the first handler of an input", async () => {
+    const bus = new InProcessMessageBus();
+    bus.subscribe(Greet, () => "first");
+    expect(() => { bus.subscribe(Greet, () => "second"); }).toThrow(DuplicateHandlerError);
+
     expect(await bus.send(new Greet())).toBe("first");
   });
 });

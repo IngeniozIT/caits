@@ -18,11 +18,12 @@ const SERVER = fileURLToPath(new URL("./dev-server.mjs", import.meta.url));
 
 /**
  * @param {string[]} args the arguments of the server
+ * @returns {Promise<void>}
  */
-export async function run(args) {
-  if (!existsSync(VITE_CONFIG)) throw new Error(`${VITE_CONFIG} is missing: it gives the configuration of Vite. Run \`npx caits init .\` to write it.`);
+export function run(args) {
+  if (!existsSync(VITE_CONFIG)) return Promise.reject(new Error(`${VITE_CONFIG} is missing: it gives the configuration of Vite. Run \`npx caits init .\` to write it.`));
   supervise(SERVER, args, WATCHED);
-  await Promise.resolve();
+  return Promise.resolve();
 }
 
 /**

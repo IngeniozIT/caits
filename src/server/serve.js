@@ -127,9 +127,9 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
  * - With `bootAtFirstRequest`, the backend boots at the first request, with no variables over those of the process. `rebootAtNextRequest`
  *   stops the backend, then the next request boots it again, with the variables given. Its stop lets the turns of the timers and the
  *   reactions to the events end, until the grace ends, but no request: it cuts no first turn of a timer that the boot started. The
- *   request that boots the backend, and those that come meanwhile, wait for the boot. A boot that fails is reported, and each request until the next `rebootAtNextRequest` gets a 500: no
- *   backend serves it. `rebootAtNextRequest` gives the error of the boot at a request that it ends, or undefined. A stop that fails is
- *   reported, and the next boot stops the backend first again.
+ *   request that boots the backend, and those that come meanwhile, wait for the boot. A boot that fails is reported, and each request
+ *   until the next `rebootAtNextRequest` gets a 500: no backend serves it. `rebootAtNextRequest` gives the error of the boot at a request
+ *   that it ends, or undefined. A stop that fails is reported, and the next boot stops the backend first again.
  * - `holdBoot` makes the boot at the next request wait until the function that it gives is called, and gives undefined once that boot
  *   started, or when no boot waits for a request. `rebootAtNextRequest` and `close` call the functions that they find.
  * - A request that asks to upgrade its connection to a WebSocket goes to `route`: the socket controller of its route accepts the upgrade,

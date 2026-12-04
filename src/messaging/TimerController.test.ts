@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { MessageBus } from "./MessageBus.js";
+import { InProcessMessageBus, UnknownInputError } from "./InProcessMessageBus.js";
 import { TimerController } from "./TimerController.js";
 
 class Measure {
@@ -20,7 +20,11 @@ class MeasuringController extends TimerController<Measure> {
 function busDoing(execute: (dto: Measure) => Promise<unknown>) {
   const received: Measure[] = [];
   const reported: unknown[] = [];
-  const bus: MessageBus = { send: (dto: object) => { received.push(dto as Measure); return execute(dto as Measure); } };
+  const bus = new InProcessMessageBus();
+  bus.subscribe(Measure, dto => {
+    received.push(dto);
+    return execute(dto);
+  });
   return { received, reported, controller: new MeasuringController(bus, error => reported.push(error)) };
 }
 
@@ -44,15 +48,14 @@ describe("TimerController", () => {
   });
 
   test("reports to the console when nobody says where", async () => {
-    const bus: MessageBus = { send: () => Promise.reject(new Error("lost")) };
     const errors: unknown[] = [];
     const original = console.error;
     console.error = (error: unknown) => { errors.push(error); };
     try {
-      await new MeasuringController(bus).tick();
+      await new MeasuringController(new InProcessMessageBus()).tick();
     } finally {
       console.error = original;
     }
-    expect(errors).toEqual([new Error("lost")]);
+    expect(errors).toEqual([new UnknownInputError("Measure")]);
   });
 });

@@ -12,7 +12,6 @@ export type Line = { readonly shares: boolean; readonly event: EventClass<object
  * context map names only its own context and the context shared: two contexts never name each other.
  */
 export function when<E extends object>(event: EventClass<E>, events: (event: E) => object[]): Line {
-  // The line reads only its event: another event gives none.
   return { shares: false, event, events: (heard: unknown) => heard instanceof event ? events(heard) : [] };
 }
 

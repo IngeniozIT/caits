@@ -27,12 +27,17 @@ export type Schedule = (every: number, turn: () => void) => () => void;
 /** The longest delay of setInterval, about 24 days: Node runs a timer with a longer one every millisecond. */
 const MAX_EVERY = 2 ** 31 - 1;
 
-/** Waits until the work ends, or the signal aborts. */
-const untilEndOrAbort = (work: Promise<unknown>, signal: AbortSignal) => new Promise<void>(resolve => {
-  signal.addEventListener("abort", () => { resolve(); });
-  if (signal.aborted) resolve();
-  void work.then(() => { resolve(); });
-});
+const untilEndOrAbort = async (work: Promise<unknown>, signal: AbortSignal) => {
+  const { promise: aborted, resolve: abort } = Promise.withResolvers<void>();
+  const onAbort = () => { abort(); };
+  signal.addEventListener("abort", onAbort);
+  if (signal.aborted) abort();
+  try {
+    await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+};
 
 const everyInterval: Schedule = (every, turn) => {
   const timer = setInterval(turn, every);

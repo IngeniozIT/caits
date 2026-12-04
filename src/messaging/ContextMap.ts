@@ -20,7 +20,6 @@ export type Translation =
  * input DTOs. A context map names only its own context and the context shared: two contexts never name each other.
  */
 export function when<E extends DomainEvent>(event: EventClass<E>, inputs: (event: E, envelope: Envelope) => object[]): Translation {
-  // The line reads only its event: another event gives no input.
   return { kind: "hears", event, inputs: (heard, envelope) => heard instanceof event ? inputs(heard, envelope) : [] };
 }
 

@@ -9,7 +9,6 @@ export type Listening = (event: DomainEvent) => void;
 
 /** A line of an event controller: when a handler publishes this event, the controller writes its message to a room. */
 export function on<E extends DomainEvent>(event: EventClass<E>, tell: (event: E) => void): Listening {
-  // The line reads only its event.
   return heard => { if (heard instanceof event) tell(heard); };
 }
 

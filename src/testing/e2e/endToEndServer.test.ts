@@ -134,10 +134,11 @@ describe("the server of the app of a worker of the end-to-end tests", () => {
     const server = await started({ root: await projectWith(APP) });
     await server.startTest({});
     await seen(server);
-    const work = vi.fn(() => Promise.resolve());
+    let ran = false;
+    const work = () => { ran = true; return Promise.resolve(); };
 
     await expect(server.beforeBoot(work)).rejects.toThrow(new Error("The backend of the test booted already: its first request came. A test runs beforeBoot before its first request, a page or a request of `request`."));
-    expect(work).not.toHaveBeenCalled();
+    expect(ran).toBe(false);
   });
 
   test("a work that fails fails beforeBoot, and the boot waits for it no more", async () => {
@@ -181,9 +182,12 @@ describe("the server of the app of a worker of the end-to-end tests", () => {
     await expect(fetch(server.url)).rejects.toThrow();
   });
 
-  test("a server that ends as it starts, or as it answers a test, fails with what it printed", async () => {
+  test("a server that ends as it starts fails with what it printed", async () => {
     const root = await projectWith('console.error("Cannot find module zod"); process.exit(3);\n');
     await expect(startEndToEndServer({ root })).rejects.toThrow("The server of the app ended as it started, with 3:\nCannot find module zod\n");
+  });
+
+  test("a server that ends as it answers a test fails with what it printed", async () => {
     const dying = await startEndToEndServer({ root: await projectWith('process.send({ port: 1 }); process.on("message", () => { process.exit(4); });\n') });
     await expect(dying.startTest({})).rejects.toThrow("The server of the app ended as the test started, with 4:\n");
     await dying.stop();
@@ -200,9 +204,12 @@ describe("the server of the app of a worker of the end-to-end tests", () => {
     await expect(step(server)).rejects.toThrow(`The server of the app ended ${doing}, with 5:\n`);
   });
 
-  test("runs the build of its build folder, CAITS_OUT_DIR as quality/caits/vite.ts writes it, or dist; one that is missing says how to build it", async () => {
+  test("runs the build of its build folder, CAITS_OUT_DIR as quality/caits/vite.ts writes it, or dist", async () => {
     const server = await started({ root: await projectWith(APP, "node_modules/.caits/check/test-e2e"), outDir: "node_modules/.caits/check/test-e2e" });
     expect((await seen(server)).fake).toBeNull();
+  });
+
+  test("a build that is missing says how to build it", async () => {
     await expect(startEndToEndServer({ root: await newDirectory() })).rejects.toThrow("dist/index.mjs is missing: the end-to-end tests run on the production build. Run them with `npm run test:e2e`, which builds the app first, or run `npm run build` first.");
   });
 });

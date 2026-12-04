@@ -17,6 +17,9 @@ export declare function kernel(options?: KernelOptions): Plugin[];
  */
 export declare function testVariables(): Record<string, string | undefined>;
 
+/** The folder of the stylesheets of the app, from its root: the load path of Sass, which the architecture check reads too. */
+export declare const STYLE_FOLDER: string;
+
 /** Makes @marko/run write the types of the routes whole: `caits check` runs the checks at once, and some of them read these types. */
 export declare function wholeRouteTypes(): Plugin;
 

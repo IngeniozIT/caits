@@ -39,17 +39,33 @@ function newExample(page = "<h1>Example</h1>"): string {
 const DEFAULTS = [".gitattributes", "architecture.mjs","eslint.js", "imports.mjs", "marko-modules.d.ts", "playwright.ts", "stryker.mjs", "tsconfig.json", "tsconfig.mutation.json", "vite.ts"].map(file => `quality/caits/${file}`);
 
 describe("init", () => {
-  test("makes a project in a new folder: the files of the project (AGENTS.md for the AI agents), the defaults of CAITS, the folders of the contexts and package.json", () => {
+  /** The files of the project that init writes in a new project, the code aside. */
+  const PROJECT_FILES = [
+    ".gitignore", ".infra/.env.example", ".infra/dev.env", ".infra/e2e.env", ".infra/prod.env", ".infra/test.env", ".nvmrc", "AGENTS.md", "quality/architecture.mjs",
+    "quality/eslint.config.js", "quality/imports.mjs", "quality/playwright.config.ts", "quality/stryker.config.mjs", "quality/vite.config.ts", "tsconfig.json"
+  ];
+
+  test("makes a project in a new folder: writes the files of the project (AGENTS.md for the AI agents), the first page and the defaults of CAITS", () => {
+    const report = init(join(newFolder(), "My App"), "github:owner/caits#v9");
+
+    expect([...report.written].sort()).toEqual([...PROJECT_FILES, "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS].sort());
+    expect(report).toMatchObject({ kept: [], ignored: [], values: [] });
+  });
+
+  test("makes the folders of the contexts", () => {
     const root = join(newFolder(), "My App");
 
-    const report = init(root, "github:owner/caits#v9");
+    init(root, "github:owner/caits#v9");
 
-    expect(report.written).toEqual(expect.arrayContaining([
-      ".gitignore", ".nvmrc", ".infra/.env.example", ".infra/dev.env", ".infra/prod.env", ".infra/e2e.env", ".infra/test.env", "AGENTS.md", "tsconfig.json", "quality/architecture.mjs", "quality/eslint.config.js", "quality/imports.mjs", "quality/vite.config.ts", "src/routes/_frontend/+page.marko", "test/e2e/home.spec.ts", ...DEFAULTS
-    ]));
-    expect(report).toMatchObject({ kept: [], ignored: [], values: [] });
     expect(existsSync(join(root, "src/backend"))).toBe(true);
     expect(existsSync(join(root, "src/frontend"))).toBe(true);
+  });
+
+  test("writes the package.json of the project", () => {
+    const root = join(newFolder(), "My App");
+
+    init(root, "github:owner/caits#v9");
+
     expect(packageOf(root)).toMatchObject({
       name: "my-app",
       private: true,
@@ -99,7 +115,6 @@ describe("init", () => {
       "test:quality",
       "test:e2e", "test:coverage", "test:mutation", "tdd", "check"
     ]);
-    // Plain watch mode: `--changed` ran no test when no file differed from the last commit, or out of a git repository.
     expect(packageOf(root).scripts.tdd).toBe("vitest --config quality/vite.config.ts");
   });
 
@@ -108,9 +123,7 @@ describe("init", () => {
 
     const { written } = init(root, "caits", { example: newExample() });
 
-    expect(written).toEqual(expect.arrayContaining(["src/routes/_frontend/+page.marko", "test/e2e/example.spec.ts", "quality/architecture.mjs", ...DEFAULTS]));
-    expect(written).not.toContain("test/e2e/home.spec.ts");
-    expect(written).not.toContain("README.md");
+    expect([...written].sort()).toEqual([...PROJECT_FILES, "src/routes/_frontend/+page.marko", "test/e2e/example.spec.ts", ...DEFAULTS].sort());
     expect(read(root, "src/routes/_frontend/+page.marko")).toBe("<h1>Example</h1>");
     expect(packageOf(root)).toMatchObject({
       dependencies: { "a-font": "^1.0.0", marko: SUGGESTED.dependencies.marko },
@@ -138,10 +151,95 @@ describe("init", () => {
     expect(packageOf(root).dependencies).toMatchObject({ "a-font": "^1.0.0" });
   });
 
-  test("without the example, writes nothing: a source that git cannot get, or a folder without src/", () => {
+  test("gets CAITS from npm: this version, or a later one with the same minor version", () => {
+    expect(SOURCE).toBe(`^${VERSION}`);
+  });
+
+  test("gets the example of the tag of this version of CAITS", () => {
+    expect(EXAMPLE_SOURCE).toBe(`https://github.com/IngeniozIT/caits-example.git#v${VERSION}`);
+  });
+
+  /** A project without CAITS: its package.json, its tsconfig.json and its .gitignore. */
+  function projectWithoutCaits() {
+    const root = newFolder();
+    write(root, "package.json", JSON.stringify({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x" }, devDependencies: { marko: "^5.0.0" } }));
+    write(root, "tsconfig.json", "{}");
+    write(root, ".gitignore", "node_modules/\nmine/\n");
+    return root;
+  }
+
+  test("adds CAITS to a project: keeps its files", () => {
+    const root = projectWithoutCaits();
+
+    const report = init(root, "caits");
+
+    expect(report.kept).toEqual(["tsconfig.json"]);
+    expect(read(root, "tsconfig.json")).toBe("{}");
+  });
+
+  test("adds CAITS to a project: adds to .gitignore the lines that it lacks", () => {
+    const root = projectWithoutCaits();
+
+    const report = init(root, "caits");
+
+    expect(report.ignored).toContain("dist/");
+    expect(report.ignored).not.toContain("node_modules/");
+    expect(read(root, ".gitignore")).toMatch(/^node_modules\/\nmine\/\n\n# CAITS\ndist\/\n/);
+  });
+
+  test("adds CAITS to a project: tells the values of package.json that differ from those of CAITS", () => {
+    const report = init(projectWithoutCaits(), "caits");
+
+    expect(report.values).toEqual([
+      { key: "type", project: "commonjs", caits: "module" },
+      { key: "scripts.test", project: "jest", caits: "vitest run --config quality/vite.config.ts" },
+      { key: "dependencies.marko", project: "^5.0.0", caits: SUGGESTED.dependencies.marko }
+    ]);
+  });
+
+  test("adds CAITS to a project: keeps the values of package.json, and adds those that it lacks", () => {
+    const root = projectWithoutCaits();
+
+    init(root, "caits");
+
+    const written = packageOf(root);
+    expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev --env .infra/dev.env" } });
+    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws, zod: SUGGESTED.dependencies.zod });
+    expect(written.devDependencies.marko).toBe("^5.0.0");
+  });
+
+  test("adds CAITS to a project with the indentation of its package.json", () => {
+    const root = newFolder();
+    write(root, "package.json", '{\n\t"name": "old"\n}\n');
+
+    init(root, "caits");
+
+    expect(read(root, "package.json")).toBe(`${JSON.stringify(packageOf(root), null, "\t")}\n`);
+  });
+
+  test("a second run changes no file of the project", () => {
+    const root = newFolder();
+    init(root, "caits");
+    write(root, "quality/eslint.config.js", "export default [];\n");
+    const before = read(root, "package.json");
+
+    const report = init(root, "caits");
+
+    expect(report).toMatchObject({ written: [], ignored: [], values: [] });
+    expect(read(root, "quality/eslint.config.js")).toBe("export default [];\n");
+    expect(read(root, "package.json")).toBe(before);
+  });
+
+  test("without the example, writes nothing: a source that git cannot get", () => {
     const root = join(newFolder(), "app");
 
     expect(() => init(root, "caits", { example: `file://${join(newFolder(), "none")}#v1` })).toThrow(/^git cannot get the example from file:.*#v1:\n./s);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  test("without the example, writes nothing: a folder without src/", () => {
+    const root = join(newFolder(), "app");
+
     expect(() => init(root, "caits", { example: newFolder() })).toThrow(/is not an example of CAITS: it has no folder src\//);
     expect(existsSync(root)).toBe(false);
   });
@@ -178,51 +276,6 @@ describe("init", () => {
     expect(() => init(root, "caits")).toThrow(join(root, "package.json"));
     expect(() => init(root, "caits")).toThrow(problem);
     expect(readdirSync(root)).toEqual(["package.json"]);
-  });
-
-  test("gets CAITS from npm: this version, or a later one with the same minor version", () => {
-    expect(SOURCE).toBe(`^${VERSION}`);
-  });
-
-  test("gets the example of the tag of this version of CAITS", () => {
-    expect(EXAMPLE_SOURCE).toBe(`https://github.com/IngeniozIT/caits-example.git#v${VERSION}`);
-  });
-
-  test("adds CAITS to a project: keeps its files and its values, and tells which ones differ", () => {
-    const root = newFolder();
-    write(root, "package.json", JSON.stringify({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x" }, devDependencies: { marko: "^5.0.0" } }));
-    write(root, "tsconfig.json", "{}");
-    write(root, ".gitignore", "node_modules/\nmine/\n");
-
-    const report = init(root, "caits");
-
-    expect(report.kept).toEqual(["tsconfig.json"]);
-    expect(read(root, "tsconfig.json")).toBe("{}");
-    expect(report.ignored).toContain("dist/");
-    expect(report.ignored).not.toContain("node_modules/");
-    expect(read(root, ".gitignore")).toMatch(/^node_modules\/\nmine\/\n\n# CAITS\ndist\/\n/);
-    expect(report.values).toEqual([
-      { key: "type", project: "commonjs", caits: "module" },
-      { key: "scripts.test", project: "jest", caits: "vitest run --config quality/vite.config.ts" },
-      { key: "dependencies.marko", project: "^5.0.0", caits: SUGGESTED.dependencies.marko }
-    ]);
-    const written = packageOf(root);
-    expect(written).toMatchObject({ name: "old", type: "commonjs", scripts: { test: "jest", other: "x", dev: "caits dev --env .infra/dev.env" } });
-    expect(written.dependencies).toEqual({ "@marko/run": SUGGESTED.dependencies["@marko/run"], ws: SUGGESTED.dependencies.ws, zod: SUGGESTED.dependencies.zod });
-    expect(written.devDependencies.marko).toBe("^5.0.0");
-  });
-
-  test("a second run changes no file of the project, and writes the defaults again", () => {
-    const root = newFolder();
-    init(root, "caits");
-    write(root, "quality/eslint.config.js", "export default [];\n");
-    const before = read(root, "package.json");
-
-    const report = init(root, "caits");
-
-    expect(report).toMatchObject({ written: DEFAULTS, ignored: [], values: [] });
-    expect(read(root, "quality/eslint.config.js")).toBe("export default [];\n");
-    expect(read(root, "package.json")).toBe(before);
   });
 });
 
@@ -268,7 +321,7 @@ describe("update", () => {
     write(root, "quality/caits/old.js", "a default that CAITS no longer gives\n");
     write(root, "quality/caits/former/old.js", "a default in a folder that CAITS no longer gives\n");
 
-    expect(update(root)).toEqual(DEFAULTS);
+    expect(update(root)).toEqual(["quality/caits/eslint.js"]);
 
     expect(read(root, "quality/caits/eslint.js")).toMatch(new RegExp(`^// CAITS ${VERSION} wrote this file\\. Do not change it`));
     expect(read(root, "quality/caits/.gitattributes")).toMatch(new RegExp(`^# CAITS ${VERSION} wrote this file\\. Do not change it`));
@@ -282,7 +335,7 @@ describe("update", () => {
     const before = new Date("2020-01-01T00:00:00Z");
     for (const file of DEFAULTS) utimesSync(join(root, file), before, before);
 
-    expect(update(root)).toEqual(DEFAULTS);
+    expect(update(root)).toEqual([]);
 
     for (const file of DEFAULTS) expect(statSync(join(root, file)).mtime).toEqual(before);
   });
@@ -315,15 +368,23 @@ describe("update", () => {
     expect(attributes).toBe([...DEFAULTS.map(file => `${file}: linguist-generated: set\n`), "quality/vite.config.ts: linguist-generated: unspecified\n"].join(""));
   });
 
-  test("the versions of the defaults tell whether quality/caits/ comes from the installed CAITS", () => {
+  test("without quality/caits/, the defaults have no version", () => {
+    expect(defaultsVersions(newFolder())).toEqual([]);
+  });
+
+  test("after an update, the defaults have the version of the installed CAITS", () => {
     const root = newFolder();
-    expect(defaultsVersions(root)).toEqual([]);
-
     update(root);
-    expect(defaultsVersions(root)).toEqual([VERSION]);
 
+    expect(defaultsVersions(root)).toEqual([VERSION]);
+  });
+
+  test("defaults that two versions of CAITS wrote have both versions", () => {
+    const root = newFolder();
+    update(root);
     write(root, "quality/caits/vite.ts", read(root, "quality/caits/vite.ts").replace(`CAITS ${VERSION}`, "CAITS 0.0.1"));
-    expect(defaultsVersions(root)).toEqual(expect.arrayContaining([VERSION, "0.0.1"]));
+
+    expect(defaultsVersions(root)).toEqual([VERSION, "0.0.1"]);
   });
 
   test("a default whose first line is not the mark of CAITS comes from an unknown version", () => {
@@ -415,14 +476,20 @@ describe("update", () => {
       expect(packageOf(root).scripts).toMatchObject({ build: "node build.js", "test:unit": "vitest run --project 'back:*'" });
     });
 
-    test("keeps the indentation of the file, and writes it only when it changes", () => {
+    test("keeps the indentation of the file", () => {
       const root = newFolder();
       init(root, "caits");
       const { scripts: { tdd: _tdd, ...scripts }, ...project } = packageOf(root);
       write(root, "package.json", `${JSON.stringify({ ...project, scripts }, null, "\t")}\n`);
 
       updatePackage(root);
+
       expect(read(root, "package.json")).toBe(`${JSON.stringify(packageOf(root), null, "\t")}\n`);
+    });
+
+    test("writes the file only when it changes", () => {
+      const root = newFolder();
+      init(root, "caits");
       const past = new Date(2020, 0, 1);
       utimesSync(join(root, "package.json"), past, past);
 
@@ -445,6 +512,9 @@ describe("update", () => {
     write(root, "package.json", JSON.stringify({ dependencies, devDependencies: { ...devDependencies, marko } }));
 
     expect(missingPackages(root)).toEqual({ dependencies: [], devDependencies: [`@stryker-mutator/vitest-runner@${runner}`] });
+  });
+
+  test("needs no package in a folder without package.json", () => {
     expect(missingPackages(newFolder())).toEqual({ dependencies: [], devDependencies: [] });
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { FrontendEventBus } from "../messaging/FrontendEventBus.js";
+import { InProcessMessageBus } from "../messaging/InProcessMessageBus.js";
 import { createStore } from "./createStore.js";
 import { defineStore, on } from "./defineStore.js";
 import { follow } from "./follow.js";
@@ -10,7 +11,7 @@ class ValueSet {
 
 const setup = () => {
   const events = new FrontendEventBus<object>();
-  const store = createStore(defineStore(1, [on(ValueSet, { reduce: (_state, event) => event.value })]), { events, bus: { send: () => Promise.resolve(undefined as never) } });
+  const store = createStore(defineStore(1, [on(ValueSet, { reduce: (_state, event) => event.value })]), { events, bus: new InProcessMessageBus() });
   const shown: string[] = [];
   return { events, store, shown, show: (view: string) => { shown.push(view); } };
 };
@@ -36,16 +37,23 @@ describe("follow", () => {
     expect(shown).toEqual(["value 1", "value 2", "value 3"]);
   });
 
-  test("shows nothing more once stopped, and no longer listens to the store", () => {
+  test("shows nothing more once stopped", () => {
     const { events, store, shown, show } = setup();
-    const baseline = store.subscriberCount();
     const stop = follow(store, present, show);
-    expect(store.subscriberCount()).toBe(baseline + 1);
 
     stop();
     events.publish(new ValueSet(2));
 
     expect(shown).toEqual(["value 1"]);
+  });
+
+  test("no longer listens to the store once stopped", () => {
+    const { store, show } = setup();
+    const baseline = store.subscriberCount();
+    const stop = follow(store, present, show);
+
+    stop();
+
     expect(store.subscriberCount()).toBe(baseline);
   });
 });

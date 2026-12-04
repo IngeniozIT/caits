@@ -51,25 +51,37 @@ describe("Request", () => {
       expect(given).toBeLessThan(2 * MAX_BODY_SIZE);
     });
 
-    test("is read up to 1 MB exactly, or up to the size that the controller gives, which the first call sets", async () => {
-      const ofSize = (size: number) => json(`"${"a".repeat(size - 2)}"`);
+    const ofSize = (size: number) => json(`"${"a".repeat(size - 2)}"`);
+
+    test("is read up to 1 MB exactly", async () => {
       expect(await ofSize(MAX_BODY_SIZE).content()).toHaveLength(MAX_BODY_SIZE - 2);
+    });
+
+    test("is read up to the size that the controller gives, and refused beyond", async () => {
       expect(await ofSize(10).content({ maxSize: 10 })).toBe("aaaaaaaa");
+      await expect(ofSize(11).content({ maxSize: 10 })).rejects.toThrow("The body is larger than 10 bytes");
+    });
+
+    test("keeps the size of its first call", async () => {
       const tooLarge = ofSize(11);
-      await expect(tooLarge.content({ maxSize: 10 })).rejects.toThrow("The body is larger than 10 bytes");
+      await tooLarge.content({ maxSize: 10 }).catch(() => undefined);
+
       await expect(tooLarge.content({ maxSize: 20 })).rejects.toThrow("The body is larger than 10 bytes");
     });
 
-    test("is read when the bytes of a character come in two chunks, and refused when the body stops inside a character", async () => {
-      const streamOf = (...chunks: number[][]) => new Request(new globalThis.Request("http://localhost/", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk)); controller.close(); } }),
-        duplex: "half"
-      } as RequestInit));
-      const [quote, firstByteOfE, secondByteOfE] = [0x22, 0xc3, 0xa9];
+    const streamOf = (...chunks: number[][]) => new Request(new globalThis.Request("http://localhost/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk)); controller.close(); } }),
+      duplex: "half"
+    } as RequestInit));
+    const [quote, firstByteOfE, secondByteOfE] = [0x22, 0xc3, 0xa9];
 
+    test("is read when the bytes of a character come in two chunks", async () => {
       expect(await streamOf([quote, firstByteOfE], [secondByteOfE, quote]).content()).toBe("é");
+    });
+
+    test("is refused when the body stops inside a character", async () => {
       await expect(streamOf([0x31, firstByteOfE]).content()).rejects.toThrow("Invalid JSON");
     });
 
@@ -129,12 +141,16 @@ describe("Request", () => {
       expect(await post(new URLSearchParams({ language: "fr" }), { "sec-fetch-site": site }).content()).toEqual({ language: "fr" });
     });
 
-    test("is read up to 1 MB by default, or up to the size that the controller gives, and refused beyond", async () => {
-      const ofSize = (size: number) => post(`a=${"b".repeat(size - 2)}`, { "content-type": "application/x-www-form-urlencoded" });
-      expect(((await ofSize(MAX_BODY_SIZE).content()) as { a: string }).a).toHaveLength(MAX_BODY_SIZE - 2);
-      await expect(ofSize(MAX_BODY_SIZE + 1).content()).rejects.toThrow("The body is larger than 1048576 bytes");
-      expect(await ofSize(10).content({ maxSize: 10 })).toEqual({ a: "bbbbbbbb" });
-      const attempt = ofSize(11).content({ maxSize: 10 });
+    const formOfSize = (size: number) => post(`a=${"b".repeat(size - 2)}`, { "content-type": "application/x-www-form-urlencoded" });
+
+    test("is read up to 1 MB by default, and refused beyond", async () => {
+      expect(((await formOfSize(MAX_BODY_SIZE).content()) as { a: string }).a).toHaveLength(MAX_BODY_SIZE - 2);
+      await expect(formOfSize(MAX_BODY_SIZE + 1).content()).rejects.toThrow("The body is larger than 1048576 bytes");
+    });
+
+    test("is read up to the size that the controller gives, and refused beyond", async () => {
+      expect(await formOfSize(10).content({ maxSize: 10 })).toEqual({ a: "bbbbbbbb" });
+      const attempt = formOfSize(11).content({ maxSize: 10 });
       await expect(attempt).rejects.toBeInstanceOf(BodyTooLargeError);
       await expect(attempt).rejects.toThrow("The body is larger than 10 bytes");
     });

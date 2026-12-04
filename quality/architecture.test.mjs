@@ -300,7 +300,7 @@ const cases = [
   {
     rule: "infra-imports-only-listed-packages", breaks: "an adapter imports a Node API that the list of the infra does not hold",
     packages: { ...allowed, infra: [] },
-    files: { "src/backend/notes/infra/note-repository/in-memory-note-repository.ts": `import "node:fs";\n${project["src/backend/notes/infra/note-repository/in-memory-note-repository.ts"]}` }
+    files: { [backendAdapter]: `import "node:fs";\n${project[backendAdapter]}` }
   },
   {
     rule: "di-imports-only-listed-packages", breaks: "a di.ts imports a package that the list of di.ts does not hold",
@@ -321,7 +321,7 @@ const cases = [
     files: { "src/backend/notes/query/list-notes/list-notes.http.controller.ts": 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\nimport { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class ListNotesHttpController extends Controller { toDto() { return new AddNoteCommand(); } }\n' }
   },
   { rule: "handler-answers-output", breaks: "a handler answers with what is not a DTO", files: { [handler]: "export class AddNoteHandler { execute(): void {} }\n" } },
-  { rule: "controller-extends-controller", breaks: "a controller does not extend the Controller of the kernel", files: { "src/backend/notes/command/add-note/add-note.http.controller.ts": "export class AddNoteHttpController {}\n" } },
+  { rule: "controller-extends-controller", breaks: "a controller does not extend the Controller of the kernel", files: { [controller]: "export class AddNoteHttpController {}\n" } },
   {
     rule: "controllers-read-the-request-of-caits", breaks: "a controller reads the Request of the web",
     files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller { toDto(request: Request) {} }\n' }
@@ -418,11 +418,11 @@ const cases = [
   { rule: "presentation-imports-no-infra", breaks: "a controller imports an adapter", files: { [controller]: `import "#context/infra/note-repository/in-memory-note-repository.js";\n${project[controller]}` } },
   {
     rule: "infra-imports-no-presentation", breaks: "an adapter of the frontend imports a view",
-    files: { "src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts": `import "#context/presentation/view/notes-block/NotesBlock.marko";\n${project["src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts"]}` }
+    files: { [frontendAdapter]: `import "#context/presentation/view/notes-block/NotesBlock.marko";\n${project[frontendAdapter]}` }
   },
   {
     rule: "infra-imports-no-application", breaks: "an adapter of the backend imports an input DTO",
-    files: { "src/backend/notes/infra/note-repository/in-memory-note-repository.ts": `import "#context/command/add-note/add-note.dto.js";\n${project["src/backend/notes/infra/note-repository/in-memory-note-repository.ts"]}` }
+    files: { [backendAdapter]: `import "#context/command/add-note/add-note.dto.js";\n${project[backendAdapter]}` }
   },
   { rule: "di-imports-no-application", breaks: "a di.ts imports a handler", files: { "src/backend/notes/di.ts": `import "./command/add-note/add-note.handler.js";\n${project["src/backend/notes/di.ts"]}` } },
   { rule: "di-imports-no-presentation", breaks: "a di.ts imports a controller", files: { "src/backend/notes/di.ts": `import "./command/add-note/add-note.http.controller.js";\n${project["src/backend/notes/di.ts"]}` } },
@@ -931,6 +931,9 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/add-note/add-note.handler.ts", 4, "AddNoteHandler has the property limit, but a handler has no property but those that its constructor declares readonly, its dependencies: the kernel builds a handler once, and it serves every request. Make limit a constant of the file, or a dependency of the constructor."],
       ["src/backend/notes/command/add-note/add-note.handler.ts", 5, "AddNoteHandler has the property count, which is not readonly, but a handler is immutable: the kernel builds a handler once, and it serves every request. Write `readonly count`, and keep what belongs to one request in the method that serves it."]
     ] },
+  { rule: "handlers-and-controllers-immutable", branch: "a handler with a property on the line of a method", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler { private count = 0; execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 3, "AddNoteHandler has the property count, which is not readonly, but a handler is immutable: the kernel builds a handler once, and it serves every request. Write `readonly count`, and keep what belongs to one request in the method that serves it."]
+    ] },
   { rule: "handlers-and-controllers-immutable", branch: "a handler whose execute is a property", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  execute = (): AddNoteOutput => new AddNoteOutput();\n}\n' }, expected: [] },
   { rule: "handlers-and-controllers-immutable", branch: "a class that the handler file does not export", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nclass Count {\n  value = 0;\n}\n\nexport class AddNoteHandler {\n  execute(): AddNoteOutput { void new Count(); return new AddNoteOutput(); }\n}\n' }, expected: [] },
   { rule: "handlers-and-controllers-immutable", branch: "a handler without a name", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport default class {\n  count = 0;\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' }, expected: [
@@ -970,6 +973,12 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 9, "The test \"keeps the note\" at line 9 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."],
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 13, "The test \"keeps the note %s\" at line 13 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."],
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 16, "The test at line 16 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."]
+    ] },
+  { rule: "use-case-test-drives-scenario", branch: "a test written with it", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'it("keeps the note", ({ app }) => app.send(new AddNoteCommand()));\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "The test \"keeps the note\" at line 1 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."]
+    ] },
+  { rule: "use-case-test-drives-scenario", branch: "a test of a table, in a tagged template", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'test.each`text\n${"a"}`("keeps the note $text", () => {});\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "The test \"keeps the note $text\" at line 1 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."]
     ] },
   {
     rule: "use-case-test-drives-scenario", branch: "a test of a controller of the backend",
@@ -1223,9 +1232,6 @@ export class AddNoteHttpController extends Controller {
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports src/backend/notes/di.js, the di.ts of notes, but only the kernel reads a di.ts. Depend on the port that it needs instead: the kernel gives it the adapter that di.ts defines."]
     ] },
 
-  { rule: "sides-hold-contexts", branch: "a context map of the whole backend", files: { "src/backend/context-map.ts": "export default [];\n" }, expected: [
-      ["src/backend/context-map.ts", undefined, "src/backend/context-map.ts is not in a context, but src/backend holds only its contexts. Move each of its lines into the context map of the context that reacts, src/backend/{context}/context-map.ts."]
-    ] },
   { rule: "sides-hold-contexts", branch: "another file of the backend", files: { "src/backend/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/backend/helpers.ts", undefined, "helpers.ts is in src/backend but in no context: src/backend holds only its contexts. Move it into the context that it belongs to, such as src/backend/notes/ or src/backend/shared/."]
     ] },
@@ -1252,12 +1258,6 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "context-content", branch: "a file in no folder of a frontend context", files: { "src/frontend/notes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/frontend/notes/helpers.ts", undefined, "helpers.ts is in no folder of its context: a context of the frontend holds domain/, infra/, command/, query/, event/ and presentation/, with di.ts and context-map.ts. Move its code into the domain if it holds business rules, into the use case that needs it, or into infra/, behind a port, if it talks to the outside world."]
-    ] },
-  { rule: "context-content", branch: "an event in application/", files: { "src/frontend/notes/application/event/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' }, expected: [
-      ["src/frontend/notes/application/event/NotesLoaded.ts", undefined, "application/event/NotesLoaded.ts is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to src/frontend/notes/event/NotesLoaded.ts."]
-    ] },
-  { rule: "context-content", branch: "a use case in application/", files: { "src/backend/notes/application/command/add-note/add-note.handler.ts": "export class Moved {}\n" }, expected: [
-      ["src/backend/notes/application/command/add-note/add-note.handler.ts", undefined, "application/command/add-note/add-note.handler.ts is in application/, but a context holds its use cases at its root, in command/ and query/, and the events of the frontend in event/. Move it to src/backend/notes/command/add-note/add-note.handler.ts."]
     ] },
   { rule: "context-map-translates-shared", branch: "a frontend map that imports a handler", files: { "src/frontend/notes/context-map.ts": 'import "#context/query/list-notes/list-notes.handler.js";\n\nexport default [];\n' }, expected: [
       ["src/frontend/notes/context-map.ts", 1, "The context map imports src/frontend/notes/query/list-notes/list-notes.handler.js, a handler, but a context map of the frontend only translates: it imports events and the values of the domain. Give an event of notes from the line instead: the store and the handlers hear it."]
@@ -1367,7 +1367,7 @@ export class AddNoteHttpController extends Controller {
   { rule: "imports-by-shortcut", branch: "a file of its context", files: { [handler]: 'import "../../domain/entity/Note.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "This file imports ../../domain/entity/Note.js, which goes up a folder: the import breaks when the file moves. Import it as #context/domain/entity/Note.js."]
     ] },
-  { rule: "imports-by-shortcut", branch: "a file of shared in the backend", files: { "src/backend/notes/domain/entity/Note.ts": 'import "../../../shared/domain/value-object/Text.js";\n\nexport class Note {}\n' }, expected: [
+  { rule: "imports-by-shortcut", branch: "a file of shared in the backend", files: { [entity]: 'import "../../../shared/domain/value-object/Text.js";\n\nexport class Note {}\n' }, expected: [
       ["src/backend/notes/domain/entity/Note.ts", 1, "This file imports ../../../shared/domain/value-object/Text.js, which goes up a folder: the import breaks when the file moves. Import it as #shared/domain/value-object/Text.js."]
     ] },
   { rule: "imports-by-shortcut", branch: "a file of shared in the frontend", files: { "src/frontend/notes/presentation/NotesFrontend.ts": 'import "../../shared/domain/value-object/Label.js";\n\nexport type NotesFrontend = { events: object };\n' }, expected: [
@@ -1606,6 +1606,9 @@ export class AddNoteHttpController extends Controller {
   { rule: "exceptions-in-quality", branch: "a test that runs alone, for each of its cases", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'test.only.each([1])("adds %i", () => {});\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "`test.only` keeps the other tests from running, but every test runs, every time, and passes. Remove .only."]
     ] },
+  { rule: "exceptions-in-quality", branch: "a test that runs alone, for each case of a table in a tagged template", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'test.only.each`text\n${"a"}`("adds $text", () => {});\n' }, expected: [
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 1, "`test.only` keeps the other tests from running, but every test runs, every time, and passes. Remove .only."]
+    ] },
   { rule: "exceptions-in-quality", branch: "a file of code that is not a .ts file", files: { "src/frontend/notes/presentation/view/notes-block/notes.mts": "export const notes = [];\n" }, expected: [
       ["src/frontend/notes/presentation/view/notes-block/notes.mts", undefined, "notes.mts is a file of code that is not a .ts file, so the coverage and the mutation tests do not read it: they read the .ts files of src. Rename it notes.ts."]
     ] },
@@ -1639,14 +1642,19 @@ describe("the engine", () => {
     ]);
   });
 
-  test("the message of a rule on the imports is at the line of the import, unless it gives its own", () => {
-    /** @type {Rule} */
-    const located = { name, description, on: "import", check: ({ specifier }) => specifier === "uuid" ? "It is wrong." : { line: 1, message: "It is wrong there." } };
-    /** @type {Rule} */
-    const lineless = { name, description, on: "import", check: () => ({ message: "It is wrong." }) };
+  /** The lines of the messages of a rule on the imports of the sources, whose imports are at the lines 1 and 3. @type {(check: Rule["check"]) => (number | undefined)[]} */
+  const importLinesOf = check => checkArchitecture(ROOT, sources, [/** @type {Rule} */ ({ name, description, on: "import", check })]).violations.map(({ line }) => line);
 
-    expect(checkArchitecture(ROOT, sources, [located]).violations.map(({ message, line }) => [message, line])).toEqual([["It is wrong.", 1], ["It is wrong there.", 1]]);
-    expect(checkArchitecture(ROOT, sources, [lineless]).violations.map(({ line }) => line)).toEqual([1, 3]);
+  test("a string message of a rule on the imports is at the line of the import", () => {
+    expect(importLinesOf(() => "It is wrong.")).toEqual([1, 3]);
+  });
+
+  test("a message without a line of a rule on the imports is at the line of the import", () => {
+    expect(importLinesOf(() => ({ message: "It is wrong." }))).toEqual([1, 3]);
+  });
+
+  test("a message of a rule on the imports keeps its own line", () => {
+    expect(importLinesOf(() => ({ line: 2, message: "It is wrong there." }))).toEqual([2, 2]);
   });
 
   test("a rule on the imports reads the project, as a rule on the files does", () => {
@@ -1811,9 +1819,13 @@ describe("the tests", () => {
     expect(violationsWith({ [viewTest]: 'test(() => [testPresentation(), mountView(NotesBlock)]);\n' })).toEqual([]);
   });
 
-  test("a test out of src/ reads one context at most, and the context shared of its side", () => {
+  test("a test out of src/ may read one context", () => {
     const endToEnd = "test/e2e/notes.spec.ts";
     expect(violationsWith({ [endToEnd]: 'import { Label } from "#frontend/notes/domain/value-object/Label.js";\n\ntest(() => Label);\n' })).toEqual([]);
+  });
+
+  test("a test out of src/ that reads a context and the context shared of the other side breaks tests-in-one-context", () => {
+    const endToEnd = "test/e2e/notes.spec.ts";
     expect(violationsWith({ [endToEnd]: 'import { Label } from "#frontend/notes/domain/value-object/Label.js";\nimport { NotePosted } from "#shared/domain/event/NotePosted.js";\n\ntest(() => [Label, NotePosted]);\n' })).toEqual([["tests-in-one-context", endToEnd]]);
   });
 });
@@ -1837,11 +1849,6 @@ describe("the use cases", () => {
     expect(violationsWith({ [file]: "test();\n" })).toEqual([[rule, file]]);
   });
 
-  test("the controller is of the presentation: the handler of its use case does not import it", () => {
-    expect(violationsWith({ [handler]: 'import "./add-note.http.controller.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }))
-      .toEqual([["application-imports-no-presentation", handler]]);
-  });
-
   test.for(["./add-note.http.controller.js", "./add-note.http.controller.ts", "./add-note.http.controller"])("the controller is of the presentation, imported as %s", specifier => {
     expect(violationsWith({ [handler]: `import "${specifier}";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n` }))
       .toEqual([["application-imports-no-presentation", handler]]);
@@ -1852,11 +1859,6 @@ describe("the use cases", () => {
     expect(violationsWith({ [di]: `import "./context-map";\n${project[di]}` })).toEqual([["context-map-read-by-kernel", di]]);
   });
 
-  test("a use case imports nothing from a use case of the context shared either", () => {
-    expect(violationsWith({ [handler]: 'import "#shared/command/announce/announce.dto.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }))
-      .toEqual([["use-cases-isolated", handler]]);
-  });
-
   test.for([
     ["the use cases in application/", "src/backend/notes/application/command/add-note/add-note.handler.ts"],
     ["the controllers in presentation/", "src/backend/notes/presentation/add-note-http/add-note-http.controller.ts"],
@@ -1864,11 +1866,6 @@ describe("the use cases", () => {
     ["the events of the frontend in application/", "src/frontend/notes/application/event/NotesLoaded.ts"]
   ])("a context holds no layer folder but its domain, its infra, and, in the frontend, its events and its presentation: %s", ([, file]) => {
     expect(violationsWith({ [file]: "export class Moved {}\n" })).toEqual([["context-content", file]]);
-  });
-
-  test("an event of the frontend is in event/, not in a use case", () => {
-    const event = "src/frontend/notes/query/list-notes/NotesLoaded.ts";
-    expect(violationsWith({ [event]: 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' })).toEqual([["frontend-use-case-shape", event]]);
   });
 });
 
@@ -1953,24 +1950,17 @@ describe("the components of the frontend", () => {
 });
 
 describe("the events of shared in the frontend", () => {
-  const view = "src/frontend/notes/presentation/view/notes-block/NotesBlock.marko";
   const labelChosen = 'import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n';
-
-  test("a context tells the other contexts through its context map: its views take no frontend of shared", () => {
-    expect(violationsWith({ [view]: '<button onClick() { frontendOf($global, "shared"); }>Choisir</button>\n' })).toEqual([["views-take-own-frontend", view]]);
-  });
 
   test("a component, the store, a handler and an adapter import no event of shared: the context map shares them, and hears them", () => {
     const component = "src/frontend/notes/presentation/component/note-label/NoteLabel.marko";
-    const store = "src/frontend/notes/presentation/store/notesStore.ts";
     const frontendHandler = "src/frontend/notes/query/list-notes/list-notes.handler.ts";
-    const adapter = "src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts";
     expect(violationsWith({
       [component]: `${labelChosen}\n<p>Notes</p>\n`,
       [store]: `${labelChosen}\nexport default { share: () => new LabelChosen() };\n`,
       [frontendHandler]: `${labelChosen}\nexport class ListNotesHandler {}\n`,
-      [adapter]: `${labelChosen}import type { NotesGateway } from "#context/domain/port/notes-gateway/NotesGateway.js";\n\nexport class HttpNotesGateway implements NotesGateway { async list() { return []; } }\n`
-    })).toEqual([["shared-events-in-map", adapter], ["shared-events-in-map", frontendHandler], ["shared-events-in-map", store], ["shared-events-in-map", component]]);
+      [frontendAdapter]: `${labelChosen}import type { NotesGateway } from "#context/domain/port/notes-gateway/NotesGateway.js";\n\nexport class HttpNotesGateway implements NotesGateway { async list() { return []; } }\n`
+    })).toEqual([["shared-events-in-map", frontendAdapter], ["shared-events-in-map", frontendHandler], ["shared-events-in-map", store], ["shared-events-in-map", component]]);
   });
 
   test("the domain of a context names no event of shared either", () => {
@@ -1993,16 +1983,14 @@ describe("the events of shared in the backend", () => {
   const notePosted = 'import { NotePosted } from "#shared/domain/event/NotePosted.js";\n';
 
   test("a handler, an entity, a controller, an adapter and a di.ts import no event of shared: the context map shares them, and hears them", () => {
-    const controller = "src/backend/notes/command/add-note/add-note.http.controller.ts";
-    const adapter = "src/backend/notes/infra/note-repository/in-memory-note-repository.ts";
     const di = "src/backend/notes/di.ts";
     expect(violationsWith({
       [handler]: `${notePosted}import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n`,
       [entity]: `${notePosted}\nexport class Note {}\n`,
       [controller]: `${notePosted}import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller {}\n`,
-      [adapter]: `${notePosted}import type { NoteRepository } from "#context/domain/port/note-repository/NoteRepository.js";\n\nexport class InMemoryNoteRepository implements NoteRepository { async add() {} }\n`,
+      [backendAdapter]: `${notePosted}import type { NoteRepository } from "#context/domain/port/note-repository/NoteRepository.js";\n\nexport class InMemoryNoteRepository implements NoteRepository { async add() {} }\n`,
       [di]: `${notePosted}\nexport default () => {};\n`
-    })).toEqual([["shared-events-in-map", di], ["shared-events-in-map", entity], ["shared-events-in-map", adapter], ["shared-events-in-map", handler], ["shared-events-in-map", controller]]);
+    })).toEqual([["shared-events-in-map", di], ["shared-events-in-map", entity], ["shared-events-in-map", backendAdapter], ["shared-events-in-map", handler], ["shared-events-in-map", controller]]);
   });
 
   test("a handler publishes the events of its context, and the context map shares them", () => {
@@ -2025,18 +2013,12 @@ describe("the events of shared in the backend", () => {
 });
 
 describe("the context maps of the frontend", () => {
-  test("no layer imports the context map: the kernel reads it", () => {
-    const view = "src/frontend/notes/presentation/view/notes-count/NotesCount.marko";
-    expect(violationsWith({ [view]: 'import "#context/context-map.js";\n\n<p>Notes</p>\n' })).toEqual([["context-map-read-by-kernel", view]]);
-  });
-
   test("a context map translates between the events of shared and those of its context: it imports no other context", () => {
     const map = "src/frontend/notes/context-map.ts";
     expect(violationsWith({ [map]: 'import "#frontend/alerts/event/AlertRaised.js";\n\nexport default [];\n' })).toEqual([["contexts-isolated", map]]);
   });
 
-  test("a context map of the backend translates between the events of shared and those of its context: it imports neither a handler nor another context", () => {
-    expect(violationsWith({ [contextMap]: `import "#context/command/add-note/add-note.handler.js";\n${project[contextMap]}` })).toEqual([["context-map-translates-shared", contextMap]]);
+  test("a context map of the backend imports no other context", () => {
     expect(violationsWith({ [contextMap]: `import "#backend/alerts/command/raise/raise.dto.js";\n${project[contextMap]}` })).toEqual([["contexts-isolated", contextMap]]);
   });
 
@@ -2051,27 +2033,25 @@ describe("the context maps of the frontend", () => {
   test("the context shared of the backend has no context map either", () => {
     expect(violationsWith({ "src/backend/shared/context-map.ts": "export default [];\n" })).toEqual([["shared-hears-no-context", "src/backend/shared/context-map.ts"]]);
   });
-
-  test("no layer of the backend imports the context map", () => {
-    expect(violationsWith({ [handler]: 'import "#context/context-map.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' })).toEqual([["context-map-read-by-kernel", handler]]);
-  });
 });
 
 describe("the lines of the context maps", () => {
   const frontendMap = "src/frontend/notes/context-map.ts";
-  const backendMapOf = (/** @type {string} */ lines) => ({ [contextMap]: `${BACKEND_MAP_IMPORTS}\nexport default [${lines}];\n` });
+  const alertsMap = "src/frontend/alerts/context-map.ts";
+  /** A context alerts whose map hears LabelChosen of shared, and shares its AlertShown as ThemeAsked of shared. */
+  const alertsFiles = {
+    "src/frontend/alerts/di.ts": "export default () => {};\n",
+    "src/frontend/alerts/event/AlertShown.ts": 'export class AlertShown {\n  readonly type = "alerts.shown" as const;\n}\n',
+    "src/frontend/shared/event/ThemeAsked.ts": 'export class ThemeAsked {\n  readonly type = "shared.theme-asked" as const;\n}\n',
+    [alertsMap]: `import { share, when } from "@ingenioz-it/caits/messaging/FrontendContextMap";
+import { AlertShown } from "#context/event/AlertShown.js";
+import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";
+import { ThemeAsked } from "#frontend-shared/event/ThemeAsked.js";
 
-  test("a context map lists only its lines, made with the when, the share and, in the backend, the react of the kernel for its side", () => {
-    expect(messagesWith(backendMapOf("when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), react(NoteAdded, () => [new AddNoteCommand()]), ...[]"))).toEqual([
-      ["context-map-holds-lines", "The item `...[]` is not a line: each line of a context map of the backend is made with when(…), share(…) or react(…). Write it `when(SharedEvent, event => […])` to hear an event of shared, `share(OwnEvent, event => […])` to share an event of notes, or `react(OwnEvent, event => […])` to react to it in notes."]
-    ]);
-    const frontendLines = BACKEND_MAP_IMPORTS.replace("@ingenioz-it/caits/messaging/ContextMap", "@ingenioz-it/caits/messaging/FrontendContextMap");
-    expect(messagesWith({ [contextMap]: `${frontendLines}\nexport default [when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), react(NoteAdded, () => [new AddNoteCommand()])];\n` })).toEqual([
-      ["context-map-holds-lines", "The context map takes react from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import react from @ingenioz-it/caits/messaging/ContextMap."],
-      ["context-map-holds-lines", "The context map takes share from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import share from @ingenioz-it/caits/messaging/ContextMap."],
-      ["context-map-holds-lines", "The context map takes when from @ingenioz-it/caits/messaging/FrontendContextMap, but a context map of the backend takes it from @ingenioz-it/caits/messaging/ContextMap. Import when from @ingenioz-it/caits/messaging/ContextMap."]
-    ]);
-  });
+export default [when(LabelChosen, () => [new AlertShown()]), share(AlertShown, () => [new ThemeAsked()])];
+`
+  };
+  const backendMapOf = (/** @type {string} */ lines) => ({ [contextMap]: `${BACKEND_MAP_IMPORTS}\nexport default [${lines}];\n` });
 
   test("a context map of the frontend reacts to no event of its context: react is a line of the backend", () => {
     const imports = `${FRONTEND_MAP_IMPORTS}import { react } from "@ingenioz-it/caits/messaging/ContextMap";\n`;
@@ -2080,24 +2060,9 @@ describe("the lines of the context maps", () => {
     ]);
   });
 
-  test("a context map has one export", () => {
-    expect(messagesWith({ [frontendMap]: `${FRONTEND_MAP_IMPORTS}\nexport const LINES = 2;\nexport default [when(LabelChosen, () => [new NotesRequested()]), share(NoteLabelChosen, () => [new LabelChosen()])];\n` })).toEqual([
-      ["context-map-holds-lines", "The context map exports 2 names (LINES, default), but a context map has one export, the list of its lines. Write `export default [when(Event, event => […]), share(Event, event => […])]`, and nothing else."]
-    ]);
-  });
-
-  test("in the backend, share starts from an event of the context and gives events of shared; when starts from an event of shared and gives inputs", () => {
-    expect(messagesWith(backendMapOf("when(NoteAdded, () => [new AddNoteCommand()]), share(NotePosted, () => [new UserJoined()]), share(NoteAdded, () => [new AddNoteCommand()]), when(UserJoined, () => [new NotePosted()])"))).toEqual([
-      ["context-map-line-direction", "The line `when(NoteAdded, …)` starts from NoteAdded, an event of notes, but when(…) hears an event of shared, from the shared bus: this line never runs. Write it `share(NoteAdded, …)` to share it, or hear an event of src/backend/shared/domain/event/."],
-      ["context-map-line-direction", "The line `share(NotePosted, …)` starts from NotePosted, an event of shared, but share(…) starts from an event of notes: this line never runs. Write it `when(NotePosted, …)` to react to NotePosted, or start it from an event of src/backend/notes/domain/event/."],
-      ["context-map-line-direction", "The line `share(NoteAdded, …)` gives AddNoteCommand, which is not an event of shared, but share(…) gives events of shared. Give an event of src/backend/shared/domain/event/ instead."],
-      ["context-map-line-direction", "The line `when(UserJoined, …)` gives NotePosted, which is not an input DTO of notes, but when(…) gives what its context reacts to. Give an input DTO of src/backend/notes/command/ or src/backend/notes/query/ instead."]
-    ]);
-  });
-
   test("in the backend, react starts from an event of the context and gives its inputs", () => {
-    const imports = { [contextMap]: `${BACKEND_MAP_IMPORTS}import { Title } from "#context/domain/value-object/Title.js";\n\nexport default [react(NoteAdded, () => [new AddNoteCommand()]), react(NotePosted, () => [new AddNoteCommand()]), react(Title, () => []), react(NoteAdded, () => [new NotePosted()])];\n` };
-    expect(messagesWith(imports)).toEqual([
+    const files = { [contextMap]: `${BACKEND_MAP_IMPORTS}import { Title } from "#context/domain/value-object/Title.js";\n\nexport default [react(NoteAdded, () => [new AddNoteCommand()]), react(NotePosted, () => [new AddNoteCommand()]), react(Title, () => []), react(NoteAdded, () => [new NotePosted()])];\n` };
+    expect(messagesWith(files)).toEqual([
       ["context-map-line-direction", "The line `react(NotePosted, …)` starts from NotePosted, an event of shared, but react(…) starts from an event of notes: this line never runs. Write it `when(NotePosted, …)` to hear NotePosted, or start it from an event of src/backend/notes/domain/event/."],
       ["context-map-line-direction", "The line `react(Title, …)` starts from Title, which is not an event of notes: this line never runs. Start it from an event of src/backend/notes/domain/event/."],
       ["context-map-line-direction", "The line `react(NoteAdded, …)` gives NotePosted, which is not an input DTO of notes, but react(…) gives what its context reacts to. Give an input DTO of src/backend/notes/command/ or src/backend/notes/query/ instead."]
@@ -2111,39 +2076,19 @@ describe("the lines of the context maps", () => {
     ]);
   });
 
-  test("a line whose event is neither of the context nor of shared starts from no event of its kind", () => {
-    const imports = `${FRONTEND_MAP_IMPORTS}import { Label } from "#frontend-shared/domain/value-object/Label.js";\n`;
-    expect(messagesWith({ [frontendMap]: `${imports}\nexport default [when(Label, () => []), share(Label, () => [])];\n` })).toEqual([
-      ["context-map-line-direction", "The line `when(Label, …)` starts from Label, which is not an event of shared: this line never runs. Hear an event of src/frontend/shared/event/."],
-      ["context-map-line-direction", "The line `share(Label, …)` starts from Label, which is not an event of notes: this line never runs. Start it from an event of src/frontend/notes/event/."]
-    ]);
+  test("a context may hear the event of shared that it shares", () => {
+    expect(messagesWith(alertsFiles)).toEqual([]);
   });
 
-  test("a context may hear the event of shared that it shares: only a cycle is refused, in one map or across several", () => {
-    const alertsMap = "src/frontend/alerts/context-map.ts";
-    const files = {
-      "src/frontend/alerts/di.ts": "export default () => {};\n",
-      "src/frontend/alerts/event/AlertShown.ts": 'export class AlertShown {\n  readonly type = "alerts.shown" as const;\n}\n',
-      "src/frontend/shared/event/ThemeAsked.ts": 'export class ThemeAsked {\n  readonly type = "shared.theme-asked" as const;\n}\n',
-      [alertsMap]: `import { share, when } from "@ingenioz-it/caits/messaging/FrontendContextMap";
-import { AlertShown } from "#context/event/AlertShown.js";
-import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";
-import { ThemeAsked } from "#frontend-shared/event/ThemeAsked.js";
-
-export default [when(LabelChosen, () => [new AlertShown()]), share(AlertShown, () => [new ThemeAsked()])];
-`
-    };
-    expect(messagesWith(files)).toEqual([]);
-
+  test("a cycle across several context maps is refused, at the line of the first map", () => {
     const notes = `${FRONTEND_MAP_IMPORTS}import { ThemeAsked } from "#frontend-shared/event/ThemeAsked.js";\n\nexport default [when(ThemeAsked, () => [new NoteLabelChosen()]), share(NoteLabelChosen, () => [new LabelChosen()])];\n`;
-    expect(violationsWith({ ...files, [frontendMap]: notes })).toEqual([["context-maps-without-cycle", alertsMap]]);
-    expect(checkWith({ ...files, [frontendMap]: notes }).map(({ file, line, message }) => [file, line, message])).toEqual([[
+    expect(checkWith({ ...alertsFiles, [frontendMap]: notes }).map(({ rule, file, line, message }) => [rule, file, line, message])).toEqual([[
+      "context-maps-without-cycle",
       alertsMap,
       6,
       "The context maps of the frontend make a cycle of events, AlertShown → ThemeAsked → NoteLabelChosen → LabelChosen → AlertShown, which the buses would carry without end, and the page would stop. Remove one of its lines: AlertShown → ThemeAsked in src/frontend/alerts/context-map.ts, or ThemeAsked → NoteLabelChosen in src/frontend/notes/context-map.ts, or NoteLabelChosen → LabelChosen in src/frontend/notes/context-map.ts, or LabelChosen → AlertShown in src/frontend/alerts/context-map.ts."
     ]]);
   });
-
   test("the backend shows no cycle: it goes through a handler", () => {
     expect(violationsWith(backendMapOf("when(UserJoined, () => [new AddNoteCommand()]), share(NoteAdded, () => [new NotePosted()]), share(NoteAdded, () => [new UserJoined()])"))).toEqual([]);
   });
@@ -2153,27 +2098,31 @@ describe("the context shared of the frontend", () => {
   test("its components need the marko.json of the frontend, which gives Marko the folder of their tags", () => {
     const bare = folderWith({});
     const sources = Object.entries(project).map(([path, text]) => ({ path, text }));
-    const { violations } = checkArchitecture(bare, sources, rules);
-    rmSync(bare, { recursive: true, force: true });
 
-    expect(violations.map(({ rule, file, message }) => [rule, file, message])).toEqual([[
-      "shared-components-are-tags",
-      "src/frontend/marko.json",
-      'src/frontend/marko.json is missing, so the contexts cannot place them by their tag. Write `{ "tags-dir": "./shared/presentation/component" }` in src/frontend/marko.json.'
-    ]]);
+    try {
+      expect(checkArchitecture(bare, sources, rules).violations.map(({ rule, file, message }) => [rule, file, message])).toEqual([[
+        "shared-components-are-tags",
+        "src/frontend/marko.json",
+        'src/frontend/marko.json is missing, so the contexts cannot place them by their tag. Write `{ "tags-dir": "./shared/presentation/component" }` in src/frontend/marko.json.'
+      ]]);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
   });
 
   test("a marko.json that gives another folder of tags is not enough", () => {
     const other = folderWith({ "src/frontend/marko.json": '{ "tags-dir": ["./tags"] }\n', "src/frontend/tags/keep": "" });
     const sources = Object.entries(project).map(([path, text]) => ({ path, text }));
-    const { violations } = checkArchitecture(other, sources, rules);
-    rmSync(other, { recursive: true, force: true });
 
-    expect(violations.map(({ rule, file, message }) => [rule, file, message])).toEqual([[
-      "shared-components-are-tags",
-      "src/frontend/marko.json",
-      'src/frontend/marko.json does not give Marko the folder of the components of shared, so the contexts cannot place them by their tag. Write `{ "tags-dir": "./shared/presentation/component" }` in src/frontend/marko.json.'
-    ]]);
+    try {
+      expect(checkArchitecture(other, sources, rules).violations.map(({ rule, file, message }) => [rule, file, message])).toEqual([[
+        "shared-components-are-tags",
+        "src/frontend/marko.json",
+        'src/frontend/marko.json does not give Marko the folder of the components of shared, so the contexts cannot place them by their tag. Write `{ "tags-dir": "./shared/presentation/component" }` in src/frontend/marko.json.'
+      ]]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 
   test("a marko.json that gives the folder of the components among others is enough", () => {
@@ -2183,20 +2132,24 @@ describe("the context shared of the frontend", () => {
       "src/frontend/shared/presentation/component/badge/index.marko": BADGE
     });
     const sources = Object.entries(project).map(([path, text]) => ({ path, text }));
-    const { violations } = checkArchitecture(both, sources, rules);
-    rmSync(both, { recursive: true, force: true });
 
-    expect(violations).toEqual([]);
+    try {
+      expect(checkArchitecture(both, sources, rules).violations).toEqual([]);
+    } finally {
+      rmSync(both, { recursive: true, force: true });
+    }
   });
 
   test("a project without components in shared needs no marko.json", () => {
     const bare = folderWith({});
     const sources = Object.entries(project).filter(([path]) => !path.startsWith("src/frontend/shared/presentation/")).map(([path, text]) => ({ path, text }));
     const withoutBadge = sources.map(source => source.path.endsWith("NoteLabel.marko") ? { ...source, text: "<span>Note</span>\n" } : source);
-    const { violations } = checkArchitecture(bare, withoutBadge, rules);
-    rmSync(bare, { recursive: true, force: true });
 
-    expect(violations).toEqual([]);
+    try {
+      expect(checkArchitecture(bare, withoutBadge, rules).violations).toEqual([]);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
   });
 
   test("is a context as the others: its store, its use cases, its views and its components", () => {

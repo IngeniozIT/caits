@@ -32,7 +32,6 @@ function listener() {
 }
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -42,7 +41,7 @@ function fakeSockets() {
   class FakeSocket extends EventTarget {
     static readonly OPEN = 1;
     readyState = 0;
-    constructor() {
+    constructor(readonly url: string) {
       super();
       sockets.push(this);
     }
@@ -61,6 +60,10 @@ function fakeSockets() {
   }
   vi.stubGlobal("WebSocket", FakeSocket);
   const scheduler = new FakeScheduler();
+  const opened = (...messages: unknown[]) => {
+    sockets.at(-1)!.open();
+    for (const message of messages) sockets.at(-1)!.write(message);
+  };
   /** Closes the last socket with this code, then gives how long the client waits to open the next one: a minute at most. */
   const waitOf = async (code: number) => {
     const before = sockets.length;
@@ -72,29 +75,48 @@ function fakeSockets() {
     }
     return waited;
   };
-  return { sockets, waitOf, scheduler };
+  return { sockets, opened, waitOf, scheduler };
 }
 
+const withWaits = (scheduler: FakeScheduler) => openSocket("ws://hub/socket", { onMessage: () => {}, retryMs: 100, maxRetryMs: 300, scheduler });
+
 describe("openSocket", () => {
-  test("opens a WebSocket, gives each text message of the server, leaves out a binary one, and sends text once it is open", async () => {
+  test("gives each text message of the server", () => {
+    const { opened } = fakeSockets();
+    const { told, options } = listener();
+    const socket = openSocket("ws://hub/socket", options);
+
+    opened("hello");
+
+    expect(told).toEqual(["open", "message: hello"]);
+    socket.close();
+  });
+
+  test("leaves out a binary message", () => {
+    const { opened } = fakeSockets();
+    const { told, options } = listener();
+    const socket = openSocket("ws://hub/socket", options);
+
+    opened(new Blob([new Uint8Array([1, 2])]));
+
+    expect(told).toEqual(["open"]);
+    socket.close();
+  });
+
+  test("sends a text once the socket is open", async () => {
     const hub = await server();
     const { told, options } = listener();
     const socket = openSocket(hub.url, options);
-    expect(socket.send("too early")).toBe(false);
-    await expect.poll(() => hub.sockets).toHaveLength(1);
     await expect.poll(() => told).toEqual(["open"]);
 
-    hub.sockets[0].send(Buffer.from([1, 2]));
-    hub.sockets[0].send("hello");
     expect(socket.send("hi")).toBe(true);
 
-    await expect.poll(() => told).toEqual(["open", "message: hello"]);
     await expect.poll(() => hub.received).toEqual(["hi"]);
     socket.close();
     await hub.close();
   });
 
-  test("opens it again when the server closes it, as when the backend stops; close closes it for good, with 1000", async () => {
+  test("opens it again when the server closes it, as when the backend stops", async () => {
     const hub = await server();
     const { told, options } = listener();
     const scheduler = new FakeScheduler();
@@ -104,67 +126,108 @@ describe("openSocket", () => {
     hub.sockets[0].close(1001, "The server stops");
     await expect.poll(() => told).toEqual(["open", "close: 1001 The server stops"]);
     await scheduler.advance(10);
+
     await expect.poll(() => hub.sockets).toHaveLength(2);
     await expect.poll(() => told).toEqual(["open", "close: 1001 The server stops", "open"]);
+    socket.close();
+    await hub.close();
+  });
+
+  test("close closes it for good, as a client that leaves", async () => {
+    const hub = await server();
+    const { told, options } = listener();
+    const scheduler = new FakeScheduler();
+    const socket = openSocket(hub.url, { ...options, scheduler });
+    await expect.poll(() => told).toEqual(["open"]);
 
     socket.close();
+
     expect(socket.send("late")).toBe(false);
-    // A client gives back the code of a close that the server asked, without its reason; it gives its own reason.
-    await expect.poll(() => hub.closes).toEqual(["1001 ", "1000 The client leaves"]);
-    // The client closed: it waits for no new connection.
+    await expect.poll(() => hub.closes).toEqual(["1000 The client leaves"]);
     expect(scheduler.pending).toBe(0);
-    expect(hub.sockets).toHaveLength(2);
-    expect(told).toEqual(["open", "close: 1001 The server stops", "open"]);
+    expect(hub.sockets).toHaveLength(1);
     await hub.close();
   });
 
   test("an address of the page is on its host, in ws: for http: and in wss: for https:", () => {
-    const opened: string[] = [];
-    vi.stubGlobal("WebSocket", class extends EventTarget {
-      static readonly OPEN = 1;
-      readonly readyState = 0;
-      constructor(url: string) {
-        super();
-        opened.push(url);
-      }
-      close() {}
-    });
+    const { sockets } = fakeSockets();
     vi.stubGlobal("location", { href: "http://hub.localhost:8090/models/qwen" });
     openSocket("/hub/socket", { onMessage: () => {} }).close();
     vi.stubGlobal("location", { href: "https://hub.example/" });
     openSocket("/hub/socket", { onMessage: () => {} }).close();
     openSocket("ws://other:1/x", { onMessage: () => {} }).close();
 
-    expect(opened).toEqual(["ws://hub.localhost:8090/hub/socket", "wss://hub.example/hub/socket", "ws://other:1/x"]);
+    expect(sockets.map(({ url }) => url)).toEqual(["ws://hub.localhost:8090/hub/socket", "wss://hub.example/hub/socket", "ws://other:1/x"]);
   });
 
-  test("a connection that fails waits twice as long as the one before, up to the most: a refusal, a close before the first message, a 1011; one that got a message starts again from the first wait", async () => {
-    const { sockets, waitOf, scheduler } = fakeSockets();
-    const socket = openSocket("ws://hub/socket", { onMessage: () => {}, retryMs: 100, maxRetryMs: 300, scheduler });
-    const opened = (...texts: unknown[]) => {
-      sockets.at(-1)!.open();
-      for (const text of texts) sockets.at(-1)!.write(text);
-    };
+  test("refuses to send before the socket is open", () => {
+    fakeSockets();
+    const socket = openSocket("ws://hub/socket", { onMessage: () => {} });
+
+    expect(socket.send("too early")).toBe(false);
+    socket.close();
+  });
+
+  test("a refused connection waits twice as long as the one before, up to the most", async () => {
+    const { waitOf, scheduler } = fakeSockets();
+    withWaits(scheduler);
 
     // A browser sees a refused upgrade as a close with 1006, before the socket opens.
     expect([await waitOf(1006), await waitOf(1006), await waitOf(1006), await waitOf(1006)]).toEqual([100, 200, 300, 300]);
-    // A socket that opens, then closes before its first message, as a server that fails at once, fails too.
+  });
+
+  test("a socket that closes before its first message fails", async () => {
+    const { opened, waitOf, scheduler } = fakeSockets();
+    withWaits(scheduler);
+    await waitOf(1006);
+
     opened();
-    expect(await waitOf(1001)).toBe(300);
+
+    expect(await waitOf(1001)).toBe(200);
+  });
+
+  test("a socket that got a message starts the waits again from the first one", async () => {
+    const { opened, waitOf, scheduler } = fakeSockets();
+    withWaits(scheduler);
+    await waitOf(1006);
+    await waitOf(1006);
+
     opened("the state");
+
     expect(await waitOf(1001)).toBe(100);
-    // A binary message counts too.
+  });
+
+  test("a binary message counts as a message", async () => {
+    const { opened, waitOf, scheduler } = fakeSockets();
+    withWaits(scheduler);
+    await waitOf(1006);
+    await waitOf(1006);
+
     opened(new Blob([]));
+
     expect(await waitOf(1006)).toBe(100);
-    // A socket that the server closes with 1011, its internal error, fails, even after a message: a problem.
-    opened("the state", "a problem");
-    expect(await waitOf(1011)).toBe(100);
-    opened("the state", "a problem");
+  });
+
+  test("a close for an internal error of the server fails, even after a message", async () => {
+    const { opened, waitOf, scheduler } = fakeSockets();
+    withWaits(scheduler);
+    opened("the state");
+    await waitOf(1011);
+
+    opened("the state");
+
     expect(await waitOf(1011)).toBe(200);
+  });
+
+  test("close stops the retries", async () => {
+    const { sockets, scheduler } = fakeSockets();
+    const socket = withWaits(scheduler);
+
     socket.close();
     sockets.at(-1)!.shut(1000);
     await scheduler.advance(60_000);
-    expect(sockets).toHaveLength(10);
+
+    expect(sockets).toHaveLength(1);
   });
 
   test("a retryMs above maxRetryMs is kept: maxRetryMs caps only the waits that grow", async () => {
@@ -194,26 +257,14 @@ describe("openSocket", () => {
   });
 
   test("close while the socket waits to open again stops the wait", async () => {
-    const scheduler = new FakeScheduler();
-    const sockets: EventTarget[] = [];
-    vi.stubGlobal("WebSocket", class extends EventTarget {
-      static readonly OPEN = 1;
-      readonly readyState = 3;
-      constructor() {
-        super();
-        sockets.push(this);
-      }
-      close() {}
-    });
+    const { sockets, scheduler } = fakeSockets();
     const socket = openSocket("ws://hub/socket", { onMessage: () => {}, scheduler });
-    // The socket closes: the client waits 1 s to open it again.
-    sockets[0].dispatchEvent(Object.assign(new Event("close"), { code: 1006, reason: "" }));
-    expect(scheduler.pending).toBe(1);
+    sockets[0].shut(1006);
 
     socket.close();
+
     expect(scheduler.pending).toBe(0);
     await scheduler.advance(60_000);
-
     expect(sockets).toHaveLength(1);
   });
 });

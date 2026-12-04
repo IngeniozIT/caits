@@ -9,8 +9,11 @@ describe("a refusal that the user can read", () => {
     expect([refusal.name, refusal.message, refusal.detail]).toEqual(["Refusal", "This model is not in the list of the llm-hub.", "This model is not in the list of the llm-hub."]);
   });
 
-  test("a refusal gives its detail to a catch; any other failure gives nothing", () => {
+  test("a refusal gives its detail to a catch", () => {
     expect(detailOf(new Refusal("A message cannot be empty."))).toBe("A message cannot be empty.");
+  });
+
+  test("any other failure gives no detail to a catch", () => {
     expect([detailOf(new TypeError("Failed to fetch")), detailOf(new Error("HTTP 503")), detailOf("down"), detailOf(undefined)]).toEqual([undefined, undefined, undefined, undefined]);
   });
 });

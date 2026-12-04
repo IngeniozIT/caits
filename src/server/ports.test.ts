@@ -72,16 +72,19 @@ describe("loadVariables", () => {
     expect(() => { loadVariables(envFile(), ALL, { PORT: port }); }).toThrow(`PORT is "${port}" in the environment: a port is a whole number from 0 to 65535, 0 for any free port.`);
   });
 
+  test("HMR_PORT 0 is an error: only the port of the server may be 0", () => {
+    const file = envFile("HMR_PORT=0\n");
+
+    expect(() => { loadVariables(file, ALL, {}); }).toThrow(`HMR_PORT is "0" in ${file}: a port is a whole number from 1 to 65535.`);
+  });
+
   test("a port is a whole number from 1 to 65535; PORT may be 0, for any free port, as the server takes it", () => {
     const environment: Record<string, string | undefined> = { PORT: "0" };
     loadVariables(envFile("HMR_PORT=65535\n"), ALL, environment);
     const lowest: Record<string, string | undefined> = { HMR_PORT: "1" };
     loadVariables(envFile(), ALL, lowest);
-    const file = envFile("HMR_PORT=0\n");
 
     expect([environment, lowest]).toEqual([{ PORT: "0", HMR_PORT: "65535" }, { HMR_PORT: "1" }]);
-    expect(portOf("PORT", environment)).toBe(0);
-    expect(() => { loadVariables(file, ALL, {}); }).toThrow(`HMR_PORT is "0" in ${file}: a port is a whole number from 1 to 65535.`);
   });
 
   test.for([["1"], ["32"], ["1%"], ["9%"], ["50%"], ["100%"]])("MUTATION_CONCURRENCY %s is a number of processes, or a share of the cores", ([value]) => {
@@ -175,6 +178,10 @@ describe("envFileIn", () => {
 describe("portOf", () => {
   test("gives the port of a variable of the environment, else its default", () => {
     expect([portOf("PORT", { PORT: "3177" }), portOf("PORT", {}), portOf("HMR_PORT", { HMR_PORT: "" }), portOf("HMR_PORT", {})]).toEqual([3177, 3000, 24678, 24678]);
+  });
+
+  test("gives the port 0 of the environment, for any free port, and not the default", () => {
+    expect(portOf("PORT", { PORT: "0" })).toBe(0);
   });
 
   test("by default, reads the environment of the process", () => {

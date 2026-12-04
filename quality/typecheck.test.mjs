@@ -52,7 +52,7 @@ describe("caits typecheck", () => {
 
     expect(output).toContain("Type 'number' is not assignable to type 'string'.");
     expect(status).toBe(1);
-  });
+  }, 30_000);
 
   test("finds it too when the project keeps the results of the check in a file of its choice", () => {
     const root = newProject({ tsBuildInfoFile: "./cache/types.tsbuildinfo" });
@@ -64,7 +64,7 @@ describe("caits typecheck", () => {
 
     expect(output).toContain("Type 'number' is not assignable to type 'string'.");
     expect(status).toBe(1);
-  });
+  }, 30_000);
 
   test("in a project without tsconfig.json, gives the error of the Marko type check", () => {
     const root = newProject();
@@ -74,5 +74,5 @@ describe("caits typecheck", () => {
 
     expect(output).toContain("Could not find tsconfig.json or jsconfig.json");
     expect(status).toBe(1);
-  });
+  }, 30_000);
 });

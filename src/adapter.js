@@ -7,6 +7,7 @@
 //   @marko/run gives it the others.
 import { fileURLToPath } from "node:url";
 import baseAdapter, { createDevServer } from "@marko/run/adapter";
+import { PORTS } from "./server/ports.js";
 import { serve } from "./server/serve.js";
 
 /** @import { Adapter } from "@marko/run/vite" */
@@ -35,7 +36,7 @@ export function adapter() {
             await vite.ssrLoadModule("@marko/run/router");
             return globalThis.__marko_run__.fetch(request, { request: incoming });
           },
-          port: options.port ?? 3000,
+          port: options.port ?? PORTS.PORT,
           boot: async () => /** @type {typeof import("./server/kernel.js")} */ (await vite.ssrLoadModule(KERNEL)).boot()
         });
       } catch (error) {

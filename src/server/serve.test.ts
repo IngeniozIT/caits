@@ -79,11 +79,26 @@ describe("serve", () => {
     expect(backend.done).toEqual(["boot 1", "stop 1", "stopped 1"]);
   });
 
-  test("a handler that throws is reported: its request gets a 500, or its connection closes once the response started", async () => {
+  test("a handler that throws before its response starts is reported, and its request gets an internal error", async () => {
+    const reported: unknown[] = [];
+    const served = await serve({
+      handle: request => { throw new Error(`broken ${request.url}`); },
+      port: 0,
+      boot: testBackend().boot,
+      reportError: error => { reported.push(error); }
+    });
+
+    expect((await fetch(`${url(served.port)}before`)).status).toBe(500);
+
+    expect(reported).toEqual([new Error("broken /before")]);
+    await served.close();
+  });
+
+  test("a handler that throws once its response started is reported, and its connection closes", async () => {
     const reported: unknown[] = [];
     const served = await serve({
       handle: (request, response) => {
-        if (request.url === "/started") response.writeHead(200).write("the start");
+        response.writeHead(200).write("the start");
         throw new Error(`broken ${request.url}`);
       },
       port: 0,
@@ -91,10 +106,9 @@ describe("serve", () => {
       reportError: error => { reported.push(error); }
     });
 
-    expect((await fetch(`${url(served.port)}before`)).status).toBe(500);
     await expect(fetch(`${url(served.port)}started`).then(response => response.text())).rejects.toThrow();
 
-    expect(reported).toEqual([new Error("broken /before"), new Error("broken /started")]);
+    expect(reported).toEqual([new Error("broken /started")]);
     await served.close();
   });
 
@@ -141,11 +155,11 @@ describe("serve", () => {
     respond?.();
 
     expect(await answered).toBe("the start, the end");
-    expect(await Promise.race([closing.then(() => "closed"), new Promise(resolve => { setTimeout(resolve, 2000, "still open"); })])).toBe("closed");
+    await closing;
     agent.destroy();
-  });
+  }, 2000);
 
-  test("a request that comes while the server closes, on a connection that still serves another, gets a 503 that closes the connection", async () => {
+  test("a request that comes while the server closes, on a connection that still serves another, is refused as the server is unavailable, and its connection closes", async () => {
     const handled: string[] = [];
     let respond: () => void = () => {};
     const served = await serve({
@@ -349,7 +363,7 @@ describe("serve, a backend that boots at a request", () => {
     await served.close();
   });
 
-  test("a boot at a request that fails is reported, and each request gets a 500 until the next rebootAtNextRequest, which gives the error", async () => {
+  test("a boot at a request that fails is reported, and each request gets an internal error until the next rebootAtNextRequest, which gives the error", async () => {
     const done: string[] = [];
     const reported: unknown[] = [];
     let boots = 0;
@@ -516,7 +530,7 @@ async function opened(port: number, path = "/socket", options: ConstructorParame
 }
 
 describe("serve, the WebSockets", () => {
-  afterEach(() => { delete process.env.ORIGIN; });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   test("a request that asks for a WebSocket goes to the route, whose socket controller accepts the upgrade: the client and the server talk", async () => {
     const { seen, route } = echoRoute();
@@ -599,7 +613,7 @@ describe("serve, the WebSockets", () => {
   });
 
   test("the request has the address of the origin that ORIGIN gives, as @marko/run reads it", async () => {
-    process.env.ORIGIN = "https://example.com";
+    vi.stubEnv("ORIGIN", "https://example.com");
     const { seen, route } = echoRoute();
     const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
     const client = await opened(served.port);
@@ -609,7 +623,7 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
-  test("the server closes the socket of a client that sends a binary message (1003), or a message larger than the controller takes (1009)", async () => {
+  test("the server closes the socket of a client that sends a binary message, or a message larger than the controller takes", async () => {
     const { seen, route } = echoRoute({ maxSize: 10 });
     const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
 
@@ -625,24 +639,19 @@ describe("serve, the WebSockets", () => {
   });
 
   test("a socket that closes leaves no timer behind: the pings stop", async () => {
-    const intervals = vi.spyOn(globalThis, "setInterval");
-    const cleared = vi.spyOn(globalThis, "clearInterval");
-    try {
-      const { seen, route } = echoRoute({ pingMs: 21 });
-      const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
-      const client = await opened(served.port);
-      const pings = intervals.mock.calls.findIndex(([, every]) => every === 21);
+    const timers = () => process.getActiveResourcesInfo().filter(resource => resource === "Timeout").length;
+    const { seen, route } = echoRoute({ pingMs: 21 });
+    const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
+    const idle = timers();
+    const client = await opened(served.port);
+    expect(timers()).toBeGreaterThan(idle);
 
-      client.socket.close();
-      await client.closed;
-      await expect.poll(() => seen.closes).toBe(1);
+    client.socket.close();
+    await client.closed;
+    await expect.poll(() => seen.closes).toBe(1);
 
-      expect(cleared).toHaveBeenCalledWith(intervals.mock.results[pings].value);
-      await served.close();
-    } finally {
-      intervals.mockRestore();
-      cleared.mockRestore();
-    }
+    expect(timers()).toBe(idle);
+    await served.close();
   });
 
   test("the server pings the client: a client that answers stays, one that did not answer the last ping is gone, and its socket closes", async () => {
@@ -685,7 +694,7 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
-  test("no route answers: a 404, as by default", async () => {
+  test("no route answers: the request is not found, as by default", async () => {
     const routed = await serve({ handle: answer("hello"), route: async () => undefined, port: 0, boot: testBackend().boot });
     expect(await rawly(routed.port, HANDSHAKE)).toMatch(/^HTTP\/1\.1 404 Not Found\r\n/);
     await routed.close();
@@ -725,7 +734,7 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
-  test("a request for a WebSocket that a request of the web cannot hold gets a 400, which the route never sees: the server serves on", async () => {
+  test("a request for a WebSocket that a request of the web cannot hold is refused as a bad request, which the route never sees: the server serves on", async () => {
     const { seen, route } = echoRoute();
     const served = await serve({ handle: answer("hello"), route, port: 0, boot: testBackend().boot });
     const upgrade = HANDSHAKE.slice(HANDSHAKE.indexOf("Connection:"));
@@ -798,7 +807,7 @@ describe("serve, the WebSockets", () => {
     await served.close();
   });
 
-  test("an upgrade whose boot at a request failed gets a 500, which the route never sees", async () => {
+  test("an upgrade whose boot at a request failed gets an internal error, which the route never sees", async () => {
     const { seen, route } = echoRoute();
     const served = await serve({
       handle: answer("hello"),
@@ -858,7 +867,7 @@ describe("serve, the WebSockets", () => {
     expect(await client.closed).toEqual({ code: 1006, reason: "" });
   });
 
-  test("an upgrade that comes while the server closes, on a connection that the server still has, gets a 503: the server closes the connection", async () => {
+  test("an upgrade that comes while the server closes, on a connection that the server still has, is refused as the server is unavailable: the server closes the connection", async () => {
     let respond: (() => void) | undefined;
     const served = await serve({
       handle: (request, response) => { respond = () => { response.end("first"); }; },

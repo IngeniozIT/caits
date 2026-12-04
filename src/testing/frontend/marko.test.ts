@@ -113,4 +113,12 @@ describe("press", () => {
 
     expect(output.textContent).toBe("3");
   });
+
+  test("fails when the test gives no element to click", async () => {
+    await expect(press(null)).rejects.toThrow(new Error("press clicks an HTML element of the page, but the test gave null."));
+  });
+
+  test("fails when the test gives an element that is not of HTML, and names it", async () => {
+    await expect(press(document.createElementNS("http://www.w3.org/2000/svg", "svg"))).rejects.toThrow(new Error("press clicks an HTML element of the page, but the test gave <svg>."));
+  });
 });

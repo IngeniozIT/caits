@@ -19,6 +19,11 @@ describe("the context map of a frontend context", () => {
     const map = [when(NameGiven, event => [new NameShown(event.name)]), share(GreetingAsked, event => [new NameGiven(event.name)])];
 
     expect(eventsFor(map, new GreetingAsked("Ada"))).toStrictEqual([new NameGiven("Ada")]);
+  });
+
+  test("a line that hears turns an event of shared into events of the context", () => {
+    const map = [when(NameGiven, event => [new NameShown(event.name)]), share(GreetingAsked, event => [new NameGiven(event.name)])];
+
     expect(eventsFor(map, new NameGiven("Ada"))).toStrictEqual([new NameShown("Ada")]);
   });
 

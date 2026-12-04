@@ -4,3 +4,6 @@ node_modules/
 # Test, coverage and mutation output
 reports/
 .stryker-tmp/
+
+# Local files of the AI assistant
+.claude/

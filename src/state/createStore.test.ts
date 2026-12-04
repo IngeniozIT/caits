@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { FrontendEventBus } from "../messaging/FrontendEventBus.js";
+import { InProcessMessageBus } from "../messaging/InProcessMessageBus.js";
 import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
 import { createStore } from "./createStore.js";
 import { defineStore, on } from "./defineStore.js";
@@ -32,7 +33,6 @@ describe("a store", () => {
     const { events, store } = setup();
     const seen: number[] = [];
     const stop = store.subscribe(state => seen.push(state));
-    expect(store.subscriberCount()).toBe(1);
 
     events.publish(new Added(2));
     events.publish(new Added(3));
@@ -42,6 +42,13 @@ describe("a store", () => {
     expect(seen).toEqual([2, 5]);
     expect(store.getState()).toBe(9);
     expect(store.subscriberCount()).toBe(0);
+  });
+
+  test("counts its subscribers", () => {
+    const { store } = setup();
+    store.subscribe(() => {});
+    store.subscribe(() => {});
+    expect(store.subscriberCount()).toBe(2);
   });
 
   test("an event that no line reads changes nothing and tells no subscriber", () => {
@@ -67,10 +74,12 @@ describe("a store", () => {
   test("each line that reads an event runs, in the order of the lines: the next line reads the state that the line before gave", () => {
     const events = new FrontendEventBus<object>();
     const sent: unknown[] = [];
+    const bus = new InProcessMessageBus();
+    bus.subscribe(SaveTotal, input => { sent.push(input); });
     const store = createStore(defineStore(1, [
       on(Added, { reduce: (state, event) => state + event.amount, send: state => new SaveTotal(state) }),
       on(Added, { reduce: state => state * 10, send: state => new SaveTotal(state) })
-    ]), { events, bus: { send: input => { sent.push(input); return Promise.resolve(undefined); } } });
+    ]), { events, bus });
 
     events.publish(new Added(2));
 
@@ -102,10 +111,9 @@ describe("a store", () => {
   test("tells its subscribers before it sends", () => {
     const sent: unknown[] = [];
     const events = new FrontendEventBus<object>();
-    const store = createStore(defineStore(0, [on(Saved, { reduce: () => 100, send: state => new SaveTotal(state) })]), {
-      events,
-      bus: { send: input => { sent.push([input, store.getState()]); return Promise.resolve(undefined); } }
-    });
+    const bus = new InProcessMessageBus();
+    const store = createStore(defineStore(0, [on(Saved, { reduce: () => 100, send: state => new SaveTotal(state) })]), { events, bus });
+    bus.subscribe(SaveTotal, input => { sent.push([input, store.getState()]); });
 
     events.publish(new Saved());
 

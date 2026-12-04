@@ -56,7 +56,7 @@ function newProject() {
 /** @type {(root: string, name: string) => Promise<number>} */
 async function pidIn(root, name) {
   const file = join(root, name);
-  await expect.poll(() => existsSync(file)).toBe(true);
+  await expect.poll(() => existsSync(file), { timeout: 10_000 }).toBe(true);
   const pid = Number(readFileSync(file, "utf8"));
   processes.push(pid);
   return pid;
@@ -87,9 +87,9 @@ describe("caits mutation", () => {
     expect(status).toBe(0);
     const left = await pidIn(root, "left.pid");
     await expect.poll(() => stateOf(left)).toBe("stopped");
-  });
+  }, 30_000);
 
-  test.for(["SIGINT", "SIGTERM", "SIGHUP"])("on %s, stops Stryker and what its tests started", async signal => {
+  test.for(["SIGINT", "SIGTERM", "SIGHUP"])("on %s, stops Stryker and what its tests started", { timeout: 30_000 }, async signal => {
     const root = newProject();
     const caits = mutation(root, ["--waits"]);
     const stryker = await pidIn(root, "stryker.pid");

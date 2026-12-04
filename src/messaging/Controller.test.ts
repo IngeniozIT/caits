@@ -1,8 +1,8 @@
 import { describe, expect, test, vi } from "vitest";
 import { Controller, InvalidInputError, MAX_BODY_SIZE, problem } from "./Controller.js";
 import { answer, giveAnswers } from "./ErrorResponses.js";
-import type { MessageBus } from "./MessageBus.js";
 import { whenAnswered, type Request } from "./Request.js";
+import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
 import { flushPromises } from "../testing/shared/time.js";
 
 class Double {
@@ -30,26 +30,34 @@ class DoublingController extends Controller<Double, number> {
 
 const ask = (text: string) => new globalThis.Request("http://localhost/", { method: "POST", body: text, headers: { "content-type": "application/json" } });
 
-/** A controller over a bus whose handler the test writes: `received` holds all that the bus got with each DTO. */
-function busDoing(execute: (dto: Double) => Promise<number>) {
-  const received: object[][] = [];
+function doublingOver(bus: FakeMessageBus) {
   const reported: unknown[] = [];
-  const bus: MessageBus = { send: (...sent: object[]) => { received.push(sent); return execute(sent[0] as Double); } };
-  return { received, reported, controller: new DoublingController(bus, error => reported.push(error)) };
+  return { reported, controller: new DoublingController(bus, error => reported.push(error)) };
+}
+
+/** A bus that expects the DTO of the request "1", and fails with this error. */
+function failingWith(error: Error): FakeMessageBus {
+  const bus = new FakeMessageBus();
+  bus.expect(new Double(1));
+  bus.failTheLast(error);
+  return bus;
 }
 
 describe("Controller", () => {
-  test("gives the bus the DTO made from the request, alone, and turns the output into the response", async () => {
-    const { received, controller } = busDoing(dto => Promise.resolve(dto.value * 2));
+  test("gives the bus the DTO made from the request, and turns the output into the response", async () => {
+    const bus = new FakeMessageBus();
+    bus.expect(new Double(21));
+    bus.replyToTheLast(42);
+    const { controller } = doublingOver(bus);
     const response = await controller.handle(ask("21"));
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("21 doubled is 42");
-    expect(received).toStrictEqual([[new Double(21)]]);
+    bus.verify();
   });
 
   describe("tells that it answered the request, once it has the response", () => {
     /** Writes each step of its answer, and the moment when CAITS knows that it answered. */
-    function telling(execute: (dto: Double) => Promise<number>, explain?: (error: unknown) => Response) {
+    function telling(bus: FakeMessageBus, explain?: (error: unknown) => Response) {
       const steps: string[] = [];
       class TellingController extends DoublingController {
         protected override toDto(request: Request): Promise<Double> {
@@ -69,51 +77,55 @@ describe("Controller", () => {
           return explain ? explain(error) : super.toErrorResponse(error, request);
         }
       }
-      return { steps, controller: new TellingController({ send: dto => execute(dto as Double) }, () => {}) };
+      return { steps, controller: new TellingController(bus, () => {}) };
     }
 
     test("the response to the output", async () => {
-      const { steps, controller } = telling(dto => Promise.resolve(dto.value * 2));
+      const bus = new FakeMessageBus();
+      bus.expect(new Double(21));
+      bus.replyToTheLast(42);
+      const { steps, controller } = telling(bus);
       expect(await (await controller.handle(ask("21"))).text()).toBe("21 doubled is 42");
       expect(steps).toEqual(["response", "answered"]);
     });
 
     test("the response to an error of the application", async () => {
-      const { steps, controller } = telling(() => Promise.reject(new RangeError("too big")));
+      const { steps, controller } = telling(failingWith(new RangeError("too big")));
       expect((await controller.handle(ask("1"))).status).toBe(400);
       expect(steps).toEqual(["error response", "answered"]);
     });
 
     test("the response to a request that cannot become a DTO", async () => {
-      const { steps, controller } = telling(() => Promise.reject(new Error("never called")));
+      const { steps, controller } = telling(new FakeMessageBus());
       expect((await controller.handle(ask('"abc"'))).status).toBe(422);
       expect(steps).toEqual(["error response", "answered"]);
     });
 
     test("the internal error of a response that it cannot build", async () => {
-      const { steps, controller } = telling(() => Promise.reject(new Error("disk full")), () => { throw new TypeError("could not explain"); });
+      const { steps, controller } = telling(failingWith(new Error("disk full")), () => { throw new TypeError("could not explain"); });
       expect((await controller.handle(ask("1"))).status).toBe(500);
       expect(steps).toEqual(["error response", "answered"]);
     });
   });
 
   test("a request that cannot become a DTO is refused before the bus, and the controller says what that means", async () => {
-    const { received, controller } = busDoing(() => Promise.reject(new Error("never called")));
+    const bus = new FakeMessageBus();
+    const { controller } = doublingOver(bus);
     const response = await controller.handle(ask('"abc"'));
     expect(response.status).toBe(422);
     expect(await response.text()).toBe('refused: not a number {"value":"abc"}');
-    expect(received).toEqual([]);
+    bus.verify();
   });
 
   test("an error the controller recognises becomes a response", async () => {
-    const { controller } = busDoing(() => Promise.reject(new RangeError("too big")));
+    const { controller } = doublingOver(failingWith(new RangeError("too big")));
     const response = await controller.handle(ask("1"));
     expect(response.status).toBe(400);
     expect(await response.text()).toBe("out of range: too big");
   });
 
   test("an error the controller does not recognise is reported, and answered as an internal server error that tells nothing of it", async () => {
-    const { controller, reported } = busDoing(() => Promise.reject(new Error("disk full")));
+    const { controller, reported } = doublingOver(failingWith(new Error("disk full")));
     const response = await controller.handle(ask("1"));
     expect(response.status).toBe(500);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
@@ -130,21 +142,23 @@ describe("Controller", () => {
       }
       protected toResponse(output: number): Response { return new Response(String(output)); }
     }
-    const controller = new Reading({ send: () => Promise.reject(new Error("never called")) });
+    const controller = new Reading(new FakeMessageBus());
 
-    test("a body that is not JSON is a 400 problem, and a body that toDto refuses is a 422 problem with its issues", async () => {
+    test("refuses a body that is not JSON", async () => {
       const malformed = await controller.handle(ask("{not json"));
       expect(malformed.status).toBe(400);
       expect(malformed.headers.get("content-type")).toBe("application/problem+json");
       expect(await malformed.json()).toEqual({ type: "urn:caits:problem:invalid-request-body", title: "Invalid request body", status: 400, detail: "Invalid JSON" });
+    });
 
+    test("refuses a body that toDto refuses, with its issues", async () => {
       const refused = await controller.handle(ask('"abc"'));
       expect(refused.status).toBe(422);
       expect(refused.headers.get("content-type")).toBe("application/problem+json");
       expect(await refused.json()).toEqual({ type: "urn:caits:problem:invalid-request-body", title: "Invalid request body", status: 422, detail: "Invalid body", issues: [{ message: "Expected a number" }] });
     });
 
-    test("a body that does not say it is JSON or a form is a 415 problem", async () => {
+    test("refuses a body that does not say it is JSON or a form", async () => {
       const response = await controller.handle(new globalThis.Request("http://localhost/", { method: "POST", body: "21" }));
 
       expect(response.status).toBe(415);
@@ -152,7 +166,7 @@ describe("Controller", () => {
       expect(await response.json()).toEqual({ type: "urn:caits:problem:unsupported-media-type", title: "Unsupported media type", status: 415, detail: "The content type must be application/json, multipart/form-data or application/x-www-form-urlencoded" });
     });
 
-    test("a body larger than 1 MB is a 413 problem", async () => {
+    test("refuses a body larger than 1 MB", async () => {
       const response = await controller.handle(ask(" ".repeat(MAX_BODY_SIZE) + "1"));
 
       expect(response.status).toBe(413);
@@ -160,7 +174,7 @@ describe("Controller", () => {
       expect(await response.json()).toEqual({ type: "urn:caits:problem:request-body-too-large", title: "Request body too large", status: 413, detail: "The body is larger than 1048576 bytes" });
     });
 
-    test("a form that a browser sends from another site is a 403 problem", async () => {
+    test("refuses a form that a browser sends from another site", async () => {
       class FormReading extends Controller<Double, number> {
         protected async toDto(request: Request): Promise<Double> {
           return new Double(Number((await request.content() as { value: string }).value));
@@ -168,7 +182,7 @@ describe("Controller", () => {
         protected toResponse(output: number): Response { return new Response(String(output)); }
       }
       const form = new URLSearchParams({ value: "21" });
-      const response = await new FormReading({ send: () => Promise.reject(new Error("never called")) }).handle(new globalThis.Request("http://localhost/", { method: "POST", body: form, headers: { "sec-fetch-site": "cross-site" } }));
+      const response = await new FormReading(new FakeMessageBus()).handle(new globalThis.Request("http://localhost/", { method: "POST", body: form, headers: { "sec-fetch-site": "cross-site" } }));
 
       expect(response.status).toBe(403);
       expect(response.headers.get("content-type")).toBe("application/problem+json");
@@ -180,8 +194,12 @@ describe("Controller", () => {
     class Unwelcome extends Error {}
 
     test("an error that the controller does not answer gets the response of the first line of its context that answers it, else that of CAITS", async () => {
-      let failure: Error = new TypeError("no double");
-      const { controller, reported } = busDoing(() => Promise.reject(failure));
+      const bus = new FakeMessageBus();
+      for (const failure of [new TypeError("no double"), new Unwelcome(), new Error("disk full")]) {
+        bus.expect(new Double(1));
+        bus.failTheLast(failure);
+      }
+      const { controller, reported } = doublingOver(bus);
       giveAnswers(controller, [
         answer(TypeError, (error, request) => new Response(`${error.message} for ${request.method}`, { status: 409 })),
         answer(Unwelcome, () => new Response("unwelcome", { status: 403 })),
@@ -190,9 +208,7 @@ describe("Controller", () => {
 
       const typed = await controller.handle(ask("1"));
       expect([typed.status, await typed.text()]).toEqual([409, "no double for POST"]);
-      failure = new Unwelcome();
       expect((await controller.handle(ask("1"))).status).toBe(403);
-      failure = new Error("disk full");
       expect((await controller.handle(ask("1"))).status).toBe(418);
       expect(reported).toEqual([]);
     });
@@ -203,8 +219,8 @@ describe("Controller", () => {
         protected toResponse(output: number): Response { return new Response(String(output)); }
       }
       const lines = [answer(RangeError, () => new Response("line", { status: 416 })), answer(InvalidInputError, () => new Response("line", { status: 422 }))];
-      const { controller } = busDoing(() => Promise.reject(new RangeError("too big")));
-      const plain = new Plain({ send: () => Promise.reject(new Error("never called")) });
+      const { controller } = doublingOver(failingWith(new RangeError("too big")));
+      const plain = new Plain(new FakeMessageBus());
       giveAnswers(controller, lines);
       giveAnswers(plain, lines);
 
@@ -216,7 +232,7 @@ describe("Controller", () => {
     });
 
     test("an error that no line of its context answers gets the response of CAITS, and is reported", async () => {
-      const { controller, reported } = busDoing(() => Promise.reject(new Error("disk full")));
+      const { controller, reported } = doublingOver(failingWith(new Error("disk full")));
       giveAnswers(controller, [answer(Unwelcome, () => new Response("unwelcome", { status: 403 }))]);
 
       const response = await controller.handle(ask("1"));
@@ -234,7 +250,7 @@ describe("Controller", () => {
       }
     }
     const reported: unknown[] = [];
-    const response = await new ReportingController({ send: () => Promise.reject(new Error("upstream")) }, error => reported.push(error)).handle(ask("1"));
+    const response = await new ReportingController(failingWith(new Error("upstream")), error => reported.push(error)).handle(ask("1"));
     expect([response.status, reported]).toEqual([502, [new Error("upstream")]]);
   });
 
@@ -246,7 +262,7 @@ describe("Controller", () => {
         protected toDto(): Double { return new Double(1); }
         protected toResponse(output: number): Response { return new Response(String(output)); }
       }
-      expect((await new Plain({ send: () => Promise.reject(new Error("disk full")) }).handle(ask("1"))).status).toBe(500);
+      expect((await new Plain(failingWith(new Error("disk full"))).handle(ask("1"))).status).toBe(500);
     } finally { spy.mockRestore(); }
     expect(written).toEqual([new Error("disk full")]);
   });
@@ -267,7 +283,10 @@ describe("Controller", () => {
       protected toResponse(): Response { throw new RangeError("could not write the response"); }
       protected override toErrorResponse(error: unknown): Response { asked.push(error); return new Response("handled", { status: 400 }); }
     }
-    const response = await new Clumsy({ send: () => Promise.resolve(2 as never) }, error => reported.push(error)).handle(ask("1"));
+    const bus = new FakeMessageBus();
+    bus.expect(new Double(1));
+    bus.replyToTheLast(2);
+    const response = await new Clumsy(bus, error => reported.push(error)).handle(ask("1"));
     expect(response.status).toBe(500);
     expect(asked).toEqual([]);
     expect(reported).toEqual([new RangeError("could not write the response")]);
@@ -280,7 +299,7 @@ describe("Controller", () => {
       protected toResponse(): Response { return new Response(); }
       protected override toErrorResponse(): Response { throw new TypeError("could not explain"); }
     }
-    const response = await new Clumsy({ send: () => Promise.reject(new Error("disk full")) }, error => reported.push(error)).handle(ask("1"));
+    const response = await new Clumsy(failingWith(new Error("disk full")), error => reported.push(error)).handle(ask("1"));
     expect(response.status).toBe(500);
     expect(reported).toEqual([new TypeError("could not explain")]);
   });
