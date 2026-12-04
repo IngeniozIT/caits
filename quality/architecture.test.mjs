@@ -327,6 +327,10 @@ const cases = [
     files: { [controller]: 'import { Controller } from "@ingenioz-it/caits/messaging/Controller";\n\nexport class AddNoteHttpController extends Controller { toDto(request: Request) {} }\n' }
   },
   { rule: "handlers-and-controllers-immutable", breaks: "a handler keeps what it counts", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto.js";\n\nexport class AddNoteHandler {\n  private count = 0;\n\n  execute(): AddNoteOutput { return new AddNoteOutput(); }\n}\n' } },
+  {
+    rule: "use-case-test-drives-scenario", breaks: "a test of a use case sends its DTO without the scenario",
+    files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'test("adds a note", ({ app }) => app.send(new AddNoteCommand()));\n' }
+  },
   { rule: "frontend-event-shape", breaks: "the events hold a folder", files: { "src/frontend/notes/event/loaded/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' } },
   {
     rule: "event-file-exports-its-event", breaks: "an event file exports a constant too",
@@ -404,7 +408,7 @@ const cases = [
   { rule: "imports-by-shortcut", breaks: "a handler imports by going up folders", files: { [handler]: 'import "../../domain/entity/Note.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
   { rule: "contexts-isolated", breaks: "a context imports another context", files: { [handler]: 'import "#backend/alerts/domain/event/AlertRaised.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
   { rule: "test-names-its-layer", breaks: "the test of a view does not say its layer", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.test.ts": "test();\n" } },
-  { rule: "tests-in-one-context", breaks: "the test of a use case imports another context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(() => new RaiseCommand());\n' } },
+  { rule: "tests-in-one-context", breaks: "the test of a use case imports another context", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": 'import { RaiseCommand } from "#backend/alerts/command/raise/raise.dto.js";\n\ntest(({ app }) => applicationScenario(app).givenTheDto(new RaiseCommand()));\n' } },
   { rule: "sides-apart", breaks: "the frontend imports the backend", files: { [store]: 'import { AddNoteCommand } from "#backend/notes/command/add-note/add-note.dto.js";\n\nexport default { send: () => new AddNoteCommand() };\n' } },
   { rule: "domain-imports-no-application", breaks: "the domain imports an input DTO", files: { [entity]: 'import { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class Note { command?: AddNoteCommand; }\n' } },
   { rule: "domain-imports-no-presentation", breaks: "the domain imports a controller", files: { [entity]: 'import "#context/command/add-note/add-note.http.controller.js";\n\nexport class Note {}\n' } },
@@ -943,6 +947,47 @@ export class AddNoteHttpController extends Controller {
   { rule: "handlers-and-controllers-immutable", branch: "a handler of the frontend whose constructor declares its dependencies readonly", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler {\n  constructor(private readonly notes: NotesGateway, readonly clock: Clock) {}\n}\n" }, expected: [] },
   { rule: "handlers-and-controllers-immutable", branch: "a controller of the frontend, which frontend-use-case-shape refuses", files: { "src/frontend/notes/query/list-notes/list-notes.http.controller.ts": "export class ListNotesHttpController {\n  sent = 0;\n}\n" }, expected: [] },
   { rule: "handlers-and-controllers-immutable", branch: "a DTO", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {\n  text = \"\";\n}\nexport class AddNoteOutput {}\n" }, expected: [] },
+  { rule: "use-case-test-drives-scenario", branch: "a test of a use case of the backend, each test on its own", files: { "src/backend/notes/command/add-note/add-note.application.test.ts": `describe("add note", () => {
+  test("adds a note", async ({ app }) => {
+    await applicationScenario(app).givenTheDto(new AddNoteCommand()).expectTheOutputToBe(new AddNoteOutput());
+  });
+  test("adds a second note", async ({ app }) => {
+    await app.send(new AddNoteCommand());
+    await applicationScenario(app).givenTheDto(new AddNoteCommand()).expectTheOutputToBe(new AddNoteOutput());
+  });
+  test("keeps the note", async ({ app }) => {
+    await app.send(new AddNoteCommand());
+    expect(await app.get(NoteRepository).all()).toHaveLength(1);
+  });
+  test.for(["a", "b"])("keeps the note %s", async (text, { app }) => {
+    await app.send(new AddNoteCommand(text));
+  });
+  test.each([1])(\`keeps \${"one"} note\`, async ({ app }) => {
+    await app.send(new AddNoteCommand());
+  });
+});
+` }, expected: [
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 9, "The test \"keeps the note\" at line 9 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."],
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 13, "The test \"keeps the note %s\" at line 13 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."],
+      ["src/backend/notes/command/add-note/add-note.application.test.ts", 16, "The test at line 16 of add-note.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."]
+    ] },
+  {
+    rule: "use-case-test-drives-scenario", branch: "a test of a controller of the backend",
+    files: { "src/backend/notes/command/add-note/add-note.http.presentation.test.ts": 'test("answers 201", ({ app }) => presentationScenario(app).givenTheRequest("POST", "/api/notes").expectTheResponseToBe(201));\ntest("answers 400", ({ app }) => app.handle(new Request("/api/notes")));\n' },
+    expected: [
+      ["src/backend/notes/command/add-note/add-note.http.presentation.test.ts", 2, "The test \"answers 400\" at line 2 of add-note.http.presentation.test.ts does not call presentationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with presentationScenario(app).givenTheRequest(…), or givenTheSocket(…), givenTheTimer(…) or givenTheEvent(…); app.send(…) may still prepare the state."]
+    ]
+  },
+  {
+    rule: "use-case-test-drives-scenario", branch: "a test of a use case of the frontend",
+    files: { "src/frontend/notes/query/list-notes/list-notes.application.test.ts": 'test("lists the notes", ({ app }) => applicationScenario(app).givenTheDto(new ListNotesQuery()));\ntest("lists no note", ({ app }) => app.send(new ListNotesQuery()));\n' },
+    expected: [
+      ["src/frontend/notes/query/list-notes/list-notes.application.test.ts", 2, "The test \"lists no note\" at line 2 of list-notes.application.test.ts does not call applicationScenario, but each test of a use case drives the use case through the scenario of its layer. Drive its action with applicationScenario(app).givenTheDto(…); app.send(…) may still prepare the state."]
+    ]
+  },
+  { rule: "use-case-test-drives-scenario", branch: "a test of a view, which mounts it", files: { "src/frontend/notes/presentation/view/notes-block/NotesBlock.presentation.test.ts": 'test("shows the notes", () => mountView(NotesBlock));\n' }, expected: [] },
+  { rule: "use-case-test-drives-scenario", branch: "a test of a controller of the frontend, which frontend-use-case-shape refuses", files: { "src/frontend/notes/query/list-notes/list-notes.http.presentation.test.ts": 'test("answers", ({ app }) => app.send(new ListNotesQuery()));\n' }, expected: [] },
+  { rule: "use-case-test-drives-scenario", branch: "a test of the domain", files: { "src/backend/notes/domain/entity/Note.domain.test.ts": 'test("refuses an empty text", () => new Note(""));\n' }, expected: [] },
   { rule: "frontend-event-shape", branch: "an event in a folder", files: { "src/frontend/notes/event/loaded/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\n' }, expected: [
       ["src/frontend/notes/event/loaded/NotesLoaded.ts", undefined, "loaded/NotesLoaded.ts is not an event file: the events of a frontend context are in event/, one file per event, at its root. Move it to src/frontend/notes/event/NotesLoaded.ts."]
     ] },
@@ -1694,7 +1739,7 @@ describe("the engine", () => {
 });
 
 describe("the exceptions", () => {
-  const applicationTest = "src/backend/notes/command/add-note/add-note.application.test.ts";
+  const domainTest = "src/backend/notes/domain/entity/Note.domain.test.ts";
   const view = "src/frontend/notes/presentation/view/notes-block/NotesBlock.marko";
   const withComment = (/** @type {string} */ comment) => `${comment}\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n`;
 
@@ -1716,7 +1761,7 @@ describe("the exceptions", () => {
   });
 
   test("a test turns off no check either", () => {
-    expect(violationsWith({ [applicationTest]: "/* v8 ignore start */\ntest(() => {});\n" })).toEqual([["exceptions-in-quality", applicationTest]]);
+    expect(violationsWith({ [domainTest]: "/* v8 ignore start */\ntest(() => {});\n" })).toEqual([["exceptions-in-quality", domainTest]]);
   });
 
   test("a template turns off no check: its script, and its own comments", () => {
@@ -1734,11 +1779,11 @@ describe("the exceptions", () => {
     ["a test skipped, for each of its cases", "test.skip.for([1])(\"adds %i notes\", () => {});"],
     ["a test skipped in a test of its own", "test.extend({}).skip(\"adds a note\", () => {});"]
   ])("%s breaks exceptions-in-quality", ([, code]) => {
-    expect(violationsWith({ [applicationTest]: `${code}\n` })).toEqual([["exceptions-in-quality", applicationTest]]);
+    expect(violationsWith({ [domainTest]: `${code}\n` })).toEqual([["exceptions-in-quality", domainTest]]);
   });
 
   test("a call named skip, out of the functions of the tests, is a call", () => {
-    expect(violationsWith({ [applicationTest]: "test(() => { rows.skip(1); });\n" })).toEqual([]);
+    expect(violationsWith({ [domainTest]: "test(() => { rows.skip(1); });\n" })).toEqual([]);
   });
 });
 
@@ -1747,11 +1792,19 @@ describe("the tests", () => {
   const viewTest = "src/frontend/notes/presentation/view/notes-block/NotesBlock.presentation.test.ts";
 
   test("a test of a context reads its context and the context shared of its side", () => {
-    expect(violationsWith({ [applicationTest]: 'import { Note } from "#context/domain/entity/Note.js";\nimport { NotePosted } from "#shared/domain/event/NotePosted.js";\n\ntest(() => [Note, NotePosted]);\n' })).toEqual([]);
+    expect(violationsWith({ [applicationTest]: 'import { Note } from "#context/domain/entity/Note.js";\nimport { NotePosted } from "#shared/domain/event/NotePosted.js";\n\ntest(({ app }) => applicationScenario(app).givenTheDto([Note, NotePosted]));\n' })).toEqual([]);
   });
 
   test("a test of a context that reads the context shared of the other side breaks tests-in-one-context", () => {
-    expect(violationsWith({ [applicationTest]: 'import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n\ntest(() => new LabelChosen());\n' })).toEqual([["tests-in-one-context", applicationTest]]);
+    expect(violationsWith({ [applicationTest]: 'import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n\ntest(({ app }) => applicationScenario(app).givenTheDto(new LabelChosen()));\n' })).toEqual([["tests-in-one-context", applicationTest]]);
+  });
+
+  test("each test of a use case drives the use case through the scenario of its layer, after app.send(…) or not", () => {
+    expect(violationsWith({
+      [applicationTest]: 'describe("add note", () => {\n  test("adds a note", ({ app }) => applicationScenario(app).givenTheDto(new AddNoteCommand()));\n  test.for([1])("adds %i notes", async (count, { app }) => {\n    await app.send(new AddNoteCommand());\n    await applicationScenario(app).givenTheDto(new AddNoteCommand());\n  });\n});\n',
+      "src/backend/notes/command/add-note/add-note.http.presentation.test.ts": 'test("answers 201", ({ app }) => presentationScenario(app).givenTheRequest("POST", "/api/notes").expectTheResponseToBe(201));\n',
+      "src/frontend/notes/query/list-notes/list-notes.application.test.ts": 'test("lists the notes", ({ app }) => applicationScenario(app).givenTheDto(new ListNotesQuery()));\n'
+    })).toEqual([]);
   });
 
   test("a test of a view builds the frontend of its context: testPresentation and mountView take no context", () => {

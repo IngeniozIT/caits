@@ -578,6 +578,24 @@ export const rules = [
       });
     }
   },
+  {
+    name: "use-case-test-drives-scenario",
+    description: "Each test of a use case drives the use case through the scenario of its layer: each test of {usecase}.application.test.ts calls applicationScenario, and each test of {usecase}.{name}.presentation.test.ts, in the backend, calls presentationScenario. The scenario gives the input to the use case, and checks what it answers and publishes: each test reads the same way, and tests the use case from its entry. A test may also send DTOs with app.send(…), to prepare the state. The tests of the views and of the components have no scenario.",
+    on: "file",
+    /** The scenario of each layer, and the start of a test that it drives. */
+    scenarios: {
+      application: ["applicationScenario", "applicationScenario(app).givenTheDto(…)"],
+      presentation: ["presentationScenario", "presentationScenario(app).givenTheRequest(…), or givenTheSocket(…), givenTheTimer(…) or givenTheEvent(…)"]
+    },
+    /** @this {{ scenarios: Record<string, [string, string]> }} */
+    check({ path, tests }) {
+      const [, side, layer] = /^src\/(backend|frontend)\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.(application|presentation)\.test\.ts$/.exec(path) ?? [];
+      if (layer === undefined || (side === "frontend" && layer === "presentation")) return;
+      const [scenario, start] = this.scenarios[layer];
+      return tests.flatMap(({ title, calls, line }) => calls.includes(scenario) ? [] : [at(line,
+        `${title === null ? "The test" : `The test "${title}"`} at line ${line} of ${fileName(path)} does not call ${scenario}, but each test of a use case drives the use case through the scenario of its layer. Drive its action with ${start}; app.send(…) may still prepare the state.`)]);
+    }
+  },
 
   // Events of the frontend: what its views, its handlers and its context map publish
 

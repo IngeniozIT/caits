@@ -56,6 +56,11 @@
  * }} Call
  */
 /**
+ * A test: a call of `test` that takes a function, as `test("adds a note", () => …)` and `test.for(cases)("adds %s", () => …)`; its title
+ * when it is a string, else null; the name that each call of its function calls, null for a call of no name; and its line.
+ * @typedef {{ title: string | null; calls: (string | null)[]; line: number }} Test
+ */
+/**
  * A pattern of `import.meta.glob(…)`, which the imports hold too, and the patterns of the same call that start with !, without the !: the
  * files that the call leaves aside.
  * @typedef {{ pattern: string; ignore: string[] }} Glob
@@ -70,7 +75,7 @@
  * @typedef {{
  *   imports: string[]; imported: Imported[]; exports: Export[]; defaultArray: Item[] | null; defaultFunction: boolean; classes: Class[];
  *   constructed: (string | null)[];
- *   typeReferences: string[]; calls: Call[]; objectTypes: string[]; strings: string[]; tags: string[]; globs: Glob[];
+ *   typeReferences: string[]; calls: Call[]; tests: Test[]; objectTypes: string[]; strings: string[]; tags: string[]; globs: Glob[];
  *   stylesheetImports: string[]; comments: string[]; lines: Lines
  * }} Facts
  */
@@ -272,7 +277,7 @@ export function factsOf(program, text, comments = []) {
   const lineOf = node => node.loc?.start?.line ?? lineAt(node.start ?? 0);
   /** @type {Facts} */
   const facts = {
-    imports: [], imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [],
+    imports: [], imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [], tests: [],
     objectTypes: [], strings: [],
     tags: [], globs: [], stylesheetImports: [], comments: comments.map(({ value }) => value),
     lines: { imports: [], constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: comments.map(({ start }) => lineAt(start)) }
@@ -293,6 +298,8 @@ export function factsOf(program, text, comments = []) {
   };
   /** @type {{ node: Node; item: Item }[]} */
   const items = [];
+  /** Each test, with the function that it runs. @type {{ body: Node; test: Test }[]} */
+  const tests = [];
 
   /** @param {Node} node */
   const visit = node => {
@@ -357,10 +364,20 @@ export function factsOf(program, text, comments = []) {
     }
     if (node.type === "CallExpression") {
       const [first] = node.arguments;
+      const name = nameOf(node.callee);
+      const root = rootOf(node.callee);
       facts.calls.push({
-        name: nameOf(node.callee), root: rootOf(node.callee), properties: propertiesOf(node.callee), args: node.arguments.map(stringOf),
+        name, root, properties: propertiesOf(node.callee), args: node.arguments.map(stringOf),
         subject: first?.type === "Identifier" ? first.name : null, first: first ? text.slice(first.start, first.end) : null, line: lineOf(node)
       });
+      for (const { body, test } of tests) if (body.start <= node.start && node.end <= body.end) test.calls.push(name);
+      const body = root === "test" ? node.arguments.find(isFunction) : undefined;
+      if (body) {
+        /** @type {Test} */
+        const test = { title: stringOf(first), calls: [], line: lineOf(node) };
+        facts.tests.push(test);
+        tests.push({ body, test });
+      }
     }
     if (node.type === "ObjectExpression") {
       for (const property of node.properties) {

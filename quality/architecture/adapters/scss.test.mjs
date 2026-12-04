@@ -56,7 +56,7 @@ describe("the reading of a stylesheet", () => {
 
   test("gives no other fact but its comments: a stylesheet has no code", () => {
     expect(readScss(STYLESHEET, "/* the links */\n.a { color: red; } // red\n", new Set())).toEqual({
-      imports: [], imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [], tags: [],
+      imports: [], imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [], tests: [], objectTypes: [], strings: [], tags: [],
       globs: [], stylesheetImports: [], comments: [" the links ", " red"],
       lines: { imports: [], constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: [1, 2] }
     });

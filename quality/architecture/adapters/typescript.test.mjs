@@ -127,6 +127,30 @@ function c(d: A.B.C): void {}
     ]);
   });
 
+  test("gives each test that runs a function, in a describe or not, with its title, the names that its function calls, and its line", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.application.test.ts", `prepare();
+describe("notes", () => {
+  test("adds a note", async ({ app }) => {
+    await app.send(new A());
+    await applicationScenario(app).givenTheDto(new B());
+  });
+  test.for([1, 2])("adds %i notes", ({ app }) => applicationScenario(app));
+});
+test.each([1])(\`adds \${"a"} note\`, { timeout: 1 }, function () { (() => run)()(); });
+test(titleOf("a"), () => run());
+test("has no function");
+test.extend({ app: async ({}, use) => use(1) });
+after();
+`);
+
+    expect(facts.tests).toEqual([
+      { title: "adds a note", calls: ["send", "givenTheDto", "applicationScenario"], line: 3 },
+      { title: "adds %i notes", calls: ["applicationScenario"], line: 7 },
+      { title: null, calls: [null, null], line: 9 },
+      { title: null, calls: ["run"], line: 10 }
+    ]);
+  });
+
   test("an import.meta.glob imports each pattern that it takes, at its line, and leaves aside the files of its patterns that start with !", () => {
     const facts = readTypeScript("src/frontend/notes/presentation/view/notes-block/notes.ts", 'const a = import.meta.glob("./*.ts");\nconst b = import.meta.glob(["/src/backend/*/infra/**/*.ts", "!**/*.test.ts"], { eager: true });\n');
 

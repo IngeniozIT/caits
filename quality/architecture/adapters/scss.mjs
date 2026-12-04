@@ -50,7 +50,7 @@ export function readScss(path, text, paths) {
     return isIn(STYLE_FOLDER, specifier, paths) ? `/${posix.join(STYLE_FOLDER, specifier)}` : specifier;
   });
   return {
-    imports, imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [], objectTypes: [], strings: [], tags: [],
+    imports, imported: [], exports: [], defaultArray: null, defaultFunction: false, classes: [], constructed: [], typeReferences: [], calls: [], tests: [], objectTypes: [], strings: [], tags: [],
     globs: [], stylesheetImports: [...imports], comments,
     lines: { imports: found.map(({ line }) => line), constructed: [], typeReferences: [], objectTypes: [], tags: [], comments: commentLines }
   };
