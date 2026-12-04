@@ -1390,9 +1390,7 @@ export class AddNoteHttpController extends Controller {
   { rule: "domain-imports-no-application", branch: "an input DTO", files: { [entity]: 'import { AddNoteCommand } from "#context/command/add-note/add-note.dto.js";\n\nexport class Note { command?: AddNoteCommand; }\n' }, expected: [
       ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer must not import the application layer (src/backend/notes/command/add-note/add-note.dto.js): the use cases depend on the domain, not the other way. Let the handler read the DTO, and give Note the values it needs."]
     ] },
-  { rule: "domain-imports-no-application", branch: "an event of the frontend", files: { "src/frontend/notes/domain/entity/Note.ts": 'import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n\nexport class Note {}\n' }, expected: [
-      ["src/frontend/notes/domain/entity/Note.ts", 1, "The domain layer must not import the application layer (src/frontend/shared/event/LabelChosen.js): the use cases depend on the domain, not the other way. Move what the domain needs into src/frontend/notes/domain/."]
-    ] },
+  { rule: "domain-imports-no-application", branch: "an event of its frontend context, a fact of the domain", files: { "src/frontend/notes/domain/entity/Note.ts": 'import type { NotesLoaded } from "#context/event/NotesLoaded.js";\n\nexport class Note { loaded?: NotesLoaded; }\n' }, expected: [] },
   { rule: "domain-imports-no-presentation", branch: "a controller", files: { [entity]: 'import "#context/command/add-note/add-note.http.controller.js";\n\nexport class Note {}\n' }, expected: [
       ["src/backend/notes/domain/entity/Note.ts", 1, "The domain layer must not import the presentation layer (src/backend/notes/command/add-note/add-note.http.controller.js): the presentation reads the domain, not the other way. Move what the domain needs into src/backend/notes/domain/."]
     ] },
@@ -1922,9 +1920,9 @@ describe("the events of shared in the frontend", () => {
     })).toEqual([["shared-events-in-map", adapter], ["shared-events-in-map", frontendHandler], ["shared-events-in-map", store], ["shared-events-in-map", component]]);
   });
 
-  test("the domain imports no event: only domain-imports-no-application says it", () => {
+  test("the domain of a context names no event of shared either", () => {
     const entity = "src/frontend/notes/domain/entity/Note.ts";
-    expect(violationsWith({ [entity]: `${labelChosen}\nexport class Note {}\n` })).toEqual([["domain-imports-no-application", entity]]);
+    expect(violationsWith({ [entity]: `${labelChosen}\nexport class Note {}\n` })).toEqual([["shared-events-in-map", entity]]);
   });
 
   test("the test of a view may read the events of shared", () => {

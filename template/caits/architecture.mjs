@@ -413,7 +413,7 @@ export const rules = [
   },
   {
     name: "application-imports-only-listed-packages",
-    description: "The application (the handlers and the DTOs of the use cases, and the events of the frontend) imports only the packages, the modules of the kernel and the Node APIs that quality/imports.mjs lists for it. CAITS lists those of the domain and @ingenioz-it/caits/messaging/EventPublisher. The rest is technology: the domain declares a port, the infra implements it, and di.ts gives the port its adapter.",
+    description: "The application (the handlers and the DTOs of the use cases) imports only the packages, the modules of the kernel and the Node APIs that quality/imports.mjs lists for it. CAITS lists those of the domain and @ingenioz-it/caits/messaging/EventPublisher. The rest is technology: the domain declares a port, the infra implements it, and di.ts gives the port its adapter.",
     on: "import",
     /** The fix for a module of the kernel that the list does not hold, by the folder of the module. */
     kernel: {
@@ -931,7 +931,7 @@ export const rules = [
       if (!side || to.kind !== "layer" || to.side !== side || (to.context !== context && to.context !== "shared")) return;
       const reads = side === "backend"
         ? to.layer === "domain" || (to.context === context && /^src\/backend\/[^/]+\/(command|query)\/[^/]+\/[^/.]+\.dto$/.test(withoutExtension(target)))
-        : to.layer === "domain" || /^src\/frontend\/[^/]+\/event\//.test(target);
+        : to.layer === "domain";
       if (reads) return;
       if (side === "frontend") {
         return `The context map imports ${target}, ${fileKindOf(target)}, but a context map of the frontend only translates: it imports events and the values of the domain. Give an event of ${context} from the line instead: the store and the handlers hear it.`;
@@ -1070,7 +1070,7 @@ export const rules = [
     // The layers that could import them, but the context map; the rules on the layers refuse the others already.
     events: {
       backend: { folder: /^src\/backend\/shared\/domain\/event\//, layers: ["domain", "application", "infra", "presentation", "di"] },
-      frontend: { folder: /^src\/frontend\/shared\/event\//, layers: ["application", "infra", "presentation"] }
+      frontend: { folder: /^src\/frontend\/shared\/event\//, layers: ["domain", "application", "infra", "presentation"] }
     },
     /** @this {{ events: Record<string, { folder: RegExp; layers: string[] }> }} */
     check({ file, from, specifier, target }) {
@@ -1232,7 +1232,7 @@ export const rules = [
   },
   {
     name: "domain-imports-no-application",
-    description: "The domain does not import the application: a use case (its DTOs, its handler), or an event of the frontend. The use cases depend on the domain, not the other way.",
+    description: "The domain does not import the application: a use case (its DTOs, its handler). The use cases depend on the domain, not the other way.",
     on: "import",
     check: ({ file, from, to, target }) => {
       if (!withinContext(from, to) || from.layer !== "domain" || to.layer !== "application") return;
@@ -1258,7 +1258,7 @@ export const rules = [
   },
   {
     name: "application-imports-no-presentation",
-    description: "The application (the handlers and the DTOs of the use cases, and the events of the frontend) does not import the presentation: a controller, a view, a component or the store. The presentation sends the use cases their DTOs, and hears their events.",
+    description: "The application (the handlers and the DTOs of the use cases) does not import the presentation: a controller, a view, a component or the store. The presentation sends the use cases their DTOs, and hears their events.",
     on: "import",
     check: ({ file, from, to, target }) => {
       if (!withinContext(from, to) || from.layer !== "application" || to.layer !== "presentation") return;
@@ -1270,7 +1270,7 @@ export const rules = [
   },
   {
     name: "application-imports-no-infra",
-    description: "The application (the handlers and the DTOs of the use cases, and the events of the frontend) does not import the infra: a handler depends on a port of the domain, and di.ts gives it the adapter.",
+    description: "The application (the handlers and the DTOs of the use cases) does not import the infra: a handler depends on a port of the domain, and di.ts gives it the adapter.",
     on: "import",
     check: ({ from, to, target }, project) => {
       if (!withinContext(from, to) || from.layer !== "application" || to.layer !== "infra") return;
@@ -1303,7 +1303,7 @@ export const rules = [
   },
   {
     name: "infra-imports-no-application",
-    description: "In the backend, the infra does not import the application: an adapter implements a port, and the use cases call it. The infra of the frontend may import its application: its events and its DTOs.",
+    description: "In the backend, the infra does not import the application: an adapter implements a port, and the use cases call it. The infra of the frontend may import its application: its DTOs.",
     on: "import",
     check: ({ file, from, to, target }) => withinContext(from, to) && from.side === "backend" && from.layer === "infra" && to.layer === "application"
       && `In the backend, the infra layer must not import the application layer (${target}): an adapter implements a port, and the use cases call it. Move what the adapter needs into ${contextFolderOf(file.path)}/domain/, such as a value object that the port takes.`
