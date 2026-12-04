@@ -144,18 +144,19 @@ function useCaseShape(path, side, paths) {
 }
 
 /**
- * What the DTO file of a use case breaks, or nothing. It exports only its DTOs, the classes that it declares, and does not import the
- * handler of its use case: who imports a DTO gets the DTOs of its use case, and nothing more. A socket controller imports the DTOs of the
+ * What the DTO file of a use case breaks, or nothing. It exports only its DTOs, the classes that it declares, and the unions of these
+ * classes, and does not import the handler of its use case: who imports a DTO gets the DTOs of its use case, and nothing more. A socket controller imports the DTOs of the
  * other use cases of its context: through them, it would reach their handlers.
  * @param {File} file
  * @param {string} root
  * @returns {Located | undefined}
  */
-function dtoShape({ path, exports, imports, lines }, root) {
+function dtoShape({ path, exports, imports, lines, classes }, root) {
   if (!path.endsWith(".dto.ts")) return;
   const file = fileName(path);
-  const rule = "a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more.";
-  const other = exports.find(({ kind, from }) => kind !== "class" || from !== null);
+  const rule = "a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more.";
+  const dtos = new Set(classes.filter(({ exported }) => exported).map(({ name }) => name));
+  const other = exports.find(({ kind, from, types }) => from !== null || (kind !== "class" && !(kind === "type" && types.every(({ name }) => dtos.has(name)))));
   if (other?.from) return at(other.line, `${file} exports ${other.name === "*" ? `all of ${other.from}` : `${other.name} from ${other.from}`}, but ${rule} Remove the export.`);
   if (other?.kind === "specifier") {
     return at(other.line, `${file} exports ${other.name} in a list, \`export { … }\`, but a DTO file exports its DTOs where it declares them, as classes. Write \`export\` before the class ${other.name}.`);
@@ -451,7 +452,7 @@ export const rules = [
 
   {
     name: "backend-use-case-shape",
-    description: "A use case of a backend context has its folder, command/{usecase}/ or query/{usecase}/, which holds all of it: its DTOs, its handler and its test, {usecase}.application.test.ts, and its controllers, {usecase}.{name}.controller.ts, each with its test, {usecase}.{name}.presentation.test.ts. An endpoint lives in one folder, and the name of each test says the layer that it tests. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and does not import the handler: who imports a DTO gets the DTOs of the use case, and nothing more.",
+    description: "A use case of a backend context has its folder, command/{usecase}/ or query/{usecase}/, which holds all of it: its DTOs, its handler and its test, {usecase}.application.test.ts, and its controllers, {usecase}.{name}.controller.ts, each with its test, {usecase}.{name}.presentation.test.ts. An endpoint lives in one folder, and the name of each test says the layer that it tests. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and the unions of these classes, and does not import the handler: who imports a DTO gets the DTOs of the use case, and nothing more.",
     on: "file",
     check: (file, { paths, root }) => {
       if (!/^src\/backend\/[^/]+\/(command|query)\//.test(file.path)) return;
@@ -463,7 +464,7 @@ export const rules = [
   },
   {
     name: "frontend-use-case-shape",
-    description: "A use case of a frontend context has its folder, command/{usecase}/ or query/{usecase}/, with its DTOs, its handler and its test, {usecase}.application.test.ts. The store sends its input DTOs: a use case of the frontend has no controller. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and does not import the handler.",
+    description: "A use case of a frontend context has its folder, command/{usecase}/ or query/{usecase}/, with its DTOs, its handler and its test, {usecase}.application.test.ts. The store sends its input DTOs: a use case of the frontend has no controller. Its DTO file, {usecase}.dto.ts, exports only its DTOs, the classes that it declares, and the unions of these classes, and does not import the handler.",
     on: "file",
     check: (file, { paths, root }) => {
       const { path, classes } = file;
@@ -501,7 +502,7 @@ export const rules = [
   },
   {
     name: "handler-answers-output",
-    description: "A backend handler answers with output DTOs: the return type of its execute names only classes of the DTO file of its use case, one or several (`Promise<AddMessageOutput>`, `Promise<MessageAdded | MessageRefused>`).",
+    description: "A backend handler answers with output DTOs: the return type of its execute names only classes of the DTO file of its use case, one or several (`Promise<AddMessageOutput>`, `Promise<MessageAdded | MessageRefused>`), or a union of them that the DTO file exports (`Promise<AddMessageAnswer>`).",
     on: "file",
     check: ({ path, classes, imported }) => {
       if (!/^src\/backend\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.handler\.ts$/.test(path)) return;

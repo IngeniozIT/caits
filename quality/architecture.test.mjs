@@ -709,13 +709,17 @@ const messages = [
       ["src/backend/notes/command/add-note/helpers.ts", undefined, "helpers.ts is not a file of a use case: command/add-note/ holds add-note.dto.ts, add-note.handler.ts and add-note.application.test.ts, and its controllers add-note.{name}.controller.ts, each with its test add-note.{name}.presentation.test.ts. Move its code into add-note.handler.ts, or into src/backend/notes/domain/ if another use case needs it."]
     ] },
   { rule: "backend-use-case-shape", branch: "a DTO file that exports the handler of its use case", files: { "src/backend/notes/command/add-note/add-note.dto.ts": 'export { AddNoteHandler } from "./add-note.handler.js";\nexport class AddNoteCommand {}\nexport class AddNoteOutput {}\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports AddNoteHandler from ./add-note.handler.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports AddNoteHandler from ./add-note.handler.js, but a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
     ] },
   { rule: "backend-use-case-shape", branch: "a DTO file that exports all of a module", files: { "src/backend/notes/command/add-note/add-note.dto.ts": 'export * from "#context/domain/value-object/Text.js";\nexport class AddNoteCommand {}\nexport class AddNoteOutput {}\n' }, expected: [
-      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports all of #context/domain/value-object/Text.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 1, "add-note.dto.ts exports all of #context/domain/value-object/Text.js, but a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
     ] },
   { rule: "backend-use-case-shape", branch: "a DTO file that exports a type", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {}\nexport class AddNoteOutput {}\nexport type Text = string;\n" }, expected: [
-      ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports Text as a type, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Make Text a class, or move it into src/backend/notes/domain/."]
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports Text as a type, but a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more. Make Text a class, or move it into src/backend/notes/domain/."]
+    ] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports a union of its DTOs", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {}\nexport class NoteAdded {}\nexport class NoteRefused {}\nexport type AddNoteAnswer = NoteAdded | NoteRefused;\n" }, expected: [] },
+  { rule: "backend-use-case-shape", branch: "a DTO file that exports a union of a DTO and of another type", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "export class AddNoteCommand {}\nexport class AddNoteOutput {}\nexport type AddNoteAnswer = AddNoteOutput | string;\n" }, expected: [
+      ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports AddNoteAnswer as a type, but a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more. Make AddNoteAnswer a class, or move it into src/backend/notes/domain/."]
     ] },
   { rule: "backend-use-case-shape", branch: "a DTO file that exports a DTO in a list", files: { "src/backend/notes/command/add-note/add-note.dto.ts": "class AddNoteCommand {}\nexport class AddNoteOutput {}\nexport { AddNoteCommand };\n" }, expected: [
       ["src/backend/notes/command/add-note/add-note.dto.ts", 3, "add-note.dto.ts exports AddNoteCommand in a list, `export { … }`, but a DTO file exports its DTOs where it declares them, as classes. Write `export` before the class AddNoteCommand."]
@@ -742,7 +746,7 @@ const messages = [
       ["src/frontend/notes/query/list-notes/helpers.ts", undefined, "helpers.ts is not a file of a use case: query/list-notes/ holds list-notes.dto.ts, list-notes.handler.ts and list-notes.application.test.ts. Move its code into list-notes.handler.ts, or into src/frontend/notes/domain/ if another use case needs it."]
     ] },
   { rule: "frontend-use-case-shape", branch: "a DTO file that exports the handler of its use case", files: { "src/frontend/notes/query/list-notes/list-notes.dto.ts": 'export { ListNotesHandler } from "./list-notes.handler.js";\nexport class ListNotesQuery {}\n' }, expected: [
-      ["src/frontend/notes/query/list-notes/list-notes.dto.ts", 1, "list-notes.dto.ts exports ListNotesHandler from ./list-notes.handler.js, but a DTO file exports only its DTOs, the classes that it declares: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
+      ["src/frontend/notes/query/list-notes/list-notes.dto.ts", 1, "list-notes.dto.ts exports ListNotesHandler from ./list-notes.handler.js, but a DTO file exports only its DTOs, the classes that it declares, and the unions of these classes: who imports a DTO gets the DTOs of its use case, and nothing more. Remove the export."]
     ] },
   {
     rule: "use-cases-isolated", branch: "a controller that sends the DTO of another use case",
@@ -830,6 +834,11 @@ const messages = [
   {
     rule: "handler-answers-output", branch: "several answers, each a DTO of the use case",
     files: { [handler]: 'import type { AddNoteOutput, NoteRefused } from "./add-note.dto.js";\nexport class AddNoteHandler { async execute(): Promise<AddNoteOutput | NoteRefused> { return new AddNoteOutput(); } }\n' },
+    expected: []
+  },
+  {
+    rule: "handler-answers-output", branch: "a union of the DTOs of the use case, which the DTO file exports",
+    files: { [handler]: 'import type { AddNoteAnswer } from "./add-note.dto.js";\nexport class AddNoteHandler { async execute(): Promise<AddNoteAnswer> { return new AddNoteOutput(); } }\n' },
     expected: []
   },
   { rule: "handler-answers-output", branch: "a handler of the frontend", files: { "src/frontend/notes/query/list-notes/list-notes.handler.ts": "export class ListNotesHandler { execute(): void {} }\n" }, expected: [] },

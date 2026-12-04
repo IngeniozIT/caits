@@ -10,8 +10,9 @@
 /** Each fact that a rule points at has the number of its line in the file, from 1. */
 /**
  * An exported name, its kind, the module that it comes from when the file exports it from another one (`export { A } from "./a.js"`,
- * `export * from "./b.js"`), else null, and its line.
- * @typedef {{ name: string | null; kind: string; from: string | null; line: number }} Export
+ * `export * from "./b.js"`), else null, the types that it names when it is a type (`export type A = B | C` names B and C), else none, and
+ * its line.
+ * @typedef {{ name: string | null; kind: string; from: string | null; types: TypeName[]; line: number }} Export
  */
 /** @typedef {{ name: string | null; readonly: boolean; value: string | null; asConst: boolean; line: number }} Property a property of a class */
 /**
@@ -167,21 +168,23 @@ function subjectOf(node) {
 /**
  * @param {Node} node
  * @param {(node: Node) => number} lineOf
+ * @param {string} text
  * @returns {Export[]}
  */
-function exportsOf(node, lineOf) {
+function exportsOf(node, lineOf, text) {
   const line = lineOf(node);
   const from = stringOf(node.source);
-  if (node.type === "ExportDefaultDeclaration") return [{ name: "default", kind: "default", from, line }];
-  if (node.type === "ExportAllDeclaration") return [{ name: node.exported ? nameOf(node.exported) ?? stringOf(node.exported) : "*", kind: "all", from, line }];
+  if (node.type === "ExportDefaultDeclaration") return [{ name: "default", kind: "default", from, types: [], line }];
+  if (node.type === "ExportAllDeclaration") return [{ name: node.exported ? nameOf(node.exported) ?? stringOf(node.exported) : "*", kind: "all", from, types: [], line }];
   const { declaration } = node;
   if (!declaration) {
-    return node.specifiers.map((/** @type {Node} */ specifier) => ({ name: nameOf(specifier.exported) ?? stringOf(specifier.exported), kind: "specifier", from, line: lineOf(specifier) }));
+    return node.specifiers.map((/** @type {Node} */ specifier) => ({ name: nameOf(specifier.exported) ?? stringOf(specifier.exported), kind: "specifier", from, types: [], line: lineOf(specifier) }));
   }
   if (declaration.type === "VariableDeclaration") {
-    return declaration.declarations.map((/** @type {Node} */ declarator) => ({ name: declarator.id.name, kind: declaration.kind, from, line: lineOf(declarator) }));
+    return declaration.declarations.map((/** @type {Node} */ declarator) => ({ name: declarator.id.name, kind: declaration.kind, from, types: [], line: lineOf(declarator) }));
   }
-  return [{ name: declaration.id?.name, kind: DECLARATION_KINDS[declaration.type] ?? declaration.type, from, line }];
+  const types = declaration.type === "TSTypeAliasDeclaration" ? typeNamesOf(declaration.typeAnnotation, text) : [];
+  return [{ name: declaration.id?.name, kind: DECLARATION_KINDS[declaration.type] ?? declaration.type, from, types, line }];
 }
 
 /** The types that a return type names: those of a union, and the type of a Promise. @type {(type: Node, text: string) => TypeName[]} */
@@ -323,7 +326,7 @@ export function factsOf(program, text, comments = []) {
       for (const part of parts) asPath(part);
     }
     if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration" || node.type === "ExportAllDeclaration") {
-      facts.exports.push(...exportsOf(node, lineOf));
+      facts.exports.push(...exportsOf(node, lineOf, text));
       if (node.declaration?.type === "ClassDeclaration") exportedClasses.add(node.declaration);
       if (node.type === "ExportNamedDeclaration" && !node.source && !node.declaration) {
         for (const specifier of node.specifiers) listed.add(nameOf(specifier.local));

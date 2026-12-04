@@ -95,6 +95,12 @@ function c(d: A.B.C): void {}
     expect(facts.exports.map(({ name, kind, from }) => [name, kind, from])).toEqual([["A", "specifier", "./a.js"], ["*", "all", "./b.js"], ["C", "class", null], ["d", "specifier", null]]);
   });
 
+  test("gives the types that an exported type names, those of its union, and none for the other exports", () => {
+    const facts = readTypeScript("src/backend/notes/command/add-note/add-note.dto.ts", "export class A {}\nexport class B {}\nexport type AOrB = A | B;\n");
+
+    expect(facts.exports.map(({ name, types }) => [name, types])).toEqual([["A", []], ["B", []], ["AOrB", [{ name: "A", text: "A" }, { name: "B", text: "B" }]]]);
+  });
+
   test("a class that a list exports, or that the file exports by default, is exported", () => {
     const facts = readTypeScript("src/backend/notes/command/add-note/add-note.http.controller.ts", "class A {}\nclass B {}\nclass C {}\nexport { A as D };\nexport default B;\n");
 
