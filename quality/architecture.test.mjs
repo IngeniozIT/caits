@@ -533,15 +533,13 @@ const messages = [
       ["src/backend/notes/domain/entity/Note.ts", 1, "Note.ts exports note as a constant, but an entity is an exported class, which holds the business rules of its values. Make it a class, `export class …`, and put the rules of its values in it."]
     ] },
   { rule: "error-extends-error", branch: "a class that extends nothing", files: { "src/backend/notes/domain/error/EmptyNoteError.ts": "export class EmptyNoteError {}\n" }, expected: [
-      ["src/backend/notes/domain/error/EmptyNoteError.ts", 1, "EmptyNoteError extends nothing, but a domain error is an exported class …Error that extends Error. Write `export class EmptyNoteError extends Error`."]
+      ["src/backend/notes/domain/error/EmptyNoteError.ts", 1, "EmptyNoteError extends nothing, but a domain error is an exported class that extends Error. Write `export class EmptyNoteError extends Error`."]
     ] },
   { rule: "error-extends-error", branch: "a class that is not exported", files: { "src/backend/notes/domain/error/EmptyNoteError.ts": "class EmptyNoteError extends Error {}\n" }, expected: [
-      ["src/backend/notes/domain/error/EmptyNoteError.ts", 1, "EmptyNoteError is not exported, but a domain error is an exported class …Error that extends Error. Write `export class EmptyNoteError extends Error`."]
+      ["src/backend/notes/domain/error/EmptyNoteError.ts", 1, "EmptyNoteError is not exported, but a domain error is an exported class that extends Error. Write `export class EmptyNoteError extends Error`."]
     ] },
   { rule: "error-extends-error", branch: "an error of another name than its file", files: { "src/backend/notes/domain/error/EmptyNote.ts": "export class BlankNoteError extends Error {}\n" }, expected: [] },
-  { rule: "error-extends-error", branch: "a class whose name does not end with Error", files: { "src/backend/notes/domain/error/EmptyNoteError.ts": "export class Empty extends Error {}\n" }, expected: [
-      ["src/backend/notes/domain/error/EmptyNoteError.ts", 1, "Empty does not end with Error, but a domain error is an exported class …Error that extends Error. Write `export class EmptyError extends Error`."]
-    ] },
+  { rule: "error-extends-error", branch: "an error whose name does not end with Error", files: { "src/backend/notes/domain/error/InvalidNoteId.ts": "export class InvalidNoteId extends Error {}\n" }, expected: [] },
   {
     rule: "port-folder-named-after-port", branch: "a port and its contract, with their adapters",
     files: {

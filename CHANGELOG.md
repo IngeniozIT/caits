@@ -53,6 +53,7 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 
 ### Architecture
 
+- `error-extends-error` accepts a domain error of any name: an exported class that extends `Error`, as `InvalidNoteId`. Before, the name of the class ended with `Error`.
 - **Breaking**: `di-defines-entries` asks each `di.ts`, of the backend and of the frontend, for one export, the function that defines the entries of its context. `di-holds-bindings` and `production-imports-no-test-environment` are gone, with the lists of bindings and the `test.di.ts` files, and `context-content` refuses a `test.di.ts` in a context.
 - `di-defines-own-keys`: the `di.ts` of a context defines only the keys of its context, each by the name that it imports. Only the `di.ts` of shared, `src/backend/shared/di.ts` or `src/frontend/shared/di.ts`, defines the keys of shared, of CAITS and of the packages: one container serves the whole backend, and one the whole page, so an entry holds for every context.
 - `handlers-and-controllers-immutable`: a handler, of the backend or of the frontend, has no property but those that its constructor declares `readonly`, and each property of a controller is `readonly`. The rule does not see a change inside a `readonly` property, as an array that grows.

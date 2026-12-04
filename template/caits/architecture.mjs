@@ -322,19 +322,18 @@ export const rules = [
   },
   {
     name: "error-extends-error",
-    description: "A domain error is an exported class …Error that extends Error.",
+    description: "A domain error is an exported class that extends Error.",
     on: "file",
     check: ({ path, classes }) => {
       if (!/^src\/(?:backend|frontend)\/[^/]+\/domain\/error\/[^/]+\.ts$/.test(path)
-        || classes.some(({ exported, name, extends: parent }) => exported && name !== null && /^\w+Error$/.test(name) && parent === "Error")) return;
-      const rule = "a domain error is an exported class …Error that extends Error.";
-      const declared = classes.find(({ extends: parent }) => parent === "Error") ?? classes.find(({ name }) => name !== null && /Error$/.test(name)) ?? classes[0];
-      if (!declared) return `${fileName(path)} holds no class, but ${rule} Write \`export class …Error extends Error\`.`;
+        || classes.some(({ exported, extends: parent }) => exported && parent === "Error")) return;
+      const rule = "a domain error is an exported class that extends Error.";
+      const declared = classes.find(({ extends: parent }) => parent === "Error") ?? classes[0];
+      if (!declared) return `${fileName(path)} holds no class, but ${rule} Write \`export class … extends Error\`.`;
       const name = declared.name ?? "Its class";
-      const fix = `Write \`export class ${declared.name !== null && /Error$/.test(declared.name) ? declared.name : `${declared.name ?? "…"}Error`} extends Error\`.`;
+      const fix = `Write \`export class ${declared.name ?? "…"} extends Error\`.`;
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule} ${fix}`);
-      if (declared.extends !== "Error") return at(declared.line, `${name} extends ${declared.extends ?? "nothing"}, but ${rule} ${fix}`);
-      return at(declared.line, `${name} does not end with Error, but ${rule} ${fix}`);
+      return at(declared.line, `${name} extends ${declared.extends ?? "nothing"}, but ${rule} ${fix}`);
     }
   },
   {
