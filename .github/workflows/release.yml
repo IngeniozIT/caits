@@ -53,8 +53,6 @@ jobs:
       - if: steps.npm.outputs.published != 'true'
         run: npm run check
       - if: steps.npm.outputs.published != 'true'
-        run: npm run test:mutation
-      - if: steps.npm.outputs.published != 'true'
         name: Stage the version on npm
         # When npm refuses the OIDC token of this workflow, it says why only in its verbose lines ("oidc"), then fails with E401.
         run: npm stage publish --loglevel verbose

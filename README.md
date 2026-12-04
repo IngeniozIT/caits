@@ -21,7 +21,7 @@ cd my-app && npm run check
 
 ## Work on CAITS
 
-- To check CAITS, run `npm run check`: types, lint, tests and coverage. `npm run test:mutation` runs the mutation tests.
+- To check CAITS, run `npm run check`: types, lint, tests, coverage and mutation tests.
 - The example of `caits init --example` is not in this repository: it is in [IngeniozIT/caits-example](https://github.com/IngeniozIT/caits-example). `npm run test:template` takes it from the folder `../caits-example`: clone it there.
 - [CHANGELOG.md](CHANGELOG.md) tells the changes of each version.
 

@@ -65,7 +65,7 @@
     "test:coverage": "vitest run --coverage",
     "test:mutation": "node test/mutation.js",
     "test:template": "node test/template.js",
-    "check": "npm run typecheck && npm run lint && npm run test:coverage"
+    "check": "npm run typecheck && npm run lint && npm run test:coverage && npm run test:mutation"
   },
   "dependencies": {
     "compression": "^1.8.2",
