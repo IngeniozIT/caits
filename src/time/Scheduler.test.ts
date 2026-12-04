@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { systemScheduler } from "./Scheduler.js";
 
 describe("the time of the computer", () => {
@@ -8,11 +8,14 @@ describe("the time of the computer", () => {
     expect(performance.now() - start).toBeGreaterThanOrEqual(4);
   });
 
-  test("a signal that aborts during the wait ends it at once", async () => {
+  test("a signal that aborts during the wait ends it at once, and leaves no timer behind", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const leave = new AbortController();
     const waiting = systemScheduler.wait(60_000, leave.signal);
     leave.abort();
     await waiting;
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   test("a signal that aborted already ends the wait at once", async () => {

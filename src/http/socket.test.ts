@@ -149,6 +149,19 @@ describe("openSocket", () => {
     await hub.close();
   });
 
+  test("tells nothing of the close that the client asked, and opens no new socket", () => {
+    const { sockets, opened, scheduler } = fakeSockets();
+    const { told, options } = listener();
+    const socket = openSocket("ws://hub/socket", { ...options, scheduler });
+    opened();
+
+    socket.close();
+    sockets[0].shut(1000);
+
+    expect(told).toEqual(["open"]);
+    expect(scheduler.pending).toBe(0);
+  });
+
   test("an address of the page is on its host, in ws: for http: and in wss: for https:", () => {
     const { sockets } = fakeSockets();
     vi.stubGlobal("location", { href: "http://hub.localhost:8090/models/qwen" });
