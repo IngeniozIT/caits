@@ -1478,7 +1478,7 @@ export class AddNoteHttpController extends Controller {
   { rule: "infra-imports-no-application", branch: "an adapter of the backend", files: { [backendAdapter]: `import "#context/command/add-note/add-note.dto.js";\n${project[backendAdapter]}` }, expected: [
       ["src/backend/notes/infra/note-repository/in-memory-note-repository.ts", 1, "In the backend, the infra layer must not import the application layer (src/backend/notes/command/add-note/add-note.dto.js): an adapter implements a port, and the use cases call it. Move what the adapter needs into src/backend/notes/domain/, such as a value object that the port takes."]
     ] },
-  { rule: "infra-imports-no-application", branch: "an adapter of the frontend, which may", files: { [frontendAdapter]: `import "#context/event/NotesRequested.js";\n${project[frontendAdapter]}` }, expected: [] },
+  { rule: "infra-imports-no-application", branch: "an adapter of the frontend, which dtos-sent-by-store checks", files: { [frontendAdapter]: `import "#context/query/list-notes/list-notes.dto.js";\n${project[frontendAdapter]}` }, expected: [] },
   { rule: "di-imports-no-application", branch: "a handler", files: { "src/backend/notes/di.ts": `import "./command/add-note/add-note.handler.js";\n${project["src/backend/notes/di.ts"]}` }, expected: [
       ["src/backend/notes/di.ts", 1, "di.ts must not import the application layer (src/backend/notes/command/add-note/add-note.handler.js): it gives the ports of the domain their adapters of the infra. Remove the import: the kernel finds the handlers and the DTOs in command/ and query/ by itself."]
     ] },

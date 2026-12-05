@@ -1316,7 +1316,7 @@ export const rules = [
   },
   {
     name: "infra-imports-no-application",
-    description: "In the backend, the infra does not import the application: an adapter implements a port, and the use cases call it. The infra of the frontend may import its application: its DTOs.",
+    description: "In the backend, the infra does not import the application: an adapter implements a port, and the use cases call it. In the frontend, dtos-sent-by-store keeps the DTOs and the handlers of the use cases out of the infra.",
     on: "import",
     check: ({ file, from, to, target }) => withinContext(from, to) && from.side === "backend" && from.layer === "infra" && to.layer === "application"
       && `In the backend, the infra layer must not import the application layer (${target}): an adapter implements a port, and the use cases call it. Move what the adapter needs into ${contextFolderOf(file.path)}/domain/, such as a value object that the port takes.`
