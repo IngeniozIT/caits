@@ -49,9 +49,6 @@ export async function run(args) {
  */
 const stepsOf = args => args.reduce((steps, arg) => arg === THEN ? [...steps, []] : [...steps.slice(0, -1), [...steps[steps.length - 1], arg]], /** @type {string[][]} */ ([[]]));
 
-/** @type {(count: number) => string} */
-const checksOf = count => count === 1 ? "1 check" : `${count} checks at once`;
-
 /**
  * Runs each npm script of `args` in the project of `root`, each in a group of processes of its own: the end of a check, the end of the
  * command, Ctrl+C, the end of the terminal (SIGHUP) or SIGTERM stop the servers and the workers that a check starts. The scripts of a step
@@ -110,7 +107,6 @@ export async function check(root, args, print = line => console.log(line), paint
     /** @type {string[]} the checks of the steps after a step that failed */
     let notRun = [];
     for (const [index, step] of steps.entries()) {
-      print(index === 0 ? paint("dim", `${checksOf(step.length)}: ${step.join(", ")}`) : `\n${paint("dim", `Then ${checksOf(step.length)}: ${step.join(", ")}`)}`);
       running = step.map(script => start(root, script, colors(paint)));
       results.push(...await Promise.all(running.map(async job => {
         const result = await job.done;

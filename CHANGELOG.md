@@ -127,7 +127,7 @@ After `npx caits update`, change what `npm run lint` names.
 
 ### Checks
 
-- **Breaking** for the `check` script: `caits check` runs in steps, separated by `--then`. A step starts only when the step before it passed. A new project has `caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation`. `caits update` writes it, unless the project changed it.
+- **Breaking** for the `check` script: `caits check` runs in steps, separated by `--then`. A step starts only when the step before it passed. The report gives one line for each check, then the result. A new project has `caits check typecheck lint:code lint:architecture test:coverage --then test:e2e --then test:mutation`. `caits update` writes it, unless the project changed it.
 - `npm run typecheck` checks all the files at each run: `npm run build && caits typecheck`. `caits update` writes the new script.
 - `caits check` ends when its scripts end, refuses a script given twice, and stops its checks when the terminal closes.
 - **Breaking**: `caits mutation` runs Stryker one time, on half of the processor cores, and gives more time to each mutant. The summary marks with `[clock]` the mutants that the clock stopped.

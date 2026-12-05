@@ -79,14 +79,13 @@ async function checkOf(root, scripts, paint = plain) {
 }
 
 describe("caits check", () => {
-  test("runs the checks at the same time, and passes when they all pass", async () => {
+  test("runs the checks at the same time, and passes when they all pass: a line for each check, then the end", async () => {
     const { status, report } = await checkOf(newProject(), ["first", "second"]);
 
     expect(status).toBe(0);
-    expect(report).toMatch(/^2 checks at once: first, second$/m);
+    expect(report).toMatch(/^✓ (first|second) +\d+s\n✓ (first|second) +\d+s\n\nAll 2 checks passed in \d+s\.$/);
     expect(report).toMatch(/^✓ first +\d+s$/m);
     expect(report).toMatch(/^✓ second +\d+s$/m);
-    expect(report).toMatch(/^All 2 checks passed in \d+s\.$/m);
   }, 30_000);
 
   test("names a check that runs alone, at the end: it passed, or it failed", async () => {
@@ -156,14 +155,11 @@ describe("caits check", () => {
   });
 
   describe("in steps, apart with --then", () => {
-    test("runs a step once all the checks of the step before passed, and tells each step", async () => {
+    test("runs a step once all the checks of the step before passed: the line of each check of the step comes after theirs", async () => {
       const { status, report } = await checkOf(newProject(), ["marks", "passes", "--then", "needs-mark"]);
 
       expect(status).toBe(0);
-      expect(report).toMatch(/^2 checks at once: marks, passes$/m);
-      expect(report).toMatch(/\n\nThen 1 check: needs-mark\n✓ needs-mark +\d+s\n/);
-      expect(report.indexOf("Then")).toBeGreaterThan(Math.max(report.indexOf("✓ marks"), report.indexOf("✓ passes")));
-      expect(report).toMatch(/^All 3 checks passed in \d+s\.$/m);
+      expect(report).toMatch(/^✓ (marks|passes) +\d+s\n✓ (marks|passes) +\d+s\n✓ needs-mark +\d+s\n\nAll 3 checks passed in \d+s\.$/);
     }, 30_000);
 
     test("runs no step after a step where a check failed, and names the checks that did not run", async () => {
@@ -172,13 +168,12 @@ describe("caits check", () => {
       const { status, report } = await checkOf(root, ["fails", "--then", "marks", "--then", "passes", "needs-mark"]);
 
       expect(status).toBe(1);
-      expect(report).not.toContain("Then");
       expect(report).toMatch(/^- marks +not run\n- passes +not run\n- needs-mark +not run$/m);
       expect(existsSync(join(root, "marked"))).toBe(false);
       expect(report).toMatch(/^1 of 4 checks failed: fails\. 3 did not run, as a check of a step before failed: marks, passes, needs-mark\.$/m);
     }, 30_000);
 
-    test("in a terminal, colors the step dim, and each check that did not run", async () => {
+    test("in a terminal, colors dim each check that did not run", async () => {
       const { report } = await checkOf(newProject(), ["fails", "--then", "marks"], marks);
 
       expect(report).toMatch(/^<dim>-<\/> marks {2}<dim>not run<\/>$/m);
@@ -206,10 +201,9 @@ describe("caits check", () => {
   });
 
   describe("in a terminal", () => {
-    test("colors the report: the checks dim, each mark, each duration dim, the header of a failed check bold, and the end", async () => {
+    test("colors the report: each mark, each duration dim, the header of a failed check bold, and the end", async () => {
       const { report } = await checkOf(newProject(), ["passes", "fails"], marks);
 
-      expect(report).toMatch(/^<dim>2 checks at once: passes, fails<\/>$/m);
       expect(report).toMatch(/^<green>✓<\/> passes {2}<dim>\d+s<\/>$/m);
       expect(report).toMatch(/^<red>✗<\/> fails {3}<dim>\d+s<\/>$/m);
       expect(report).toContain("<bold>── fails ──</>\nthe output of a check that fails");
