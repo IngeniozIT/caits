@@ -39,6 +39,23 @@ describe("the scenario of an application test", () => {
     await applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectItToPublish(new Greeted("Ada")).expectTheOutputToBe(new GreetOutput("Hello, Ada"));
   });
 
+  test("runs the use case when the test awaits it, and passes when the handler publishes the events that the test expects", async ({ app }) => {
+    await applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectItToPublish(new Greeted("Ada"));
+
+    expect(app.published).toStrictEqual([new Greeted("Ada")]);
+  });
+
+  test("an event other than the test expects fails the scenario that the test awaits", async ({ app }) => {
+    const scenario = applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectItToPublish(new Greeted("Bob"));
+    await expect(scenario).rejects.toThrow("the published events");
+  });
+
+  test("a handler that fails fails the scenario that the test awaits, with its error", async ({ app }) => {
+    voiceless(app);
+    const scenario = applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectItToPublish(new Greeted("Ada"));
+    await expect(scenario).rejects.toThrow("no voice");
+  });
+
   test("passes when the handler fails with the error that the test expects, after the events that it expects", async ({ app }) => {
     voiceless(app);
     await applicationScenario(app).givenTheDto(new GreetCommand("Ada")).expectItToPublish(new Greeted("Ada")).expectTheErrorToBe(new Error("no voice"));

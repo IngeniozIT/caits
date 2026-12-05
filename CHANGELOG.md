@@ -154,6 +154,7 @@ After `npx caits update`, change what `npm run lint` names.
   - an event controller: `presentationScenario(app).givenTheEvent(event).expectTheRoomToReceive(room, message)`.
   - a `share` line of a context map: `contextMapScenario(lines).expectTheEvent(event).toBeConvertedTo(…)` (`@ingenioz-it/caits/testing/backend/context-map`). `map.reactionsFor(event, envelope)` gives what a `react` line gives.
   - a frontend adapter that calls an API: `httpScenario(build)` (`@ingenioz-it/caits/testing/frontend/infra`), with `.givenTheCall(…)`, `.expectTheRequest(…)`, `.givenTheServerReplies(…)` and `.expectTheResultToBe(…)`.
+- A test of a backend use case that checks only the events awaits its scenario, as in the frontend: `await applicationScenario(app).givenTheDto(dto).expectItToPublish(event)` runs the use case and checks the events, but not the output. Before, this scenario ran nothing, and the test passed. Without `await`, ESLint refuses it.
 - `flushPromises()` and `FakeScheduler` come from each `@ingenioz-it/caits/testing/…` module: `await scheduler.advance(30_000)` moves the time.
 - `app.reportedErrors` gives the errors that the backend reports in the application tests.
 - The fake message bus compares a `Map` and a `Set` by their content.
