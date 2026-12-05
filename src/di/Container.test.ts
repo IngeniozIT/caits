@@ -85,6 +85,19 @@ describe("a container", () => {
       expect(container.get(Clock)).toBe(container.get(FixedClock));
     });
 
+    test("only what is of the type of the key: the type check refuses another value, class or function", () => {
+      const container = new Container();
+      // @ts-expect-error: an empty object is not a Clock
+      container.setValue(Clock, {});
+      // @ts-expect-error: an Engine is not a Clock
+      container.setAlias(Clock, Engine);
+      // @ts-expect-error: an Engine is not a Clock
+      container.setLazy(Clock, () => new Engine());
+      // @ts-expect-error: an Engine is not a Clock
+      container.setDynamic(Clock, () => new Engine());
+      expect(container.get(Clock)).toBeInstanceOf(Engine);
+    });
+
     test("a function runs only when something needs its value", () => {
       const container = new Container();
       const given: Container[] = [];

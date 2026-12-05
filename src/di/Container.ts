@@ -58,22 +58,22 @@ export class Container {
   constructor(private readonly variables: Readonly<Record<string, string | undefined>> = {}) {}
 
   /** This value stands for the key. */
-  setValue<T>(key: Key<T>, value: T): void {
+  setValue<T>(key: Key<T>, value: NoInfer<T>): void {
     this.set(key, { value });
   }
 
   /** The other key stands for the key: its entry, or the class itself, which the container builds. */
-  setAlias<T>(key: Key<T>, other: Key<T>): void {
+  setAlias<T>(key: Key<T>, other: Key<NoInfer<T>>): void {
     this.set(key, { alias: other });
   }
 
   /** The function makes the value the first time that something needs it. The container keeps the value. */
-  setLazy<T>(key: Key<T>, make: (container: Container) => T): void {
+  setLazy<T>(key: Key<T>, make: (container: Container) => NoInfer<T>): void {
     this.set(key, { make, kept: true });
   }
 
   /** The function makes a value each time that something needs it. */
-  setDynamic<T>(key: Key<T>, make: (container: Container) => T): void {
+  setDynamic<T>(key: Key<T>, make: (container: Container) => NoInfer<T>): void {
     this.set(key, { make, kept: false });
   }
 

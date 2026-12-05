@@ -3,6 +3,6 @@
  * token. A token declared without a name gets the name of its constant from the build (see declareDependencies).
  */
 export class Token<T> {
-  declare protected readonly type?: T;
+  declare protected readonly type: T;
   constructor(readonly name = "") {}
 }
