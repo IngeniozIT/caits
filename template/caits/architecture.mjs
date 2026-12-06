@@ -179,7 +179,7 @@ function listedPackages(layer) {
   const key = LISTS[layer];
   return {
     name: `${layer === "map" ? "context-map" : layer}-imports-only-listed-packages`,
-    description: `${subject.replace(/^This/, "A")} imports only the packages, the modules of the kernel and the Node APIs that quality/imports.mjs lists for it, under ${key}. CAITS gives it no list: it imports any package, until the project gives it one.`,
+    description: `${subject.replace(/^This/, "A")} imports only the packages, the modules of CAITS and the Node APIs that quality/imports.mjs lists for it, under ${key}. CAITS gives it no list: it imports any package, until the project gives it one.`,
     on: "import",
     check: ({ from, specifier, internal }, { packages }) => {
       const list = packages[key];
@@ -218,22 +218,22 @@ export const rules = [
 
   {
     name: "container-built-by-kernel",
-    description: "Only the kernel makes a Container. A context does not build its dependencies: its di.ts says what the container holds, and the kernel builds it.",
+    description: "Only CAITS makes a Container. A context does not build its dependencies: its di.ts says what the container holds, and CAITS builds it.",
     on: "file",
     check: ({ path, constructed, lines }) => {
       const context = contextFolderOf(path);
       return constructed.flatMap((name, index) => name !== "Container" ? [] : [at(lines.constructed[index],
-        `This file builds a Container, but only the kernel builds the containers, from the di.ts of each context. Remove \`new Container(…)\`, and give what it holds in ${context ? `${context}/di.ts` : "the di.ts of the context that uses it"}.`)]);
+        `This file builds a Container, but only CAITS builds the containers, from the di.ts of each context. Remove \`new Container(…)\`, and give what it holds in ${context ? `${context}/di.ts` : "the di.ts of the context that uses it"}.`)]);
     }
   },
   {
     name: "controllers-built-by-kernel",
-    description: "Only the kernel makes a controller, with its dependencies. The other code asks the kernel for a controller, or sends a request through the router. The AbortController of the platform, which stops a fetch, is not a controller of the app.",
+    description: "Only CAITS makes a controller, with its dependencies. The other code asks CAITS for a controller, or sends a request through the router. The AbortController of the platform, which stops a fetch, is not a controller of the app.",
     on: "file",
     check: ({ path, constructed, lines }) => {
       const route = locate(path).kind === "routes";
       return constructed.flatMap((name, index) => name === null || name === "AbortController" || !/^[A-Z]\w*Controller$/.test(name) ? [] : [at(lines.constructed[index],
-        `This file builds ${name} with \`new\`, but only the kernel builds a controller, with its dependencies. ${route ? `Ask the kernel for it with \`controller(${name})\`, from @ingenioz-it/caits/di/backend.` : "Send the request through the router instead."}`)]);
+        `This file builds ${name} with \`new\`, but only CAITS builds a controller, with its dependencies. ${route ? `Ask CAITS for it with \`controller(${name})\`, from @ingenioz-it/caits/di/backend.` : "Send the request through the router instead."}`)]);
     }
   },
 
@@ -393,7 +393,7 @@ export const rules = [
   },
   {
     name: "domain-imports-only-listed-packages",
-    description: "The domain imports only the packages, the modules of the kernel and the Node APIs that quality/imports.mjs lists for it. CAITS lists the primitives of the kernel: @ingenioz-it/caits/Result, /Token, /DomainEvent, /messageOf and /codeOf. The rest is technology: the domain declares a port, and the infra implements it.",
+    description: "The domain imports only the packages, the modules of CAITS and the Node APIs that quality/imports.mjs lists for it. CAITS lists its own primitives: @ingenioz-it/caits/Result, /Token, /DomainEvent, /messageOf and /codeOf. The rest is technology: the domain declares a port, and the infra implements it.",
     on: "import",
     /** The fix for a module of the kernel that the list does not hold, by the folder of the module. */
     kernel: {
@@ -407,13 +407,13 @@ export const rules = [
       const list = packages.domain;
       if (internal || specifier.startsWith("#") || from.layer !== "domain" || !list || isListed(specifier, list)) return;
       const kernel = kernelPathOf(specifier);
-      if (kernel !== null) return `The domain layer imports ${specifier}, a module of the kernel that quality/imports.mjs does not list for the domain. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
+      if (kernel !== null) return `The domain layer imports ${specifier}, a module of CAITS that quality/imports.mjs does not list for the domain. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
       return `The domain layer imports ${specifier}, ${specifier.startsWith("node:") ? "a Node API" : "a package"} that quality/imports.mjs does not list for the domain. Declare what it needs as a port in ${contextFolderOf(file.path)}/domain/port/, and implement it in the infra; or, to use ${specifier} in the domain anyway, add it to the domain in quality/imports.mjs.`;
     }
   },
   {
     name: "application-imports-only-listed-packages",
-    description: "The application (the handlers and the DTOs of the use cases) imports only the packages, the modules of the kernel and the Node APIs that quality/imports.mjs lists for it. CAITS lists those of the domain, @ingenioz-it/caits/messaging/EventPublisher and @ingenioz-it/caits/Refusal. The rest is technology: the domain declares a port, the infra implements it, and di.ts gives the port its adapter.",
+    description: "The application (the handlers and the DTOs of the use cases) imports only the packages, the modules of CAITS and the Node APIs that quality/imports.mjs lists for it. CAITS lists those of the domain, @ingenioz-it/caits/messaging/EventPublisher and @ingenioz-it/caits/Refusal. The rest is technology: the domain declares a port, the infra implements it, and di.ts gives the port its adapter.",
     on: "import",
     /** The fix for a module of the kernel that the list does not hold, by the folder of the module. */
     kernel: {
@@ -426,7 +426,7 @@ export const rules = [
       const list = packages.application;
       if (internal || specifier.startsWith("#") || from.layer !== "application" || !list || isListed(specifier, list)) return;
       const kernel = kernelPathOf(specifier);
-      if (kernel !== null) return `The application layer imports ${specifier}, a module of the kernel that quality/imports.mjs does not list for the application. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
+      if (kernel !== null) return `The application layer imports ${specifier}, a module of CAITS that quality/imports.mjs does not list for the application. ${this.kernel[kernel.split("/")[0]] ?? this.kernel.other}`;
       const context = contextFolderOf(file.path);
       return `The application layer imports ${specifier}, ${specifier.startsWith("node:") ? "a Node API" : "a package"} that quality/imports.mjs does not list for the application. Declare what it needs as a port in ${context}/domain/port/, implement it in the infra, and give the port its adapter in ${context}/di.ts; or, to use ${specifier} in the application anyway, add it to the application in quality/imports.mjs.`;
     }
@@ -485,7 +485,7 @@ export const rules = [
   },
   {
     name: "use-cases-isolated",
-    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone. A socket controller, a class that extends the SocketController of the kernel, sends the DTOs of the other use cases of its context too: a WebSocket carries the messages of several use cases, which it gives to the message bus.",
+    description: "A use case imports nothing from another use case, of its context or of the context shared: each one holds all that it needs, and what two use cases share lives in the domain. Thus a use case changes, and goes, alone. A socket controller, a class that extends the SocketController of CAITS, sends the DTOs of the other use cases of its context too: a WebSocket carries the messages of several use cases, which it gives to the message bus.",
     on: "import",
     check: ({ file, from, to, target }) => {
       if (!from.useCase || !to.useCase || to.side !== from.side || (to.context !== from.context && to.context !== "shared")
@@ -518,7 +518,7 @@ export const rules = [
   },
   {
     name: "controller-extends-controller",
-    description: "A controller is an exported class …Controller that extends a controller of the kernel, which its file imports from the kernel, under its name or another: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket.",
+    description: "A controller is an exported class …Controller that extends a controller of CAITS, which its file imports from CAITS, under its name or another: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket.",
     on: "file",
     check: file => {
       const { path, classes } = file;
@@ -531,12 +531,12 @@ export const rules = [
       const expected = declared?.name ? (/Controller$/.test(declared.name) ? declared.name : `${declared.name}Controller`) : "…Controller";
       const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.event\.controller\.ts$/.test(path) ? "EventController"
         : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
-      const rule = `a controller is an exported class …Controller that extends a controller of the kernel: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
+      const rule = `a controller is an exported class …Controller that extends a controller of CAITS: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
       if (!declared) return `${fileName(path)} holds no exported class …Controller, but ${rule}`;
       const name = declared.name ?? "Its class";
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule}`);
       if (declared.extends !== null && Object.hasOwn(KERNEL_CONTROLLERS, declared.extends) && !ofKernel(declared)) {
-        return at(declared.line, `${name} extends a ${declared.extends} that the file does not import from the kernel, but ${rule}`);
+        return at(declared.line, `${name} extends a ${declared.extends} that the file does not import from CAITS, but ${rule}`);
       }
       if (!ofKernel(declared)) return at(declared.line, `${name} extends ${declared.extends ?? "nothing"}, but ${rule}`);
       return at(declared.line, `${name} does not end with Controller, but ${rule}`);
@@ -558,12 +558,12 @@ export const rules = [
   },
   {
     name: "handlers-and-controllers-immutable",
-    description: "A handler and a controller are immutable. The kernel builds each handler and each controller of the backend once, and it serves every request. The kernel builds each handler of the frontend once per page, and it serves every DTO of the page. A handler has no property but those that its constructor declares readonly (`private readonly notes: NoteRepository`), and each property of a controller is readonly. What belongs to one request, or to one DTO, lives in the method that serves it.",
+    description: "A handler and a controller are immutable. CAITS builds each handler and each controller of the backend once, and it serves every request. CAITS builds each handler of the frontend once per page, and it serves every DTO of the page. A handler has no property but those that its constructor declares readonly (`private readonly notes: NoteRepository`), and each property of a controller is readonly. What belongs to one request, or to one DTO, lives in the method that serves it.",
     on: "file",
     check: ({ path, classes }) => {
       const [, side, kind] = /^src\/(backend|frontend)\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.(handler|controller)\.ts$/.exec(path) ?? [];
       if (kind === undefined || (side === "frontend" && kind === "controller")) return;
-      const why = side === "backend" ? `the kernel builds a ${kind} once, and it serves every request` : "the kernel builds a handler once per page, and it serves every DTO of the page";
+      const why = side === "backend" ? `CAITS builds a ${kind} once, and it serves every request` : "CAITS builds a handler once per page, and it serves every DTO of the page";
       const one = side === "backend" ? "one request" : "one DTO";
       return classes.filter(({ exported }) => exported).flatMap(({ name, properties, parameterProperties, methods }) => {
         const label = name ?? "Its class";
@@ -854,7 +854,7 @@ export const rules = [
 
   {
     name: "di-defines-entries",
-    description: "A di.ts has one export, the function that defines the entries of its context: `export default (container: Container) => { container.setAlias(Port, Adapter); }`. A di.ts of the backend defines them in the container of the backend, and a di.ts of the frontend in the container of the page. The kernel calls the function, and the container builds the dependencies.",
+    description: "A di.ts has one export, the function that defines the entries of its context: `export default (container: Container) => { container.setAlias(Port, Adapter); }`. A di.ts of the backend defines them in the container of the backend, and a di.ts of the frontend in the container of the page. CAITS calls the function, and the container builds the dependencies.",
     on: "file",
     check: ({ path, exports, defaultFunction }) => {
       if (!/^src\/(backend|frontend)\/[^/]+\/di\.ts$/.test(path)) return;
@@ -868,7 +868,7 @@ export const rules = [
   },
   {
     name: "di-defines-own-keys",
-    description: "The di.ts of a context defines only the keys of its context, each by the name that it imports. One container serves the whole backend, and one container serves the whole page of the frontend: an entry holds for every context of its container. On each side, only the di.ts of shared defines the keys of shared, of the kernel and of the packages.",
+    description: "The di.ts of a context defines only the keys of its context, each by the name that it imports. One container serves the whole backend, and one container serves the whole page of the frontend: an entry holds for every context of its container. On each side, only the di.ts of shared defines the keys of shared, of CAITS and of the packages.",
     on: "file",
     methods: new Set(["setValue", "setAlias", "setLazy", "setDynamic"]),
     /** @this {{ methods: Set<string> }} */
@@ -884,17 +884,17 @@ export const rules = [
         }
         const { target, internal } = resolveImport(path, source.from, root);
         if (target.startsWith(`src/${side}/${context}/`)) return [];
-        const owner = internal ? target.split("/").slice(0, 3).join("/") : kernelPathOf(target) === null ? `the package ${target}` : "the kernel";
-        return [at(line, `The di.ts of ${context} defines ${subject}, a key of ${owner}, but the di.ts of a context defines only the keys of its context: ${serves}. Define ${subject} in src/${side}/shared/di.ts, which defines the keys of shared, of the kernel and of the packages.`)];
+        const owner = internal ? target.split("/").slice(0, 3).join("/") : kernelPathOf(target) === null ? `the package ${target}` : "CAITS";
+        return [at(line, `The di.ts of ${context} defines ${subject}, a key of ${owner}, but the di.ts of a context defines only the keys of its context: ${serves}. Define ${subject} in src/${side}/shared/di.ts, which defines the keys of shared, of CAITS and of the packages.`)];
       });
     }
   },
   {
     name: "di-read-by-kernel",
-    description: "No layer imports the di.ts of a context. Only the kernel reads it.",
+    description: "No layer imports the di.ts of a context. Only CAITS reads it.",
     on: "import",
     check: ({ from, to, target }) => from.kind === "layer" && to.layer === "di"
-      && `This file imports ${target}, the di.ts of ${to.context}, but only the kernel reads a di.ts. Depend on the port that it needs instead: the kernel gives it the adapter that di.ts defines.`
+      && `This file imports ${target}, the di.ts of ${to.context}, but only CAITS reads a di.ts. Depend on the port that it needs instead: CAITS gives it the adapter that di.ts defines.`
   },
 
   // Contexts: their folders, and what their layers import
@@ -951,14 +951,14 @@ export const rules = [
       }
       const head = `The context map imports ${target}, ${fileKindOf(target)}, but a context map only translates: it imports events, the input DTOs of its context, and the values of the domain.`;
       if (to.context === context && to.useCase && /\.(handler|controller)$/.test(withoutExtension(target))) {
-        return `${head} Import the input DTO from src/backend/${context}/${to.useCase}/${to.useCase.split("/")[1]}.dto.js instead, and give it from the line: the kernel sends it to the handler.`;
+        return `${head} Import the input DTO from src/backend/${context}/${to.useCase}/${to.useCase.split("/")[1]}.dto.js instead, and give it from the line: CAITS sends it to the handler.`;
       }
       return `${head} Remove the import, and give an event or an input DTO from the line.`;
     }
   },
   {
     name: "context-map-holds-lines",
-    description: "A context map has one export, the list of its lines: `export default [when(Event, event => […]), share(Event, event => […])]`, and in the backend `react(Event, event => […])` too. It takes when, share and react from the kernel, for its side: @ingenioz-it/caits/messaging/ContextMap in the backend, @ingenioz-it/caits/messaging/FrontendContextMap in the frontend, which has no react. The kernel reads the list.",
+    description: "A context map has one export, the list of its lines: `export default [when(Event, event => […]), share(Event, event => […])]`, and in the backend `react(Event, event => […])` too. It takes when, share and react from CAITS, for its side: @ingenioz-it/caits/messaging/ContextMap in the backend, @ingenioz-it/caits/messaging/FrontendContextMap in the frontend, which has no react. CAITS reads the list.",
     on: "file",
     modules: { backend: "@ingenioz-it/caits/messaging/ContextMap", frontend: "@ingenioz-it/caits/messaging/FrontendContextMap" },
     lines: { backend: ["when", "share", "react"], frontend: ["when", "share"] },
@@ -988,7 +988,7 @@ export const rules = [
   },
   {
     name: "context-map-line-direction",
-    description: "Each line of a context map goes one way. share(Event, …) starts from an event of its context, that a handler publishes (in the frontend, also a view or a component), and gives events of shared. when(Event, …) starts from an event of shared, which comes on the shared bus, and gives what its context reacts to: its input DTOs in the backend, its events in the frontend. react(Event, …), in the backend, starts from an event of its context, and gives its input DTOs. The kernel reads the lines that share and react on the events of the context, and those that hear on the shared bus: a line that goes the other way never starts, and its test passes all the same.",
+    description: "Each line of a context map goes one way. share(Event, …) starts from an event of its context, that a handler publishes (in the frontend, also a view or a component), and gives events of shared. when(Event, …) starts from an event of shared, which comes on the shared bus, and gives what its context reacts to: its input DTOs in the backend, its events in the frontend. react(Event, …), in the backend, starts from an event of its context, and gives its input DTOs. CAITS reads the lines that share and react on the events of the context, and those that hear on the shared bus: a line that goes the other way never starts, and its test passes all the same.",
     on: "file",
     check(file, { root }) {
       const [, side, context] = /^src\/(backend|frontend)\/([^/]+)\/context-map\.ts$/.exec(file.path) ?? [];
@@ -1103,7 +1103,7 @@ export const rules = [
   },
   {
     name: "context-has-di",
-    description: "Each folder of src/backend and src/frontend is a context, and has a di.ts: the kernel finds the contexts by their di.ts, and reads in each one the entries of its context.",
+    description: "Each folder of src/backend and src/frontend is a context, and has a di.ts: CAITS finds the contexts by their di.ts, and reads in each one the entries of its context.",
     on: "project",
     check: ({ paths, files }) => {
       const contexts = new Set([...paths].map(path => /^src\/(backend|frontend)\/[^/]+(?=\/)/.exec(path)?.[0]).filter(context => context !== undefined));
@@ -1117,7 +1117,7 @@ export const rules = [
           return adapter ? [`container.setAlias(${name}, ${adapter.name});`] : [];
         });
         const content = `\`export default (container: Container) => {${entries.length > 0 ? ` ${entries.join(" ")} ` : ""}}\``;
-        return { file: context, message: `${context} is a context, but it has no di.ts, so the kernel does not find it. Write ${context}/di.ts with its entries: ${content}.` };
+        return { file: context, message: `${context} is a context, but it has no di.ts, so CAITS does not find it. Write ${context}/di.ts with its entries: ${content}.` };
       });
     }
   },
@@ -1323,24 +1323,24 @@ export const rules = [
   },
   {
     name: "di-imports-no-application",
-    description: "A di.ts does not import the application: it gives the ports of the domain their adapters of the infra. The kernel finds the handlers and the DTOs by itself.",
+    description: "A di.ts does not import the application: it gives the ports of the domain their adapters of the infra. CAITS finds the handlers and the DTOs by itself.",
     on: "import",
     check: ({ from, to, target }) => withinContext(from, to) && from.layer === "di" && to.layer === "application"
-      && `di.ts must not import the application layer (${target}): it gives the ports of the domain their adapters of the infra. Remove the import: the kernel finds the handlers and the DTOs in command/ and query/ by itself.`
+      && `di.ts must not import the application layer (${target}): it gives the ports of the domain their adapters of the infra. Remove the import: CAITS finds the handlers and the DTOs in command/ and query/ by itself.`
   },
   {
     name: "di-imports-no-presentation",
-    description: "A di.ts does not import the presentation: it gives the ports of the domain their adapters of the infra. The kernel finds the controllers by itself, and the routes place the views.",
+    description: "A di.ts does not import the presentation: it gives the ports of the domain their adapters of the infra. CAITS finds the controllers by itself, and the routes place the views.",
     on: "import",
     check: ({ from, to, target }) => withinContext(from, to) && from.layer === "di" && to.layer === "presentation"
-      && `di.ts must not import the presentation layer (${target}): it gives the ports of the domain their adapters of the infra. Remove the import: the kernel finds the controllers in command/ and query/ by itself, and the routes place the views.`
+      && `di.ts must not import the presentation layer (${target}): it gives the ports of the domain their adapters of the infra. Remove the import: CAITS finds the controllers in command/ and query/ by itself, and the routes place the views.`
   },
   {
     name: "context-map-read-by-kernel",
-    description: "No layer imports the context map of its context, or of shared. Only the kernel reads it: it shares the events of the context, and hears those of shared.",
+    description: "No layer imports the context map of its context, or of shared. Only CAITS reads it: it shares the events of the context, and hears those of shared.",
     on: "import",
     check: ({ from, to, target }) => withinContext(from, to) && to.layer === "map"
-      && `${subjectOf(from.layer ?? "")} imports ${target}, the context map of ${to.context}, but only the kernel reads a context map. Remove the import, publish an event of ${from.context}, and let the context map share it.`
+      && `${subjectOf(from.layer ?? "")} imports ${target}, the context map of ${to.context}, but only CAITS reads a context map. Remove the import, publish an event of ${from.context}, and let the context map share it.`
   },
   {
     name: "contexts-without-routes",
@@ -1444,19 +1444,19 @@ export const rules = [
 
   {
     name: "production-imports-no-test-support",
-    description: "The production code does not import the test support of the kernel (@ingenioz-it/caits/testing).",
+    description: "The production code does not import the test support of CAITS (@ingenioz-it/caits/testing).",
     on: "import",
     check: ({ specifier }) => kernelPathOf(specifier)?.startsWith("testing/")
-      && `This file imports ${specifier}, the test support of the kernel, but the production code never uses the tools of the tests. Move the code that needs it into a test.`
+      && `This file imports ${specifier}, the test support of CAITS, but the production code never uses the tools of the tests. Move the code that needs it into a test.`
   },
   {
     name: "production-imports-only-src",
-    description: "The production code in src imports no file outside src, test/ and quality/ included. It imports the kernel by its name, as a package, never by a path.",
+    description: "The production code in src imports no file outside src, test/ and quality/ included. It imports CAITS by its name, as a package, never by a path.",
     on: "import",
     check: ({ file, from, specifier, target }) => {
       if (!specifier.startsWith(".") || from.kind === "other" || target.startsWith("src/")) return;
       const kernel = /(^|\/)node_modules\/@ingenioz-it\/caits\/(.+)$/.exec(target)?.[2];
-      if (kernel) return `This file imports ${target}, a file of the kernel, by its path. Import it by its name, @ingenioz-it/caits/${kernel.replace(/^src\//, "").replace(/\.(ts|js|mjs)$/, "")}.`;
+      if (kernel) return `This file imports ${target}, a file of CAITS, by its path. Import it by its name, @ingenioz-it/caits/${kernel.replace(/^src\//, "").replace(/\.(ts|js|mjs)$/, "")}.`;
       return `This file imports ${target}, outside src, but the production code imports nothing outside src: ${/^(test|quality)\//.test(target) ? "test/ and quality/ are" : "that folder is"} not part of the app. Move what it needs into ${contextFolderOf(file.path) ?? "src"}.`;
     }
   },

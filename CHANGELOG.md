@@ -112,6 +112,7 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
   - the pages of an error of Marko Run at the root of the routes, `src/routes/+404.marko` and `src/routes/+500.marko` (`routes-folders`). A project that let them in with its own rule can remove it.
 - **Breaking**: `zod-in-presentation` is now `zod-where-data-comes-in`, and accepts zod in the backend adapters too. Rename it in `quality/architecture.mjs`, if the file names it.
 - The rules read the imports of `import.meta.glob(…)` and of the `<style>` blocks of Marko templates.
+- The descriptions and the messages of the rules say CAITS in place of the kernel. The names of the rules do not change.
 - `event-type-names-context` removes the name of the context from the name of an event only as a whole word: `ProjectsRead` in the context `project` gives `project.projects-read`.
 - **Breaking** for the rules of a project: `@ingenioz-it/caits/quality/architecture` no longer gives `isCore`, `isNode` and `frontendsOf`. Use `locate`, `specifier.startsWith("node:")` and `frontendCallsOf`.
 - The `AGENTS.md` of a new project tells where each rule of the code goes. To upgrade: replace the part `Where the code goes` of your `AGENTS.md` with that of `node_modules/@ingenioz-it/caits/template/project/AGENTS`.
