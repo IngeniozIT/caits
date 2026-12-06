@@ -1358,12 +1358,14 @@ export const rules = [
 
   {
     name: "routes-folders",
-    description: "src/routes holds only _frontend (the pages) and _backend (the HTTP handlers).",
+    description: "src/routes holds only _frontend (the pages), _backend (the HTTP handlers), and at its root the pages of an error of Marko Run, +404.marko and +500.marko.",
     on: "file",
     check: ({ path }) => {
-      if (!path.startsWith("src/routes/") || /^src\/routes\/_(frontend|backend)\//.test(path)) return;
+      if (!path.startsWith("src/routes/") || /^src\/routes\/(_(frontend|backend)\/|\+(404|500)\.marko$)/.test(path)) return;
       const rest = path.slice("src/routes/".length);
-      const fix = /(^|\/)\+handler\.(js|ts)$/.test(path) ? `Move it to src/routes/_backend/${rest}.`
+      const error = /(?:^|\/)(\+(?:404|500)\.marko)$/.exec(path)?.[1];
+      const fix = error ? `Move it to src/routes/${error}: Marko Run reads a page of an error only at the root of the routes.`
+        : /(^|\/)\+handler\.(js|ts)$/.test(path) ? `Move it to src/routes/_backend/${rest}.`
         : /(^|\/)\+(page|layout)\.marko$/.test(path) ? `Move it to src/routes/_frontend/${rest}.`
         : "Move a page or a layout to src/routes/_frontend/, and an HTTP handler to src/routes/_backend/.";
       return `${path} is outside _frontend and _backend, so it is on no side. ${fix}`;

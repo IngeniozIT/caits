@@ -109,6 +109,7 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
   - a domain error of any name, as `InvalidNoteId` (`error-extends-error`).
   - an event of a frontend context in its domain: a port can give one, as `NotesGateway.list(): Promise<NotesLoaded | NotesUnreachable>`.
   - `SocketController` and `EventController` (`controller-extends-controller`), and `presentation/error-responses.ts` (`context-content`).
+  - the pages of an error of Marko Run at the root of the routes, `src/routes/+404.marko` and `src/routes/+500.marko` (`routes-folders`). A project that let them in with its own rule can remove it.
 - **Breaking**: `zod-in-presentation` is now `zod-where-data-comes-in`, and accepts zod in the backend adapters too. Rename it in `quality/architecture.mjs`, if the file names it.
 - The rules read the imports of `import.meta.glob(…)` and of the `<style>` blocks of Marko templates.
 - `event-type-names-context` removes the name of the context from the name of an event only as a whole word: `ProjectsRead` in the context `project` gives `project.projects-read`.

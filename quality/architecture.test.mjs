@@ -205,6 +205,8 @@ export default [when(LabelChosen, () => [new NotesRequested()]), share(NoteLabel
   "src/routes/_frontend/style/_values.scss": "$narrow: 56rem;\n",
   "src/routes/_frontend/home-page.scss": '@use "values";\n\n.home-page { @media (max-width: values.$narrow) { display: grid; } }\n',
   "src/routes/_frontend/+layout.marko": 'import "./style/app.scss";\n\n<html><body><${input.content}/></body></html>\n',
+  "src/routes/+404.marko": 'import Layout from "./_frontend/+layout.marko";\n\n<Layout><main><h1>Page not found</h1></main></Layout>\n',
+  "src/routes/+500.marko": 'import Layout from "./_frontend/+layout.marko";\n\n<Layout><main><h1>Something went wrong</h1></main></Layout>\n',
   "src/routes/_frontend/+page.marko": `import NotesBlock from "#frontend/notes/presentation/view/notes-block/NotesBlock.marko";
 
 <main><\${NotesBlock}/></main>
@@ -1509,6 +1511,9 @@ export class AddNoteHttpController extends Controller {
     ] },
   { rule: "routes-folders", branch: "a page", files: { "src/routes/home/+page.marko": "<p>Home</p>\n" }, expected: [
       ["src/routes/home/+page.marko", undefined, "src/routes/home/+page.marko is outside _frontend and _backend, so it is on no side. Move it to src/routes/_frontend/home/+page.marko."]
+    ] },
+  { rule: "routes-folders", branch: "a page of an error out of the root", files: { "src/routes/errors/+404.marko": "<p>Not found</p>\n" }, expected: [
+      ["src/routes/errors/+404.marko", undefined, "src/routes/errors/+404.marko is outside _frontend and _backend, so it is on no side. Move it to src/routes/+404.marko: Marko Run reads a page of an error only at the root of the routes."]
     ] },
   { rule: "routes-folders", branch: "another file", files: { "src/routes/helpers.ts": "export const trim = (text: string) => text.trim();\n" }, expected: [
       ["src/routes/helpers.ts", undefined, "src/routes/helpers.ts is outside _frontend and _backend, so it is on no side. Move a page or a layout to src/routes/_frontend/, and an HTTP handler to src/routes/_backend/."]
