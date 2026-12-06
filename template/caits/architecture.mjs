@@ -502,12 +502,12 @@ export const rules = [
   },
   {
     name: "handler-answers-output",
-    description: "A backend handler answers with output DTOs: the return type of its execute names only classes of the DTO file of its use case, one or several (`Promise<AddMessageOutput>`, `Promise<MessageAdded | MessageRefused>`), or a union of them that the DTO file exports (`Promise<AddMessageAnswer>`).",
+    description: "A backend handler answers with output DTOs: the return type of its execute names only classes of the DTO file of its use case, one or several (`Promise<AddMessageOutput>`, `Promise<MessageKeptOutput | MessageRefusedOutput>`), or a union of them that the DTO file exports (`Promise<AddMessageAnswer>`).",
     on: "file",
     check: ({ path, classes, imported }) => {
       if (!/^src\/backend\/[^/]+\/(?:command|query)\/[^/]+\/[^/]+\.handler\.ts$/.test(path)) return;
       const rule = "a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, "
-        + "`Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file.";
+        + "`Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file.";
       const execute = classes.flatMap(({ name, methods }) => methods.filter(method => method.name === "execute").map(method => ({ ...method, label: name === null ? "Its execute" : `${name}.execute` })))[0];
       if (!execute) return `${fileName(path)} has no execute, but ${rule}`;
       if (!execute.returns) return at(execute.line, `${execute.label} has no return type, but ${rule}`);

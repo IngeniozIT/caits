@@ -822,20 +822,20 @@ const messages = [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The use case command/add-note imports src/backend/shared/command/announce/announce.dto.js, a file of the use case command/announce of shared, but a use case imports nothing from another one: each changes, and goes, alone. Move what they share into src/backend/notes/domain/."]
     ] },
   { rule: "handler-answers-output", branch: "a handler without execute", files: { [handler]: "export class AddNoteHandler {}\n" }, expected: [
-      [handler, undefined, "add-note.handler.ts has no execute, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]
+      [handler, undefined, "add-note.handler.ts has no execute, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file."]
     ] },
   { rule: "handler-answers-output", branch: "an execute without a return type", files: { [handler]: "export class AddNoteHandler {\n  execute() { return new AddNoteOutput(); }\n}\n" }, expected: [
-      [handler, 2, "AddNoteHandler.execute has no return type, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]
+      [handler, 2, "AddNoteHandler.execute has no return type, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file."]
     ] },
   {
     rule: "handler-answers-output", branch: "an execute that answers with what is not a DTO",
     files: { [handler]: 'import type { Note } from "#context/domain/entity/Note.js";\nexport class AddNoteHandler { async execute(): Promise<Note | void> {} }\n' },
-    expected: [[handler, 2, "AddNoteHandler.execute answers with `Note` and `void`, which are not DTOs of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]]
+    expected: [[handler, 2, "AddNoteHandler.execute answers with `Note` and `void`, which are not DTOs of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file."]]
   },
   {
     rule: "handler-answers-output", branch: "one of its answers is not a DTO, in a class without a name",
     files: { [handler]: 'import type { AddNoteOutput } from "./add-note.dto.js";\nexport default class { execute(): AddNoteOutput | string[] { return []; } }\n' },
-    expected: [[handler, 2, "Its execute answers with `string[]`, which is not a DTO of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]]
+    expected: [[handler, 2, "Its execute answers with `string[]`, which is not a DTO of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file."]]
   },
   {
     rule: "handler-answers-output", branch: "several answers, each a DTO of the use case",
@@ -855,7 +855,7 @@ const messages = [
   {
     rule: "handler-answers-output", branch: "an execute that is a property, and answers with what is not a DTO",
     files: { [handler]: "export class AddNoteHandler {\n  execute = (): string => \"\";\n}\n" }, expected: [
-      ["src/backend/notes/command/add-note/add-note.handler.ts", 2, "AddNoteHandler.execute answers with `string`, which is not a DTO of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageAdded | MessageRefused>` for two, and declare each class in the DTO file."]
+      ["src/backend/notes/command/add-note/add-note.handler.ts", 2, "AddNoteHandler.execute answers with `string`, which is not a DTO of its use case, but a backend handler answers with output DTOs, classes of the DTO file of its use case. Give execute the type of its answers, `Promise<AddMessageOutput>`, or `Promise<MessageKeptOutput | MessageRefusedOutput>` for two, and declare each class in the DTO file."]
     ]
   },
   { rule: "handler-answers-output", branch: "a DTO that the handler imports without the extension of its file", files: { [handler]: 'import { AddNoteOutput } from "./add-note.dto";\n\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [] },
