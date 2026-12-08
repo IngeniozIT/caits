@@ -83,7 +83,7 @@ describe("caits check", () => {
     const { status, report } = await checkOf(newProject(), ["first", "second"]);
 
     expect(status).toBe(0);
-    expect(report).toMatch(/^✓ (first|second) +\d+s\n✓ (first|second) +\d+s\n\nAll 2 checks passed in \d+s\.$/);
+    expect(report).toMatch(/^✓ (first|second) +\d+s\n✓ (first|second) +\d+s\n\nAll checks passed in \d+s\.$/);
     expect(report).toMatch(/^✓ first +\d+s$/m);
     expect(report).toMatch(/^✓ second +\d+s$/m);
   }, 30_000);
@@ -159,7 +159,7 @@ describe("caits check", () => {
       const { status, report } = await checkOf(newProject(), ["marks", "passes", "--then", "needs-mark"]);
 
       expect(status).toBe(0);
-      expect(report).toMatch(/^✓ (marks|passes) +\d+s\n✓ (marks|passes) +\d+s\n✓ needs-mark +\d+s\n\nAll 3 checks passed in \d+s\.$/);
+      expect(report).toMatch(/^✓ (marks|passes) +\d+s\n✓ (marks|passes) +\d+s\n✓ needs-mark +\d+s\n\nAll checks passed in \d+s\.$/);
     }, 30_000);
 
     test("runs no step after a step where a check failed, and names the checks that did not run", async () => {
@@ -213,7 +213,7 @@ describe("caits check", () => {
     test("ends in green when every check passes", async () => {
       const { report } = await checkOf(newProject(), ["marks", "passes"], marks);
 
-      expect(report).toMatch(/\n<green bold>All 2 checks passed in \d+s\.<\/>$/);
+      expect(report).toMatch(/\n<green bold>All checks passed in \d+s\.<\/>$/);
     }, 30_000);
 
     test("runs the checks with FORCE_COLOR, so that the output of a check that fails keeps the colors of its tool", async () => {

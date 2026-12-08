@@ -123,9 +123,9 @@ export async function check(root, args, print = line => console.log(line), paint
     for (const { script, output } of failed) print(`\n${paint("bold", `── ${script} ──`)}\n${output.trimEnd()}`);
     const total = durationOf(Date.now() - started);
     const skipped = notRun.length === 0 ? "" : ` ${notRun.length} did not run, as a check of a step before failed: ${notRun.join(", ")}.`;
-    // A check alone is named: `test:e2e passed in 9s.`, not `All 1 checks passed`.
+    // A check alone is named: `test:e2e passed in 9s.`, not `All checks passed in 9s.`.
     const [alone] = scripts.length === 1 ? scripts : [];
-    const passed = alone === undefined ? `All ${scripts.length} checks passed in ${total}.` : `${alone} passed in ${total}.`;
+    const passed = alone === undefined ? `All checks passed in ${total}.` : `${alone} passed in ${total}.`;
     const names = failed.map(({ script }) => script).join(", ");
     print(failed.length === 0
       ? `\n${paint(["green", "bold"], passed)}`
