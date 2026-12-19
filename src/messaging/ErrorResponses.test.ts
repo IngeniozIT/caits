@@ -18,10 +18,19 @@ async function read(response: Response | Promise<Response> | undefined): Promise
 
 describe("the error responses of a context", () => {
   test("a line answers an error of its class, or of a class that extends it: its function gets the error with its type, and the request", async () => {
-    const line = answer(NoteMissingError, (error, { url }) => new Response(`${error.id} at ${url}`, { status: 404 }));
+    const line = answer(NoteMissingError, (error, asked) => new Response(`${error.id} at ${asked?.url}`, { status: 404 }));
 
     expect(await read(line.response(new NoteMissingError("n1"), request))).toEqual([404, "n1 at http://localhost/notes/n1"]);
     expect(await read(line.response(new NoteArchivedError("n2"), request))).toEqual([404, "n2 at http://localhost/notes/n1"]);
+  });
+
+  test("an event controller, which answers no request, gets the response of the first line that answers the error: the line gets no request", async () => {
+    const asked: unknown[] = [];
+    const controller = {};
+    giveAnswers(controller, [answer(NoteMissingError, (error, given) => { asked.push(given); return new Response(error.id, { status: 404 }); })]);
+
+    expect(await read(answerOf(controller, new NoteMissingError("n1")))).toEqual([404, "n1"]);
+    expect(asked).toEqual([undefined]);
   });
 
   test("a line gives no response to an error of another class", () => {

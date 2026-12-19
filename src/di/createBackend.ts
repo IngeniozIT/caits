@@ -139,6 +139,12 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   const controllers = Object.values(modules.contexts).flatMap(context => context.controllers);
   /** The lines of the error responses of the context of each controller. */
   const answersOf = new Map(Object.values(modules.contexts).flatMap(({ controllers: types, answers }) => types.map(type => [type, answers] as const)));
+  /** A controller, with the error responses of its context: built at its first use, then kept. */
+  const controllerOf = <C extends object>(type: abstract new (...args: never[]) => C): C => {
+    const controller = container.get(type);
+    giveAnswers(controller, answersOf.get(type) ?? []);
+    return controller;
+  };
 
   const schedule = options.schedule ?? everyInterval;
   const cancels: (() => void)[] = [];
@@ -181,7 +187,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
      */
     start: () => {
       if (started) return;
-      const eventControllers = controllers.filter(isEventController).map(type => container.get(type));
+      const eventControllers = controllers.filter(isEventController).map(type => controllerOf(type));
       const timers = controllers.filter(isTimer).map(timerOf);
       started = true;
       for (const eventController of eventControllers) listeners.add(event => { eventController.hear(event); });
@@ -217,11 +223,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     /** Sends an input DTO to its handler. */
     send: (input: object): Promise<unknown> => messageBus.send(input),
     /** A controller, with the error responses of its context: built at its first use, then kept. */
-    controller: <C extends object>(type: abstract new (...args: never[]) => C): C => {
-      const controller = container.get(type);
-      giveAnswers(controller, answersOf.get(type) ?? []);
-      return controller;
-    },
+    controller: controllerOf,
     /** Publishes an event of shared on the shared bus. */
     publish: (event: DomainEvent) => { sharedBus.publish(event); },
     redeliver: (published: Published) => { sharedBus.redeliver(published.event, published.envelope); },

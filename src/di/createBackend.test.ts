@@ -2,7 +2,7 @@ import { getEventListeners } from "node:events";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
 import { react, share, when, type Envelope } from "../messaging/ContextMap.js";
-import { Controller } from "../messaging/Controller.js";
+import { Controller, problem } from "../messaging/Controller.js";
 import { answer } from "../messaging/ErrorResponses.js";
 import { EventController, on } from "../messaging/EventController.js";
 import { EventPublisher } from "../messaging/EventPublisher.js";
@@ -673,6 +673,22 @@ describe("a backend that starts", () => {
     await backend.send(new Greet("Bob"));
 
     expect(written).toEqual(['{"event":"greeted","data":{"name":"Bob"}}']);
+  });
+
+  test("gives each event controller the error responses of its context: a room ends with the problem of an error, as the controllers of the context answer it", async () => {
+    class Unwelcome extends Error {}
+    class RefusedEventController extends EventController {
+      protected readonly listens = [on(Greeted, event => { this.rooms.to("greetings").end("problem", this.problemOf(new Unwelcome(`not ${event.name}`))); })];
+    }
+    const { definitions, contexts } = withControllers({ greeter: [RefusedEventController] });
+    const answers = [answer(Unwelcome, error => problem(403, "unwelcome", "Unwelcome", error.message))];
+    const backend = createBackend({ definitions, contexts: { ...contexts, greeter: { ...contexts.greeter, answers } } }, { reportError: () => {} });
+    const written = clientOf(backend, "greetings");
+    backend.start();
+
+    await backend.send(new Greet("Ada"));
+
+    expect(written).toEqual(['{"event":"problem","data":{"type":"urn:caits:problem:unwelcome","title":"Unwelcome","status":403,"detail":"not Ada"}}']);
   });
 
   test("a line of an event controller that fails is reported: the handler still answers, and the other event controllers hear the event", async () => {

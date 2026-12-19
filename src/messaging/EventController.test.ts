@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { DomainEvent } from "../DomainEvent.js";
+import { problem } from "./Controller.js";
+import { answer, giveAnswers } from "./ErrorResponses.js";
 import { EventController, on } from "./EventController.js";
 import { Request } from "./Request.js";
 import { Rooms } from "./Rooms.js";
@@ -30,7 +32,28 @@ function setUp() {
   rooms.join(request, "talk");
   rooms.join(request, "minds");
   rooms.open(request, { send: text => { received.push(JSON.parse(text)); }, close: () => {} });
-  return { received, reported, controller: new TalkEventController(rooms, reportError) };
+  return { received, reported, rooms, reportError, controller: new TalkEventController(rooms, reportError) };
+}
+
+class Unwelcome extends Error {}
+class Late extends Error {}
+/** A handler that failed, for the answer that a room follows. */
+class Failed extends DomainEvent { constructor(readonly room: string, readonly error: unknown) { super(); } }
+
+/** Ends the room of each answer that failed with the problem of its error. */
+class FailedEventController extends EventController {
+  protected readonly listens = [on(Failed, ({ room, error }) => { this.rooms.to(room).end("problem", this.problemOf(error)); })];
+}
+
+/** The internal server error, as a socket reads it: it tells nothing. */
+const INTERNAL = { event: "problem", data: { type: "urn:caits:problem:internal-server-error", title: "Internal server error", status: 500 } };
+
+/** A controller that ends the rooms of the answers that failed, over the rooms of a socket, with these error responses. */
+function failing(...answers: Parameters<typeof giveAnswers>[1]) {
+  const { received, reported, rooms, reportError } = setUp();
+  const controller = new FailedEventController(rooms, reportError);
+  giveAnswers(controller, answers);
+  return { received, reported, controller };
 }
 
 describe("EventController", () => {
@@ -90,6 +113,50 @@ describe("EventController", () => {
 
     expect(received).toEqual([]);
     expect(reported).toEqual([new Error("cannot tell"), new TypeError("The data of a server-sent event is a value of JSON, not undefined")]);
+  });
+
+  test("an answer that failed ends its room with the problem of its error, as the first line of the error responses of its context that answers it gives it, without a request", () => {
+    const asked: unknown[] = [];
+    const { controller, received, reported } = failing(
+      answer(Unwelcome, (error, request) => { asked.push(request); return problem(403, "unwelcome", "Unwelcome", error.message, { who: "Ada" }); }),
+      answer(Error, () => problem(418, "any-error", "Any error"))
+    );
+
+    controller.hear(new Failed("talk", new Unwelcome("go away")));
+    controller.hear(new Failed("minds", new Late()));
+
+    expect(received).toEqual([
+      { event: "problem", data: { type: "urn:caits:problem:unwelcome", title: "Unwelcome", status: 403, detail: "go away", who: "Ada" } },
+      { event: "problem", data: { type: "urn:caits:problem:any-error", title: "Any error", status: 418 } }
+    ]);
+    expect(asked).toEqual([undefined]);
+    expect(reported).toEqual([]);
+  });
+
+  test("an error that no line answers is an internal server error, which tells nothing: the controller reports the error", () => {
+    const { controller, received, reported } = failing(answer(Unwelcome, () => problem(403, "unwelcome", "Unwelcome")));
+    const failure = new Error("disk full");
+
+    controller.hear(new Failed("talk", failure));
+
+    expect(received).toEqual([INTERNAL]);
+    expect(reported).toEqual([failure]);
+  });
+
+  test("a line that answers with a response that problem() did not make, or that comes later, gives no problem: an internal server error, and the controller reports the line", () => {
+    const { controller, received, reported } = failing(
+      answer(Unwelcome, () => new Response("unwelcome", { status: 403 })),
+      answer(Late, () => Promise.resolve(problem(410, "late", "Late")))
+    );
+    const [unwelcome, late] = [new Unwelcome(), new Late()];
+
+    controller.hear(new Failed("talk", unwelcome));
+    controller.hear(new Failed("minds", late));
+
+    const said = "A line of the error responses answers this error with a response that problem() did not make: an event controller writes only a problem";
+    expect(received).toEqual([INTERNAL, INTERNAL]);
+    expect(reported).toEqual([new Error(said, { cause: unwelcome }), new Error(said, { cause: late })]);
+    expect(reported.map(error => (error as Error).cause)).toEqual([unwelcome, late]);
   });
 
   test("an error is reported to the console unless the controller is told where", () => {

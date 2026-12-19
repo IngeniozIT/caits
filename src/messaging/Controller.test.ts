@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { Controller, InvalidInputError, MAX_BODY_SIZE, problem } from "./Controller.js";
+import { Controller, InvalidInputError, MAX_BODY_SIZE, problem, ProblemResponse } from "./Controller.js";
 import { answer, giveAnswers } from "./ErrorResponses.js";
 import { whenAnswered, type Request } from "./Request.js";
 import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
@@ -201,7 +201,7 @@ describe("Controller", () => {
       }
       const { controller, reported } = doublingOver(bus);
       giveAnswers(controller, [
-        answer(TypeError, (error, request) => new Response(`${error.message} for ${request.method}`, { status: 409 })),
+        answer(TypeError, (error, request) => new Response(`${error.message} for ${request?.method}`, { status: 409 })),
         answer(Unwelcome, () => new Response("unwelcome", { status: 403 })),
         answer(Error, () => new Response("any error", { status: 418 }))
       ]);
@@ -273,6 +273,13 @@ describe("Controller", () => {
     expect(response.headers.get("content-type")).toBe("application/problem+json");
     expect(await response.json()).toEqual({ type: "urn:caits:problem:not-found", title: "Not found", status: 404, detail: "Nothing here.", issues: [1] });
     expect(await problem(500, "x", "X").json()).toEqual({ type: "urn:caits:problem:x", title: "X", status: 500 });
+  });
+
+  test("a problem also gives the problem itself, without a read of its body, as an event controller writes it in a room", () => {
+    const response = problem(404, "not-found", "Not found", "Nothing here.", { issues: [1] });
+    expect(response).toBeInstanceOf(ProblemResponse);
+    expect(response.problem).toEqual({ type: "urn:caits:problem:not-found", title: "Not found", status: 404, detail: "Nothing here.", issues: [1] });
+    expect(response.bodyUsed).toBe(false);
   });
 
   test("a failure while building the response is not mistaken for a failure of the application: it is reported and answered as an internal error", async () => {

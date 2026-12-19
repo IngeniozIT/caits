@@ -8,11 +8,22 @@ export { BodyTooLargeError, CrossSiteRequestError, InvalidInputError, MalformedB
 
 const problemType = (slug: string) => `urn:caits:problem:${slug}`;
 
-export function problem(status: number, slug: string, title: string, detail?: string, extensions: Record<string, unknown> = {}): Response {
-  return new Response(JSON.stringify({ type: problemType(slug), title, status, detail, ...extensions }), {
-    status,
-    headers: { "content-type": "application/problem+json" }
-  });
+/** A problem of RFC 9457: its type, its title, its status, its detail when there is one, and its extensions. */
+export type Problem = { readonly type: string; readonly title: string; readonly status: number; readonly detail?: string; readonly [extension: string]: unknown };
+
+/**
+ * The response of a problem, which also gives the problem itself, without a read of its body: an event controller writes it in a room
+ * (`problemOf`), where no response goes.
+ */
+export class ProblemResponse extends Response {
+  constructor(status: number, readonly problem: Problem) {
+    super(JSON.stringify(problem), { status, headers: { "content-type": "application/problem+json" } });
+  }
+}
+
+/** The response of a problem: `urn:caits:problem:<slug>`, its title, its status, its detail when there is one, and its extensions. */
+export function problem(status: number, slug: string, title: string, detail?: string, extensions: Record<string, unknown> = {}): ProblemResponse {
+  return new ProblemResponse(status, { type: problemType(slug), title, status, detail, ...extensions });
 }
 
 /**

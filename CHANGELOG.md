@@ -2,6 +2,19 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## 0.11.0
+
+### Upgrade from 0.10.x
+
+1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.10.x.
+2. Run `npx caits update`, and the `npm install` command that it gives.
+
+### Controllers and messages
+
+- An event controller ends a room with the problem of an error, as the controllers of its context answer it: `this.rooms.to(room).end("problem", this.problemOf(error))`. `problemOf` gives the problem of the first line of `presentation/error-responses.ts` that answers the error. An error that no line answers is an internal server error, which tells nothing, and which the controller reports. Before, an event controller that wrote the problem of an answer that failed repeated the error responses of its context. To upgrade: replace them with `problemOf`.
+- `problem(…)` gives a `ProblemResponse` (`@ingenioz-it/caits/messaging/Controller`): a `Response` that also gives its problem, `response.problem`, without a read of its body. An event controller writes only such a problem: a line that answers with another response, or with a promise, gives it the internal server error, and is reported.
+- **Breaking** for a line of the error responses that reads the request: an event controller answers no request, so the function of a line gets `request?: Request`. Write `request?.url`.
+
 ## 0.10.1
 
 ### Upgrade from 0.10.0
