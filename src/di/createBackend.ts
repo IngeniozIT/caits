@@ -189,7 +189,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     },
     /**
      * Stops what start started, and releases what the container built: the server calls it when it stops. It ends the rooms first: a
-     * stream has no end, and would hold the requests that the server waits for. Then it cancels the timers. It waits for the turns that
+     * stream may have no end, and would hold the requests that the server waits for. Then it cancels the timers. It waits for the turns that
      * run, for the requests that the server still serves (`requestsDone`), and for the reactions to the events, until the grace ends
      * (`graceOver`, no limit without it): the backend reports those that still run then. Last, it releases what the container built. A
      * failure to release is reported.

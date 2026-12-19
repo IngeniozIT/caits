@@ -12,8 +12,8 @@ import { FakeMessageBus } from "../shared/FakeMessageBus.js";
 
 type EventControllerClass = abstract new (...args: never[]) => EventController;
 
-/** A message that a room received: its room, the name of its event and its data. */
-export type RoomMessage = { readonly room: string; readonly event: string; readonly data: unknown };
+/** A message that a room received: its room, the name of its event and its data; `ends` marks the last message, which ended the room. */
+export type RoomMessage = { readonly room: string; readonly event: string; readonly data: unknown; readonly ends?: true };
 
 /** The rooms of the backend, which also keep each message that a room receives: the test of an event controller reads them. */
 class RecordingRooms extends Rooms {
@@ -25,6 +25,10 @@ class RecordingRooms extends Rooms {
       emit: (event: string, data: unknown) => {
         this.received.push({ room, event, data });
         connections.emit(event, data);
+      },
+      end: (event: string, data: unknown) => {
+        this.received.push({ room, event, data, ends: true });
+        connections.end(event, data);
       }
     };
   }

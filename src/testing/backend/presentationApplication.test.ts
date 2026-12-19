@@ -132,6 +132,25 @@ describe("the application of the presentation tests", () => {
     expect(written).toStrictEqual(['{"event":"greeted","data":{"name":"Ada"}}']);
   });
 
+  test("the rooms keep the last message of a room too, marked as the one that ends it", () => {
+    const app = startPresentationApplication();
+
+    app.rooms.to("greetings").emit("greeted", { name: "Ada" });
+    app.rooms.to("greetings").end("left", "Ada");
+
+    expect(app.rooms.received).toStrictEqual([{ room: "greetings", event: "greeted", data: { name: "Ada" } }, { room: "greetings", event: "left", data: "Ada", ends: true }]);
+  });
+
+  test("the rooms end a room as the rooms of the backend do: its connections get the last message, then leave it", () => {
+    const app = startPresentationApplication();
+    const written = connectionTo(app, "greetings");
+
+    app.rooms.to("greetings").end("left", "Ada");
+    app.rooms.to("greetings").emit("greeted", { name: "Bob" });
+
+    expect(written).toStrictEqual(['{"event":"left","data":"Ada"}']);
+  });
+
   test("keeps the errors that the rooms report, as a connection that fails to write", () => {
     const app = startPresentationApplication();
     const error = new Error("closed");

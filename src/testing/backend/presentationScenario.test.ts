@@ -19,6 +19,7 @@ class Ask { constructor(readonly question: string) {} }
 class Said extends DomainEvent { constructor(readonly sentence: string) { super(); } }
 class Shouted extends DomainEvent { constructor(readonly word: string) { super(); } }
 class Thought extends DomainEvent {}
+class Finished extends DomainEvent {}
 
 /** Joins the room of the words, and writes the output of its opening; each message of the client asks a question too. */
 class AskSocketController extends SocketController<Ask, string> {
@@ -57,6 +58,10 @@ class WordsEventController extends EventController {
     on(Shouted, ({ word }) => {
       this.rooms.to("words").emit("said", word);
       this.rooms.to("neighbours").emit("noise", word);
+    }),
+    on(Finished, () => {
+      this.rooms.to("words").emit("said", "bye");
+      this.rooms.to("words").end("finished", "done");
     })
   ];
 }
@@ -71,6 +76,10 @@ class RecordingRooms extends Rooms {
       emit: (event: string, data: unknown) => {
         this.received.push({ room, event, data });
         connections.emit(event, data);
+      },
+      end: (event: string, data: unknown) => {
+        this.received.push({ room, event, data, ends: true });
+        connections.end(event, data);
       }
     };
   }
@@ -160,6 +169,19 @@ describe("the presentation test of a socket controller", () => {
       .expectItToSend(new Ask("again"))
       .givenTheApplicationReplies("hi again")
       .expectTheSocketToReceive(answer("hi"), said("first"), said({ word: "second" }), answer("hi again"));
+  });
+
+  test("the socket receives the last message of a room that ends, and stays open: it leaves only that room", async () => {
+    await presentationScenario(application())
+      .givenTheSocket("/ask")
+      .expectItToSend(new Ask("hello"))
+      .givenTheApplicationReplies("hi")
+      .givenTheRoomEnds("words", "finished", "done")
+      .givenTheRoomReceives("words", "said", "lost")
+      .givenTheClientSends({ question: "again" })
+      .expectItToSend(new Ask("again"))
+      .givenTheApplicationReplies("hi again")
+      .expectTheSocketToReceive(answer("hi"), { event: "finished", data: "done" }, answer("hi again"));
   });
 
   test("a message of the client given as a string is its text as it is, and a message expected as a string the text that the socket wrote", async () => {
@@ -355,6 +377,43 @@ describe("the presentation test of a controller that streams the messages of its
     await expect(asked().expectTheStreamToStartWith(200, [{ ...state, data: "later" }])).rejects.toThrow("expected");
     await expect(asked().expectTheStreamToStartWith(200, 'event: state\nid: 1\n')).rejects.toThrow("expected");
   });
+
+  test("reads the whole stream, until the last of its rooms ends: the event of the controller, the messages of its rooms, then the last one", async () => {
+    const app = following();
+    await asked(app)
+      .givenTheRoomReceives("words", "said", "first")
+      .givenTheRoomEnds("words", "finished", "done")
+      .givenTheRoomReceives("words", "said", "lost")
+      .expectTheStreamToBe(200, [state, said("first"), { event: "finished", data: "done" }], { "content-type": "text/event-stream; charset=utf-8", "retry-after": null });
+
+    expect(app.scheduler.pending).toBe(0);
+  });
+
+  test("a whole stream given as a string is its text as it is", async () => {
+    await asked().givenTheRoomEnds("words", "finished", "done").expectTheStreamToBe(200, 'event: state\nid: 0\ndata: "now"\n\nevent: finished\ndata: "done"\n\n');
+  });
+
+  test("a stream that has not ended once its rooms got their messages fails the test: the client leaves, and nothing keeps the stream alive", async () => {
+    const app = following();
+    const error = new Error("PresentationScenario: the stream has not ended. A stream of the rooms ends when the last of its rooms ends: givenTheRoomEnds(...).");
+
+    await expect(asked(app).givenTheRoomReceives("words", "said", "first").expectTheStreamToBe(200, [state, said("first")])).rejects.toThrow(error);
+    expect(app.scheduler.pending).toBe(0);
+  });
+
+  test("a whole stream other than the test expects fails it: another event, one more or one less", async () => {
+    const ended = () => asked().givenTheRoomReceives("words", "said", "first").givenTheRoomEnds("words", "finished", "done");
+    await expect(ended().expectTheStreamToBe(200, [state, said("other"), { event: "finished", data: "done" }])).rejects.toThrow("expected");
+    await expect(ended().expectTheStreamToBe(200, [state, { event: "finished", data: "done" }])).rejects.toThrow("expected");
+    await expect(ended().expectTheStreamToBe(200, [state, said("first"), { event: "finished", data: "done" }, said("more")])).rejects.toThrow("expected");
+    await expect(ended().expectTheStreamToBe(200, 'event: state\nid: 0\ndata: "now"\n\n')).rejects.toThrow("expected");
+  });
+
+  test("a whole stream checks what the application sent", async () => {
+    const scenario = presentationScenario(following()).givenTheRequest("GET", "/words").expectItToSend(new Ask("hello")).givenTheApplicationReplies("now").expectItToSend(new Ask("more"))
+      .givenTheRoomEnds("words", "finished", "done");
+    await expect(scenario.expectTheStreamToBe(200, [state, { event: "finished", data: "done" }])).rejects.toThrow(new Error('messages the application was expected to send: [{"question":"more"}]'));
+  });
 });
 
 describe("the events of a stream, as a browser reads them", () => {
@@ -413,6 +472,17 @@ describe("the stream of a presentation test", () => {
     expect([seen.signal?.aborted, seen.cancelled]).toEqual([true, true]);
   });
 
+  test("the client leaves a whole stream that has not ended: the signal of its request aborts, and the reading of the stream ends", async () => {
+    const seen: { signal?: AbortSignal; cancelled: boolean } = { cancelled: false };
+    const app = route(request => {
+      seen.signal = request.signal;
+      return open("data: 1\n\n", () => { seen.cancelled = true; });
+    });
+    await expect(presentationScenario(app).givenTheRequest("GET", "/feed").expectTheStreamToBe(200, [{ data: 1 }])).rejects.toThrow("the stream has not ended");
+
+    expect([seen.signal?.aborted, seen.cancelled]).toEqual([true, true]);
+  });
+
   test("gives the rooms their messages once the response came: a room that the route writes in its stream gives them after its first text", async () => {
     const app = route((request, _bus, rooms) => {
       const connection = new KernelRequest(request);
@@ -446,12 +516,27 @@ describe("the stream of a presentation test", () => {
 
   test("a stream needs its request first", async () => {
     await expect(presentationScenario(application()).expectTheStreamToStartWith(200, [])).rejects.toThrow(new Error("PresentationScenario: call givenTheRequest(...) before reading its stream."));
+    await expect(presentationScenario(application()).expectTheStreamToBe(200, [])).rejects.toThrow(new Error("PresentationScenario: call givenTheRequest(...) before reading its stream."));
+  });
+
+  test("a whole stream of another status, or with other headers, fails the test", async () => {
+    const scenario = () => presentationScenario(route(() => new Response("data: 1\n\n", { headers: { "content-type": "text/event-stream" } }))).givenTheRequest("GET", "/feed");
+    await scenario().expectTheStreamToBe(200, [{ data: 1 }], { "content-type": "text/event-stream" });
+    await expect(scenario().expectTheStreamToBe(201, [{ data: 1 }])).rejects.toThrow("expected 200 to be 201");
+    await expect(scenario().expectTheStreamToBe(200, [{ data: 1 }], { "content-type": "text/plain" })).rejects.toThrow("header content-type");
   });
 });
 
 describe("the presentation test of an event controller", () => {
   test("gives the event to the event controllers, and reads the messages that the room receives, in their order", () => {
     presentationScenario(application()).givenTheEvent(new Said("hello world")).expectTheRoomToReceive("words", said("hello"), said("world"));
+  });
+
+  test("the last message of a room is marked as the one that ends it: a test that expects it as a message that does not end the room fails", () => {
+    const finished = () => presentationScenario(application()).givenTheEvent(new Finished());
+    finished().expectTheRoomToReceive("words", said("bye"), { event: "finished", data: "done", ends: true });
+    expect(() => { finished().expectTheRoomToReceive("words", said("bye"), { event: "finished", data: "done" }); }).toThrow("expected");
+    expect(() => { presentationScenario(application()).givenTheEvent(new Said("bye")).expectTheRoomToReceive("words", { event: "said", data: "bye", ends: true }); }).toThrow("expected");
   });
 
   test("an event that no event controller listens to passes a test that expects no message", () => {

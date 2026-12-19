@@ -70,6 +70,27 @@ function eventsOf(text: string): ServerSentEvent[] {
   return events;
 }
 
+/** What a stream gives when nothing more comes while the promises run: it is still open, and waits for a message. */
+const SILENCE = Symbol("silence");
+
+/**
+ * The text of a stream, chunk by chunk, as a client reads it: a character that two chunks cut is read whole, and the end of the stream
+ * gives undefined. `nextOrSilence` gives SILENCE when no chunk comes while the promises run.
+ */
+function readerOf(response: Response) {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const next = async (): Promise<string | undefined> => {
+    const chunk = await reader.read();
+    return chunk.done ? undefined : decoder.decode(chunk.value, { stream: true });
+  };
+  return {
+    next,
+    nextOrSilence: (): Promise<string | undefined | typeof SILENCE> => Promise.race([next(), flushPromises().then((): typeof SILENCE => SILENCE)]),
+    cancel: () => reader.cancel()
+  };
+}
+
 /** The client of a socket that a test opens: what it sends once the socket opens, what it receives, and how the server closed it. */
 type SocketClient = {
   readonly sends: string[];
@@ -188,7 +209,11 @@ export class PresentationScenario {
   }
 
   private giveTheRoomsTheirMessages(): void {
-    for (const { room, event, data } of this.roomMessages) this.app.rooms.to(room).emit(event, data);
+    for (const { room, event, data, ends } of this.roomMessages) {
+      const connections = this.app.rooms.to(room);
+      if (ends === true) connections.end(event, data);
+      else connections.emit(event, data);
+    }
   }
 
   /** The timer controller whose turn the test runs, instead of a request. */
@@ -213,6 +238,15 @@ export class PresentationScenario {
    */
   givenTheRoomReceives(room: string, event: string, data: unknown): this {
     this.roomMessages.push({ room, event, data });
+    return this;
+  }
+
+  /**
+   * The last message of a room, once the stream or the socket of the request is open, as an event controller ends the room: the client
+   * gets it when the controller joined the room. Then it leaves the room: a stream that follows no other room ends, a socket stays open.
+   */
+  givenTheRoomEnds(room: string, event: string, data: unknown): this {
+    this.roomMessages.push({ room, event, data, ends: true });
     return this;
   }
 
@@ -246,9 +280,10 @@ export class PresentationScenario {
 
   /**
    * Gives the event to the event controllers: this room receives these messages, `{ event, data }`, in their order, and no room receives
-   * another one. The event controllers report no error, but those of `expectItToReport`.
+   * another one; the last message, which ends the room, is `{ event, data, ends: true }`. The event controllers report no error, but those
+   * of `expectItToReport`.
    */
-  expectTheRoomToReceive(room: string, ...messages: readonly { readonly event: string; readonly data: unknown }[]): void {
+  expectTheRoomToReceive(room: string, ...messages: readonly { readonly event: string; readonly data: unknown; readonly ends?: true }[]): void {
     if (this.event === undefined) throw new Error("PresentationScenario: call givenTheEvent(...) before expectTheRoomToReceive(...).");
     this.app.hear(this.event);
     expect(this.app.rooms.received).toEqual(messages.map(message => ({ room, ...message })));
@@ -257,25 +292,46 @@ export class PresentationScenario {
 
   /**
    * Reads the start of the stream of the response, as many events as the test expects, or as long as the text, then the client leaves: a
-   * stream of the rooms has no end. The rooms get their messages once the response came. The status and the headers of the response are
+   * stream of the rooms ends only when the last of its rooms ends (`expectTheStreamToBe` reads it whole). The rooms get their messages
+   * once the response came. The status and the headers of the response are
    * checked (null for a header that it does not have). An event is `{ event, id, data }`, as a browser reads it, with the value of the
    * JSON of its data; a string is the text of the start of the stream as it is, with its comments.
    */
   async expectTheStreamToStartWith(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
-    const reader = (await this.stream(status, headers)).body!.getReader();
-    const decoder = new TextDecoder();
+    const text = readerOf(await this.stream(status, headers));
     const enough = (read: string) => typeof events === "string" ? read.length >= events.length : eventsOf(read).length >= events.length;
     let read = "";
     while (!enough(read)) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      read += decoder.decode(chunk.value, { stream: true });
+      const next = await text.next();
+      if (next === undefined) break;
+      read += next;
     }
     if (typeof events === "string") expect(read.slice(0, events.length)).toBe(events);
     else expect(eventsOf(read).slice(0, events.length)).toEqual(events);
     this.client.abort();
-    await reader.cancel();
+    await text.cancel();
     await flushPromises();
+    this.app.messageBus.verify();
+  }
+
+  /**
+   * Reads the whole stream of the response, until it ends, as a browser reads it, and compares all its events, or all its text: a stream
+   * of the rooms ends when the last of its rooms ends (`givenTheRoomEnds`). A stream that has not ended once the rooms got their messages
+   * fails the test, and its client leaves. The status and the headers of the response are checked, as in `expectTheStreamToStartWith`.
+   */
+  async expectTheStreamToBe(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
+    const text = readerOf(await this.stream(status, headers));
+    let read = "";
+    for (let next = await text.nextOrSilence(); next !== undefined; next = await text.nextOrSilence()) {
+      if (next === SILENCE) {
+        this.client.abort();
+        await text.cancel();
+        throw new Error("PresentationScenario: the stream has not ended. A stream of the rooms ends when the last of its rooms ends: givenTheRoomEnds(...).");
+      }
+      read += next;
+    }
+    if (typeof events === "string") expect(read).toBe(events);
+    else expect(eventsOf(read)).toEqual(events);
     this.app.messageBus.verify();
   }
 

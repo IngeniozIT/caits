@@ -387,6 +387,157 @@ describe("Rooms", () => {
     });
   });
 
+  describe("the last message of a room", () => {
+    test("goes to each connection of the room, then each stream of the room ends: it leaves its rooms, and waits for no silence", async () => {
+      const { rooms, time, reported } = setUp();
+      const [first, second, other] = [ask(), ask(), ask()];
+      for (const request of [first, second]) rooms.join(request, "answer:1");
+      rooms.join(other, "answer:2");
+      const clients = [first, second, other].map(request => reading(rooms.stream(request, { data: "queued" })));
+      rooms.to("answer:1").emit("text", "Hel");
+
+      rooms.to("answer:1").end("end", { tokens: 2 });
+      rooms.to("answer:1").emit("text", "lo");
+      await flushPromises();
+
+      expect(clients.map(client => [client.chunks, client.ended])).toEqual([
+        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end")], true],
+        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end")], true],
+        [[chunk("queued")], false]
+      ]);
+      expect([time.pending, reported]).toEqual([1, []]);
+    });
+
+    test("a stream that follows another room leaves only the room that ended, and stays open: it ends with the last of its rooms", async () => {
+      const { rooms } = setUp();
+      const request = ask();
+      rooms.join(request, "answer:1");
+      rooms.join(request, "answer:2");
+      const client = reading(rooms.stream(request, { data: "queued" }));
+
+      rooms.to("answer:1").end("end", 1);
+      rooms.to("answer:1").emit("text", "lost");
+      rooms.to("answer:2").emit("text", "kept");
+      await flushPromises();
+      const before = [client.chunks.slice(), client.ended];
+      rooms.leave(request, "answer:2");
+      rooms.to("answer:2").end("end", 2);
+      await flushPromises();
+
+      expect(before).toEqual([[chunk("queued"), chunk(1, "end"), chunk("kept", "text")], false]);
+      expect([client.chunks, client.ended]).toEqual([[chunk("queued"), chunk(1, "end"), chunk("kept", "text")], false]);
+    });
+
+    test("a socket gets the last message, and leaves the room: it stays open, and gets the messages of its other rooms", () => {
+      const { rooms } = setUp();
+      const [both, only] = [ask(), ask()];
+      const [bothClient, onlyClient] = [listening(), listening()];
+      rooms.join(both, "answer:1");
+      rooms.join(both, "news");
+      rooms.join(only, "answer:1");
+      rooms.open(both, bothClient.socket);
+      rooms.open(only, onlyClient.socket);
+
+      rooms.to("answer:1").end("end", 1);
+      rooms.to("answer:1").emit("text", "lost");
+      rooms.to("news").emit("added", 2);
+
+      expect([bothClient.received, onlyClient.received]).toEqual([[message("end", 1), message("added", 2)], [message("end", 1)]]);
+      expect([bothClient.closed, onlyClient.closed]).toEqual([[], []]);
+    });
+
+    test("a stream that is not open yet keeps the last message, and ends once it opens, after its first event and what its rooms received before", async () => {
+      const { rooms, time } = setUp();
+      const request = ask();
+      rooms.join(request, "answer:1");
+      rooms.to("answer:1").emit("text", "Hel");
+      rooms.to("answer:1").end("end", 2);
+      rooms.to("answer:1").emit("text", "lost");
+
+      const client = reading(rooms.stream(request, { data: "queued" }));
+      await flushPromises();
+
+      expect([client.chunks, client.ended]).toEqual([[chunk("queued"), chunk("Hel", "text"), chunk(2, "end")], true]);
+      expect(time.pending).toBe(0);
+    });
+
+    test("a connection that joins a room after one of its rooms ended, before it opens, follows it: its stream stays open", async () => {
+      const { rooms } = setUp();
+      const request = ask();
+      rooms.join(request, "answer:1");
+      rooms.to("answer:1").end("end", 1);
+      rooms.join(request, "answer:2");
+
+      const client = reading(rooms.stream(request, { data: "queued" }));
+      rooms.to("answer:2").emit("text", "kept");
+      await flushPromises();
+
+      expect([client.chunks, client.ended]).toEqual([[chunk("queued"), chunk(1, "end"), chunk("kept", "text")], false]);
+    });
+
+    test("a socket that is not open yet gets the last message once it opens, and stays open", () => {
+      const { rooms } = setUp();
+      const request = ask();
+      const client = listening();
+      rooms.join(request, "answer:1");
+      rooms.to("answer:1").end("end", 1);
+
+      rooms.open(request, client.socket);
+
+      expect([client.received, client.closed]).toEqual([[message("end", 1)], []]);
+    });
+
+    test("a last message that a stream cannot write is the error of who ends the room: no connection gets it, and the room goes on", async () => {
+      const { rooms, reported } = setUp();
+      const request = ask();
+      rooms.join(request, "answer:1");
+      const client = reading(rooms.stream(request, { data: "queued" }));
+
+      expect(() => { rooms.to("answer:1").end("end", undefined); }).toThrow(new TypeError("The data of a server-sent event is a value of JSON, not undefined"));
+      rooms.to("answer:1").emit("text", "kept");
+      await flushPromises();
+
+      expect([client.chunks, client.ended, reported]).toEqual([[chunk("queued"), chunk("kept", "text")], false, []]);
+    });
+
+    test("a write of the last message that fails on one connection is reported: it leaves the room all the same, and the other connections get the message", () => {
+      const { rooms, reported } = setUp();
+      const [broken, last] = [ask(), ask()];
+      const after = listening();
+      rooms.join(broken, "answer:1");
+      rooms.join(last, "answer:1");
+      rooms.open(broken, { send: text => { throw new Error(`cannot send ${text}`); }, close: () => {} });
+      rooms.open(last, after.socket);
+
+      rooms.to("answer:1").end("end", 1);
+      rooms.to("answer:1").emit("text", "lost");
+
+      expect([after.received, reported]).toEqual([[message("end", 1)], [new Error(`cannot send ${message("end", 1)}`)]]);
+    });
+
+    test("a room that no connection follows ends all the same: nothing happens", () => {
+      const { rooms, reported } = setUp();
+
+      expect(() => { rooms.to("answer:1").end("end", 1); }).not.toThrow();
+      expect(reported).toEqual([]);
+    });
+
+    test("a stream that the last message ended ends once only: its request that aborts after, and the backend that stops, do nothing more", async () => {
+      const { rooms, reported } = setUp();
+      const leaving = new AbortController();
+      const request = ask(leaving.signal);
+      rooms.join(request, "answer:1");
+      const response = rooms.stream(request, { data: "queued" });
+
+      rooms.to("answer:1").end("end", 1);
+      leaving.abort();
+      rooms.end();
+
+      expect(await response.text()).toBe(`${chunk("queued")}${chunk(1, "end")}`);
+      expect(reported).toEqual([]);
+    });
+  });
+
   describe("a connection that joined a room, once its controller answered", () => {
     test("is dropped when it opened no stream and no socket: nothing is kept for it", () => {
       const { rooms } = setUp();
