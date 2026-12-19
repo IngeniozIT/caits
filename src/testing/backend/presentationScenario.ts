@@ -293,9 +293,9 @@ export class PresentationScenario {
   /**
    * Reads the start of the stream of the response, as many events as the test expects, or as long as the text, then the client leaves: a
    * stream of the rooms ends only when the last of its rooms ends (`expectTheStreamToBe` reads it whole). The rooms get their messages
-   * once the response came. The status and the headers of the response are
-   * checked (null for a header that it does not have). An event is `{ event, id, data }`, as a browser reads it, with the value of the
-   * JSON of its data; a string is the text of the start of the stream as it is, with its comments.
+   * once the response came. The status and the headers of the response are checked (null for a header that it does not have). An event
+   * is `{ event, id, data }`, as a browser reads it, with the value of the JSON of its data; a string is the text of the start of the
+   * stream as it is, with its comments.
    */
   async expectTheStreamToStartWith(status: number, events: string | readonly ServerSentEvent[], headers: Record<string, string | null> = {}): Promise<void> {
     const text = readerOf(await this.stream(status, headers));

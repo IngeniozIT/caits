@@ -1,6 +1,6 @@
 import { reportToConsole, type ReportError } from "./ReportError.js";
 import { whenAnswered, type Request } from "./Request.js";
-import { SSE_HEADERS, sseComment, sseEventOf, type ServerSentEvent } from "./sse.js";
+import { ROOMS_ENDED, SSE_HEADERS, sseComment, sseEventOf, type ServerSentEvent } from "./sse.js";
 import type { Socket } from "./upgrades.js";
 import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
 
@@ -9,6 +9,9 @@ const KEEP_ALIVE_MS = 15_000;
 
 /** The comment that keeps a silent stream alive: a client of the browser ignores it. */
 const KEEP_ALIVE = sseComment("keep-alive");
+
+/** The last text of a stream whose last room ended. */
+const ROOMS_ENDED_COMMENT = sseComment(ROOMS_ENDED);
 
 /** The code of a WebSocket that closes because the server stops: its client comes back to the next one. */
 const GOING_AWAY = 1001;
@@ -21,9 +24,10 @@ const messageOf = (event: string, data: unknown): Message => ({ stream: sseEvent
 
 /**
  * What an open connection does: it writes a message, and it ends when the backend stops, or when its client left. A stream also ends
- * when the last of its rooms ends (`endsWithItsRooms`); a socket stays open, since its client also sends messages.
+ * when the last of its rooms ends (`endWithItsRooms`), and tells its client not to connect again; a socket stays open, since its client
+ * also sends messages.
  */
-type Open = { readonly write: (message: Message) => void; readonly end: () => void; readonly endsWithItsRooms: boolean };
+type Open = { readonly write: (message: Message) => void; readonly end: () => void; readonly endWithItsRooms?: () => void };
 
 /**
  * The connection of a client, from the request that asks for it. Until it opens, it keeps the messages of its rooms, and whether the
@@ -41,7 +45,8 @@ type Connection = { readonly rooms: Set<string>; readonly waiting: Message[]; op
  * - A connection that ends leaves its rooms. When the backend stops, each stream ends and each socket closes (1001): the client
  *   connects again, to the next backend.
  * - A room that ends writes its last message (`to(room).end`), as the end of an answer that the client follows: each connection leaves
- *   the room, and a stream that follows no other room ends. A socket stays open.
+ *   the room, and a stream that follows no other room ends, with the comment that tells `followFeed` not to connect again. A socket
+ *   stays open.
  */
 export class Rooms {
   private readonly connections = new Map<Request, Connection>();
@@ -67,7 +72,8 @@ export class Rooms {
   /**
    * The response that opens a stream of server-sent events for this request: it writes `first`, then the messages that its rooms
    * received since it joined them, then each message that they receive. A comment keeps a silent stream alive. The stream ends when
-   * the client leaves, and when the backend stops.
+   * the client leaves, when the backend stops, and when the last of its rooms ends (`to(room).end`): its last text is then the comment
+   * `rooms-ended` (ROOMS_ENDED), and `followFeed` does not connect again.
    */
   stream(request: Request, first: ServerSentEvent): Response {
     const start = sseEventOf(first);
@@ -87,14 +93,18 @@ export class Rooms {
           const { signal } = silence;
           void this.scheduler.wait(KEEP_ALIVE_MS, signal).then(() => { if (!signal.aborted) write(KEEP_ALIVE); });
         };
+        const end = () => {
+          leave();
+          stream.close();
+        };
         write(start);
         this.opened(request, {
           write: message => { write(message.stream); },
-          end: () => {
-            leave();
-            stream.close();
-          },
-          endsWithItsRooms: true
+          end,
+          endWithItsRooms: () => {
+            write(ROOMS_ENDED_COMMENT);
+            end();
+          }
         });
       },
       cancel: leave
@@ -128,8 +138,7 @@ export class Rooms {
   open(request: Request, socket: Socket): void {
     this.opened(request, {
       write: message => { socket.send(message.socket); },
-      end: () => { socket.close(GOING_AWAY, "The server stops"); },
-      endsWithItsRooms: false
+      end: () => { socket.close(GOING_AWAY, "The server stops"); }
     });
   }
 
@@ -148,7 +157,7 @@ export class Rooms {
   /** The last room of the connection ended: a stream ends, at once when it is open, else once it opens. */
   private lastRoomEnded(connection: Connection): void {
     connection.roomsEnded = true;
-    if (connection.open?.endsWithItsRooms === true) connection.open.end();
+    connection.open?.endWithItsRooms?.();
   }
 
   private connectionOf(request: Request): Connection {
@@ -170,8 +179,8 @@ export class Rooms {
     connection.open = open;
     for (const message of connection.waiting.splice(0)) this.give(connection, message);
     request.signal.addEventListener("abort", () => { if (this.connections.has(request)) open.end(); });
-    const roomsEnded = connection.roomsEnded === true && connection.rooms.size === 0;
-    if (request.signal.aborted || this.ended || (roomsEnded && open.endsWithItsRooms)) open.end();
+    if (request.signal.aborted || this.ended) open.end();
+    else if (connection.roomsEnded === true && connection.rooms.size === 0) open.endWithItsRooms?.();
   }
 
   /** A connection that is not open yet keeps the message. A write that fails is reported: the other connections get the message. */

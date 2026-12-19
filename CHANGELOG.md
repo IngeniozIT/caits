@@ -6,7 +6,7 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 
 ### Controllers and messages
 
-- A room can end: `this.rooms.to(room).end(event, data)` writes the last message of the room, as the end of an answer that its client follows. Each connection of the room gets it, then leaves the room: a stream of server-sent events that follows no other room ends, and a socket stays open. A stream that has not opened yet ends once it opens, after its first event and what its rooms received. Before, a stream of the rooms ended only when its client left or the backend stopped, so a client had to close it itself at the last message.
+- A room can end: `this.rooms.to(room).end(event, data)` writes the last message of the room, as the end of an answer that its client follows. Each connection of the room gets it, then leaves the room: a stream of server-sent events that follows no other room ends, and a socket stays open. The last text of such a stream is the comment `: rooms-ended`: `followFeed` then stops, and does not ask again for the answer that it followed. A browser that reads the stream with `EventSource` ignores the comment, and connects again. A stream that has not opened yet ends once it opens, after its first event and what its rooms received. Before, a stream of the rooms ended only when its client left or the backend stopped, so a client had to close it itself at the last message.
 
 ### ESLint
 
@@ -14,7 +14,7 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 
 ### Tests
 
-- The presentation test of a stream reads it whole: `expectTheStreamToBe(status, events)` reads the stream until it ends, and compares all its events, or all its text. `givenTheRoomEnds(room, event, data)` gives a room its last message once the response came, as an event controller does. A stream that has not ended once the rooms got their messages fails the test.
+- The presentation test of a stream reads it whole: `expectTheStreamToBe(status, events)` reads the stream until it ends, and compares all its events, or all its text. The text of a stream whose last room ended ends with the comment `: rooms-ended`. `givenTheRoomEnds(room, event, data)` gives a room its last message once the response came, as an event controller does. A stream that has not ended once the rooms got their messages fails the test.
 - The presentation test of an event controller reads the last message of a room as `{ event, data, ends: true }`: `expectTheRoomToReceive(room, { event: "said", data: "bye" }, { event: "finished", data: "done", ends: true })`.
 
 ## 0.9.0

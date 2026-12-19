@@ -30,6 +30,12 @@ export function sseEvent(data: string, { event, id }: { readonly event?: string;
   return `${name}${identity}${data.split(LINE_BREAK).map(line => `data: ${line}`).join("\n")}\n\n`;
 }
 
+/**
+ * The text of the comment that ends a stream whose last room ended: the answer that its client follows is whole, so `followFeed` does not
+ * connect again. A client of the browser ignores it, as any comment, and connects again.
+ */
+export const ROOMS_ENDED = "rooms-ended";
+
 /** A comment, which a client of server-sent events ignores: it keeps the connection alive, and can tell a person what happens. */
 export function sseComment(text: string): string {
   return `${text.split(LINE_BREAK).map(line => `: ${line}`).join("\n")}\n\n`;

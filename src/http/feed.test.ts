@@ -1,6 +1,7 @@
 import { getEventListeners } from "node:events";
 import { describe, expect, test, vi } from "vitest";
 import type { Fetcher } from "../di/Fetcher.js";
+import { ROOMS_ENDED, sseComment } from "../messaging/sse.js";
 import { FakeScheduler } from "../testing/shared/FakeScheduler.js";
 import { flushPromises } from "../testing/shared/time.js";
 import { followFeed, type ServerEvent } from "./feed.js";
@@ -112,6 +113,30 @@ describe("followFeed", () => {
     const { method, body, headers } = connections[1].init;
     expect([method, body, new Headers(headers).get("authorization"), new Headers(headers).get("last-event-id")]).toEqual(["POST", "{}", "Bearer key", "12"]);
     expect(new Headers(connections[0].init.headers).has("last-event-id")).toBe(false);
+  });
+
+  test("a stream whose last room ended ends the feed: it tells the end of its connection, and does not ask again for the answer that it followed", async () => {
+    const { connections, told, events, open, scheduler } = setUp({ init: { method: "POST", body: "{}" } });
+    const stream = open();
+    await flushPromises();
+    stream.write(`event: finished\ndata: done\n\n${sseComment(ROOMS_ENDED)}`);
+    stream.end();
+    await flushPromises();
+    await scheduler.advance(60_000);
+
+    expect([told, events, connections.length]).toEqual([["open", "end"], [event("done", "finished")], 1]);
+  });
+
+  test("another comment, or another field with the same text, does not end the feed: it connects again", async () => {
+    const { connections, open, scheduler } = setUp();
+    const stream = open();
+    await flushPromises();
+    stream.write(": keep-alive\n\nunknown: rooms-ended\ndata: rooms-ended\n\n");
+    stream.end();
+    await flushPromises();
+    await scheduler.advance(1000);
+
+    expect(connections).toHaveLength(2);
   });
 
   test("the retry of the feed sets the wait; one that is not a number changes nothing, nor another field", async () => {

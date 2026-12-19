@@ -1,5 +1,6 @@
 import type { Fetcher } from "../di/Fetcher.js";
 import { reportToConsole, type ReportError } from "../messaging/ReportError.js";
+import { ROOMS_ENDED } from "../messaging/sse.js";
 import { systemScheduler, type Scheduler } from "../time/Scheduler.js";
 import { failureOf } from "./failureOf.js";
 
@@ -14,7 +15,8 @@ export type FeedOptions = {
   /**
    * The connection ended: with its error, the refusal of the server or a network that fails, or none when the feed ended. The feed
    * connects again, but it stops after a refusal that the client has to fix, a status under 500 that is not a success, other than 408
-   * and 429; after a 204, which says that the server has no feed to give; and after a body that is not text/event-stream.
+   * and 429; after a 204, which says that the server has no feed to give; after a body that is not text/event-stream; and after a stream
+   * whose last room ended, which the comment `rooms-ended` says (Rooms).
    */
   readonly onClose?: (error?: Error) => void;
   /** The request: a GET by default; a POST with its body and its headers, which an EventSource cannot send. */
@@ -46,9 +48,10 @@ const EVENT_STREAM = /^text\/event-stream\s*(?:;|$)/i;
 
 /**
  * Reads the text of one connection of a feed as server-sent events, as the norm of HTML says: a line ends at `\r\n`, `\r` or `\n`; a
- * blank line dispatches the event; a line that starts with ":" is a comment, a field without a name that counts for nothing; `data`
- * lines join with a line break, `event` names the event, `id` sets the last id, `retry` the wait, and an event without data is not
- * dispatched. Each connection gets a reader of its own: the event or the line that the end of a connection cuts is dropped.
+ * blank line dispatches the event; a line that starts with ":" is a comment, a field without a name that counts for nothing but the
+ * comment `rooms-ended`, which ends the feed once its connection ends; `data` lines join with a line break, `event` names the event, `id`
+ * sets the last id, `retry` the wait, and an event without data is not dispatched. Each connection gets a reader of its own: the event or
+ * the line that the end of a connection cuts is dropped.
  */
 class EventReader {
   private rest = "";
@@ -57,7 +60,7 @@ class EventReader {
   private nextId: string;
 
   /** The feed keeps the last id and the wait from one connection to the next: the reader starts from them, and sets them. */
-  constructor(private readonly feed: { lastId: string; retry: number }, private readonly dispatch: (event: ServerEvent) => void) {
+  constructor(private readonly feed: { lastId: string; retry: number; roomsEnded: boolean }, private readonly dispatch: (event: ServerEvent) => void) {
     this.nextId = feed.lastId;
   }
 
@@ -93,6 +96,7 @@ class EventReader {
     else if (field === "data") this.data.push(value);
     else if (field === "id" && !value.includes("\0")) this.nextId = value;
     else if (field === "retry" && /^\d+$/.test(value)) this.feed.retry = Number(value);
+    else if (field === "" && value === ROOMS_ENDED) this.feed.roomsEnded = true;
   }
 }
 
@@ -102,7 +106,8 @@ const errorOf = (error: unknown) => error instanceof Error ? error : new Error(S
  * Follows a feed of server-sent events, through the Fetcher of the frontend, until `close`: what `EventSource` does, with the request that
  * the adapter writes. It gives each event, says when the feed answers and when its connection ends, and connects again: after a feed
  * that ends, as when the backend stops, it waits `retryMs`; after a connection that fails, twice as long each time, up to `maxRetryMs`.
- * It stops after a refusal that the client has to fix, after a 204, and after a body that is not text/event-stream. Each new connection
+ * It stops after a refusal that the client has to fix, after a 204, after a body that is not text/event-stream, and after a stream whose
+ * last room ended: the answer that it follows is whole, and a new connection would ask for it again, as a POST. Each new connection
  * sends the last id of the feed in Last-Event-ID. What onEvent, onOpen or onClose throws is reported, and the feed goes on. Once closed,
  * it tells nothing more.
  */
@@ -118,8 +123,11 @@ export function followFeed(fetcher: Fetcher, url: string, { onEvent, onOpen, onC
       reportError(error);
     }
   };
-  /** What one connection tells the next: the last id of the feed, which it sends in Last-Event-ID, and the wait, which the feed may set. */
-  const feed = { lastId: "", retry: retryMs };
+  /**
+   * What one connection tells the next: the last id of the feed, which it sends in Last-Event-ID, the wait, which the feed may set, and
+   * whether the last room of the stream ended: no connection comes next.
+   */
+  const feed = { lastId: "", retry: retryMs, roomsEnded: false };
   let failures = 0;
 
   /** One connection: whether to connect again. */
@@ -176,7 +184,7 @@ export function followFeed(fetcher: Fetcher, url: string, { onEvent, onOpen, onC
   const wait = () => Math.max(feed.retry, Math.min(feed.retry * 2 ** Math.max(failures - 1, 0), maxRetryMs));
 
   void (async () => {
-    while (await connect() && !closed.signal.aborted && await pause(wait()));
+    while (await connect() && !feed.roomsEnded && !closed.signal.aborted && await pause(wait()));
   })();
   return { close: () => { closed.abort(); } };
 }

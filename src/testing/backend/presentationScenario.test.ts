@@ -390,7 +390,7 @@ describe("the presentation test of a controller that streams the messages of its
   });
 
   test("a whole stream given as a string is its text as it is", async () => {
-    await asked().givenTheRoomEnds("words", "finished", "done").expectTheStreamToBe(200, 'event: state\nid: 0\ndata: "now"\n\nevent: finished\ndata: "done"\n\n');
+    await asked().givenTheRoomEnds("words", "finished", "done").expectTheStreamToBe(200, 'event: state\nid: 0\ndata: "now"\n\nevent: finished\ndata: "done"\n\n: rooms-ended\n\n');
   });
 
   test("a stream that has not ended once its rooms got their messages fails the test: the client leaves, and nothing keeps the stream alive", async () => {

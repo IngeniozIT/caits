@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { answered, Request } from "./Request.js";
 import { Rooms } from "./Rooms.js";
-import { sseEvent } from "./sse.js";
+import { ROOMS_ENDED, sseComment, sseEvent } from "./sse.js";
 import type { Socket } from "./upgrades.js";
 import { FakeScheduler } from "../testing/shared/FakeScheduler.js";
 import { flushPromises } from "../testing/shared/time.js";
@@ -18,6 +18,9 @@ const ask = (signal?: AbortSignal) => new Request(new globalThis.Request("http:/
 
 /** The text of a message in a stream, and in a socket. */
 const chunk = (data: unknown, event?: string) => sseEvent(JSON.stringify(data), { event });
+
+/** The last text of a stream whose last room ended. */
+const roomsEnded = sseComment(ROOMS_ENDED);
 const message = (event: string, data: unknown) => JSON.stringify({ event, data });
 
 /** The comment that keeps a silent stream alive. */
@@ -388,7 +391,7 @@ describe("Rooms", () => {
   });
 
   describe("the last message of a room", () => {
-    test("goes to each connection of the room, then each stream of the room ends: it leaves its rooms, and waits for no silence", async () => {
+    test("goes to each connection of the room, then each stream of the room ends with the comment that its rooms ended: it leaves its rooms, and waits for no silence", async () => {
       const { rooms, time, reported } = setUp();
       const [first, second, other] = [ask(), ask(), ask()];
       for (const request of [first, second]) rooms.join(request, "answer:1");
@@ -401,8 +404,8 @@ describe("Rooms", () => {
       await flushPromises();
 
       expect(clients.map(client => [client.chunks, client.ended])).toEqual([
-        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end")], true],
-        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end")], true],
+        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end"), roomsEnded], true],
+        [[chunk("queued"), chunk("Hel", "text"), chunk({ tokens: 2 }, "end"), roomsEnded], true],
         [[chunk("queued")], false]
       ]);
       expect([time.pending, reported]).toEqual([1, []]);
@@ -457,7 +460,7 @@ describe("Rooms", () => {
       const client = reading(rooms.stream(request, { data: "queued" }));
       await flushPromises();
 
-      expect([client.chunks, client.ended]).toEqual([[chunk("queued"), chunk("Hel", "text"), chunk(2, "end")], true]);
+      expect([client.chunks, client.ended]).toEqual([[chunk("queued"), chunk("Hel", "text"), chunk(2, "end"), roomsEnded], true]);
       expect(time.pending).toBe(0);
     });
 
@@ -533,7 +536,7 @@ describe("Rooms", () => {
       leaving.abort();
       rooms.end();
 
-      expect(await response.text()).toBe(`${chunk("queued")}${chunk(1, "end")}`);
+      expect(await response.text()).toBe(`${chunk("queued")}${chunk(1, "end")}${roomsEnded}`);
       expect(reported).toEqual([]);
     });
   });
