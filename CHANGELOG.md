@@ -2,6 +2,16 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## 0.10.1
+
+### Upgrade from 0.10.0
+
+1. Install the new CAITS: `npm update @ingenioz-it/caits`.
+
+### Tests
+
+- `caits e2e` builds the app in `node_modules/.caits/e2e`, and no longer in `dist/`. Before, `npm run test:e2e` replaced the build that `npm start` serves, while its server ran: the open page then asked for a script that was no longer there, and showed nothing until the server started again. `caits check` still gives the end-to-end tests a build folder of their own.
+
 ## 0.10.0
 
 ### Upgrade from 0.9.0
