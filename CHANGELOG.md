@@ -2,11 +2,17 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
-## Unreleased
+## 0.10.0
+
+### Upgrade from 0.9.0
+
+1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.9.x.
+2. Run `npx caits update`, and the `npm install` command that it gives.
 
 ### Controllers and messages
 
 - A room can end: `this.rooms.to(room).end(event, data)` writes the last message of the room, as the end of an answer that its client follows. Each connection of the room gets it, then leaves the room: a stream of server-sent events that follows no other room ends, and a socket stays open. The last text of such a stream is the comment `: rooms-ended`: `followFeed` then stops, and does not ask again for the answer that it followed. A browser that reads the stream with `EventSource` ignores the comment, and connects again. A stream that has not opened yet ends once it opens, after its first event and what its rooms received. Before, a stream of the rooms ended only when its client left or the backend stopped, so a client had to close it itself at the last message.
+- **Breaking** for a class that extends `Rooms` and replaces `to(room)`: what it gives also has `end(event, data)`.
 
 ### ESLint
 
