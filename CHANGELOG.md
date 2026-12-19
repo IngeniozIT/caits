@@ -8,6 +8,10 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 
 - A room can end: `this.rooms.to(room).end(event, data)` writes the last message of the room, as the end of an answer that its client follows. Each connection of the room gets it, then leaves the room: a stream of server-sent events that follows no other room ends, and a socket stays open. A stream that has not opened yet ends once it opens, after its first event and what its rooms received. Before, a stream of the rooms ended only when its client left or the backend stopped, so a client had to close it itself at the last message.
 
+### ESLint
+
+- A lint no longer breaks the page that `caits dev` serves. The ESLint configuration of CAITS starts Vite to write the types of the routes, and Vite prepared its dependencies in `node_modules/.vite`, where `caits dev` keeps those of the page. The page then asked for modules that were no longer there, as `zod.js`: it showed no style and did nothing until `caits dev` started again. Each run of the lint now keeps the cache of Vite in its own folder, which it removes at its end.
+
 ### Tests
 
 - The presentation test of a stream reads it whole: `expectTheStreamToBe(status, events)` reads the stream until it ends, and compares all its events, or all its text. `givenTheRoomEnds(room, event, data)` gives a room its last message once the response came, as an event controller does. A stream that has not ended once the rooms got their messages fails the test.

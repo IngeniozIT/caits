@@ -11,7 +11,8 @@ export { VITE_CONFIG };
 
 /**
  * @marko/run writes the entry files of the routes in the build folder: each run has one of its own, as `caits dev` has, which it removes
- * at its end. Two lints can run at once: one in the editor, one in the terminal.
+ * at its end. Two lints can run at once: one in the editor, one in the terminal. The run keeps the cache of Vite in it too: Vite prepares
+ * there other dependencies than `caits dev`, and the page that `caits dev` serves would no longer find its own in node_modules/.vite.
  */
 export const OUT_DIR = "node_modules/.caits/route-types";
 
@@ -29,6 +30,7 @@ export async function writeRouteTypes(root) {
     logLevel: "error",
     appType: "custom",
     build: { outDir },
+    cacheDir: join(outDir, "vite"),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true }
   });
