@@ -7,6 +7,7 @@ import type { ReportError } from "../../messaging/ReportError.js";
 import { Request as KernelRequest } from "../../messaging/Request.js";
 import { Rooms } from "../../messaging/Rooms.js";
 import { SocketController, type SocketMessage } from "../../messaging/SocketController.js";
+import { StartController } from "../../messaging/StartController.js";
 import { TimerController } from "../../messaging/TimerController.js";
 import { type Socket, upgradeOf } from "../../messaging/upgrades.js";
 import { FakeMessageBus } from "../shared/FakeMessageBus.js";
@@ -99,7 +100,7 @@ function application(build: (bus: MessageBus, rooms: Rooms, report: ReportError)
   const rooms = new RecordingRooms(report, scheduler);
   const route = build(messageBus, rooms, report);
   const words = new WordsEventController(rooms, report);
-  return { messageBus, reportedErrors, rooms, scheduler, hear: (event: DomainEvent) => { words.hear(event); }, tick: () => Promise.resolve(0), fetch: (request: Request) => route.handle(request) };
+  return { messageBus, reportedErrors, rooms, scheduler, hear: (event: DomainEvent) => { words.hear(event); }, start: () => Promise.resolve(), tick: () => Promise.resolve(0), fetch: (request: Request) => route.handle(request) };
 }
 
 /** A route that answers each request with what `answer` gives: a controller that the test writes by hand. */
@@ -627,6 +628,32 @@ describe("the request of a presentation test", () => {
 
   test("a response needs its request first", async () => {
     await expect(presentationScenario(application()).expectTheResponseToBe(200)).rejects.toThrow(new Error("PresentationScenario: call givenTheRequest(...) before expectTheResponseToBe(...)."));
+  });
+});
+
+describe("the start of a presentation test", () => {
+  /** Watches the notes once, when the backend starts. */
+  class WatchNotes extends StartController<Ask> {
+    protected toDto(): Ask { return new Ask("watch"); }
+  }
+
+  /** A presentation application whose start runs WatchNotes, as startPresentationApplication runs the start of the test. */
+  function started() {
+    const app = application();
+    return { ...app, start: () => new WatchNotes(app.messageBus, error => { app.reportedErrors.push(error); }).start() };
+  }
+
+  test("runs the start: it sends what the test expects, and reports no error", async () => {
+    await presentationScenario(started()).givenTheStart(WatchNotes).expectItToSend(new Ask("watch")).givenTheApplicationReplies(undefined).expectTheStartToRun();
+  });
+
+  test("a start that reports an error, or that does not send what the test expects, fails the test", async () => {
+    await expect(presentationScenario(started()).givenTheStart(WatchNotes).expectItToSend(new Ask("watch")).givenTheApplicationFails(new Error("boom")).expectTheStartToRun()).rejects.toThrow("expected [ Error: boom ] to deeply equal []");
+    await expect(presentationScenario(started()).givenTheStart(WatchNotes).expectItToSend(new Ask("watch")).givenTheApplicationReplies(undefined).expectItToSend(new Ask("other")).expectTheStartToRun()).rejects.toThrow(new Error('messages the application was expected to send: [{"question":"other"}]'));
+  });
+
+  test("a start needs its start controller first", async () => {
+    await expect(presentationScenario(started()).expectTheStartToRun()).rejects.toThrow(new Error("PresentationScenario: call givenTheStart(...) before expectTheStartToRun(...)."));
   });
 });
 

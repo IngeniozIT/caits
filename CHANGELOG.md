@@ -2,6 +2,21 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## 0.12.0
+
+### Upgrade from 0.11.0
+
+1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.11.x.
+2. Run `npx caits update`, and the `npm install` command that it gives.
+
+### Controllers and messages
+
+- A start controller sends an input DTO once, when the backend starts: `<use-case>.start.controller.ts`, `export class WatchNotesStartController extends StartController<WatchNotesCommand>`, from `@ingenioz-it/caits/messaging/StartController`, with its `toDto()`. Its use case starts what serves while the backend runs, as the watch of a folder or the stream of another program: its handler publishes an event at each change that it sees, and the dependency that the container built closes what it opened when the backend stops (`Symbol.dispose`). The kernel sends the DTO of each start controller once the event controllers listen, before the first turn of the timers. The stop waits for a start that runs, as for a turn of a timer. An error is reported, and the backend starts anyway. Before, only a request or a timer started a use case: a use case that followed a change from the start of the backend asked for it at each turn of a timer.
+
+### Tests
+
+- The presentation test of a start controller runs its start: `presentationScenario(app).givenTheStart(WatchNotesStartController).expectItToSend(new WatchNotesCommand()).givenTheApplicationReplies(undefined).expectTheStartToRun()`. `app.start(WatchNotesStartController)` runs it in the application of the presentation tests, which still starts nothing by itself.
+
 ## 0.11.0
 
 ### Upgrade from 0.10.0

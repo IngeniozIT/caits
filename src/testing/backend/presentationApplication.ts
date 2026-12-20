@@ -7,6 +7,7 @@ import type { DomainEvent } from "../../DomainEvent.js";
 import { EventController } from "../../messaging/EventController.js";
 import { MessageBus } from "../../messaging/MessageBus.js";
 import { Rooms } from "../../messaging/Rooms.js";
+import type { StartController } from "../../messaging/StartController.js";
 import type { TimerController } from "../../messaging/TimerController.js";
 import { FakeMessageBus } from "../shared/FakeMessageBus.js";
 
@@ -36,7 +37,8 @@ class RecordingRooms extends Rooms {
 
 /**
  * The real routes and controllers, over a bus that only records: each test says what the application answers. The handlers never run, and
- * nothing starts: no timer, and no event controller hears the handlers. A test gives an event to the event controllers (`hear`).
+ * nothing starts: no start controller, no timer, and no event controller hears the handlers. A test runs a start (`start`) or a turn of a
+ * timer (`tick`), and gives an event to the event controllers (`hear`).
  */
 export function startPresentationApplication() {
   const reportedErrors: unknown[] = [];
@@ -60,6 +62,10 @@ export function startPresentationApplication() {
     /** Gives an event to each event controller, as the kernel does when a handler publishes it. */
     hear(event: DomainEvent): void {
       for (const type of eventControllers) controller(type).hear(event);
+    },
+    /** Runs the start of a start controller, as the kernel does when the backend starts. */
+    async start(starting: abstract new (...args: never[]) => StartController<object>): Promise<void> {
+      await controller(starting).start();
     },
     /** Runs one turn of a timer controller, as the kernel does while the server runs. Gives its rhythm. */
     async tick(timer: abstract new (...args: never[]) => TimerController<object>): Promise<number> {

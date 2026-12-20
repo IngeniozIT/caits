@@ -11,6 +11,7 @@ import { MessageBus } from "../messaging/MessageBus.js";
 import { ReportError } from "../messaging/ReportError.js";
 import { Request } from "../messaging/Request.js";
 import { Rooms } from "../messaging/Rooms.js";
+import { StartController } from "../messaging/StartController.js";
 import { TimerController } from "../messaging/TimerController.js";
 import { FakeMessageBus } from "../testing/shared/FakeMessageBus.js";
 import { flushPromises } from "../testing/shared/time.js";
@@ -191,6 +192,13 @@ class CountedTickController extends TimerController<Remember> {
     this.turns++;
     return new Remember("tick");
   }
+}
+// The starts: the greeter greets the world, and the memory remembers the start, once, when the backend starts.
+class GreetWorldStartController extends StartController<Greet> {
+  protected toDto(): Greet { return new Greet("world"); }
+}
+class RememberStartController extends StartController<Remember> {
+  protected toDto(): Remember { return new Remember("start"); }
 }
 /** Ends the work of the slow handler: the test lets it end. */
 let finishWork: () => void = () => {};
@@ -808,6 +816,38 @@ describe("a backend that starts", () => {
     expect(startEvery(2 ** 31 - 1)).not.toThrow();
   });
 
+  test("sends the DTO of each start controller once, when the backend starts: the event controllers already hear what its handler publishes", async () => {
+    const backend = createBackend(withControllers({ greeter: [GreetWorldStartController, GreetEventController] }));
+    const written = clientOf(backend, "greetings");
+
+    backend.start();
+    backend.start();
+    await flushPromises();
+
+    expect(written).toEqual(['{"event":"greeted","data":{"name":"world"}}']);
+  });
+
+  test("a start that fails is reported as the backend reports: the backend starts anyway, with its timers", async () => {
+    const reported: unknown[] = [];
+    const clock = testClock();
+    const backend = createBackend(withTimers([RememberStartController, RememberTickController], FailingRememberHandler), { schedule: clock.schedule, reportError: error => { reported.push(error); } });
+
+    backend.start();
+    await flushPromises();
+
+    expect(reported).toEqual([new Error("cannot remember start"), new Error("cannot remember tick")]);
+  });
+
+  test("a timer that the backend refuses leaves no start sending its DTO", async () => {
+    const backend = createBackend(withTimers([RememberStartController, BrokenTimerController]), { schedule: testClock().schedule });
+    const memory = backend.get(Memory);
+
+    expect(() => { backend.start(); }).toThrow("BrokenTimerController runs every NaN ms");
+    await flushPromises();
+
+    expect(memory).toEqual([]);
+  });
+
   test("without a clock, the timers of Node run the turns, until the backend stops", async () => {
     vi.useFakeTimers();
     try {
@@ -887,6 +927,24 @@ describe("a backend that stops", () => {
     expect(log).toEqual(["Ada", "box released"]);
   });
 
+  test("waits for the starts that run, then releases what the container built", async () => {
+    const log: string[] = [];
+    const backend = createBackend(boxed(withTimers([RememberStartController], SlowRememberHandler), log));
+    backend.use(Memory, log);
+    backend.get(Box);
+    backend.start();
+    await flushPromises();
+
+    let stopped = false;
+    const stopping = backend.stop().then(() => { stopped = true; });
+    await flushPromises();
+    expect([stopped, log]).toEqual([false, ["start started"]]);
+    finishWork();
+    await stopping;
+
+    expect(log).toEqual(["start started", "start done", "box released"]);
+  });
+
   test("a second stop cancels no timer and releases nothing again", async () => {
     const log: string[] = [];
     const clock = testClock();
@@ -941,10 +999,10 @@ describe("a backend that stops", () => {
     expect(reported).toEqual(failures);
   });
 
-  test("once the grace ends, reports the turns and the reactions that still run, then releases what the container built", async () => {
+  test("once the grace ends, reports the starts, the turns and the reactions that still run, then releases what the container built", async () => {
     const log: string[] = [];
     const clock = testClock();
-    const backend = createBackend(boxed(withTimers([RememberTickController], EndlessRememberHandler), log), {
+    const backend = createBackend(boxed(withTimers([RememberTickController, RememberStartController], EndlessRememberHandler), log), {
       schedule: clock.schedule,
       reportError: error => { log.push(`reported: ${(error as Error).message}`); }
     });
@@ -962,7 +1020,7 @@ describe("a backend that stops", () => {
     grace.abort();
     await stopping;
 
-    expect(log).toEqual(["reported: The backend stopped before these ended: a turn of RememberTickController, a reaction with Remember", "box released"]);
+    expect(log).toEqual(["reported: The backend stopped before these ended: the start of RememberStartController, a turn of RememberTickController, a reaction with Remember", "box released"]);
   });
 
   test("with a grace whose work ends, leaves no listener on its signal", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { GreetCommand, GreetOutput } from "../../../test/project/backend/greetings/command/greet/greet.dto.js";
+import { GreetStartController } from "../../../test/project/backend/greetings/command/greet/greet.start.controller.js";
 import { GreetTimerController } from "../../../test/project/backend/greetings/command/greet/greet.timer.controller.js";
 import { StrangerError } from "../../../test/project/backend/greetings/domain/error/StrangerError.js";
 import { Greeted } from "../../../test/project/backend/greetings/domain/event/Greeted.js";
@@ -87,13 +88,22 @@ describe("the application of the presentation tests", () => {
     expect(app.reportedErrors).toStrictEqual([error]);
   });
 
-  test("starts nothing: no timer controller sends its DTO until the test runs a turn", async () => {
+  test("starts nothing: no start controller and no timer controller sends its DTO until the test runs it", async () => {
     const app = startPresentationApplication();
 
     await flushPromises();
 
     expect(() => { app.messageBus.verify(); }).not.toThrow();
     expect(app.reportedErrors).toStrictEqual([]);
+  });
+
+  test("runs the start of a start controller, which sends its DTO", async () => {
+    const app = startPresentationApplication();
+    app.messageBus.expect(new GreetCommand("everyone"));
+    app.messageBus.replyToTheLast(new GreetOutput("Hello, everyone"));
+
+    await app.start(GreetStartController);
+    app.messageBus.verify();
   });
 
   test("runs one turn of a timer controller, which sends its DTO, and gives its rhythm", async () => {

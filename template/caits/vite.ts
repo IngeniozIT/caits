@@ -20,7 +20,8 @@ const worker = process.env.STRYKER_MUTATOR_WORKER;
 const OUT_DIR = worker === undefined ? process.env.CAITS_OUT_DIR || "dist" : `node_modules/.caits/mutation/${worker}`;
 
 export default defineConfig({
-  // The adapter of CAITS: the server of `npm start` and that of `caits dev` boot the backend, start its timers, and stop it on SIGTERM.
+  // The adapter of CAITS: the server of `npm start` and that of `caits dev` boot the backend, start its start controllers and its timers,
+  // and stop it on SIGTERM.
   plugins: [wholeRouteTypes(), marko({ adapter: adapter() }), kernel()],
   // The build keeps the names of the classes: the errors of CAITS name them, and the build would else number a class that has the name
   // of another, as a DTO of the backend and one of the frontend (`No handler takes AddMessageCommand$1`).

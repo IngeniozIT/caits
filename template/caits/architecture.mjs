@@ -190,9 +190,13 @@ function listedPackages(layer) {
   };
 }
 
-/** The controllers of the kernel, by what triggers them, and their module: a request, a timer, an event that a handler publishes, a WebSocket. */
+/**
+ * The controllers of the kernel, by what triggers them, and their module: a request, the start of the backend, a timer, an event that a
+ * handler publishes, a WebSocket.
+ */
 const KERNEL_CONTROLLERS = /** @type {const} */ ({
   Controller: "messaging/Controller",
+  StartController: "messaging/StartController",
   TimerController: "messaging/TimerController",
   EventController: "messaging/EventController",
   SocketController: "messaging/SocketController"
@@ -518,7 +522,7 @@ export const rules = [
   },
   {
     name: "controller-extends-controller",
-    description: "A controller is an exported class …Controller that extends a controller of CAITS, which its file imports from CAITS, under its name or another: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket.",
+    description: "A controller is an exported class …Controller that extends a controller of CAITS, which its file imports from CAITS, under its name or another: Controller for a request, StartController for the start of the backend, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket.",
     on: "file",
     check: file => {
       const { path, classes } = file;
@@ -529,9 +533,9 @@ export const rules = [
       const named = ({ name }) => name !== null && /Controller$/.test(name);
       const declared = classes.find(each => each.exported && named(each)) ?? classes.find(named) ?? classes.find(ofKernel) ?? classes[0];
       const expected = declared?.name ? (/Controller$/.test(declared.name) ? declared.name : `${declared.name}Controller`) : "…Controller";
-      const base = /\.timer\.controller\.ts$/.test(path) ? "TimerController" : /\.event\.controller\.ts$/.test(path) ? "EventController"
-        : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
-      const rule = `a controller is an exported class …Controller that extends a controller of CAITS: Controller for a request, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
+      const base = /\.start\.controller\.ts$/.test(path) ? "StartController" : /\.timer\.controller\.ts$/.test(path) ? "TimerController"
+        : /\.event\.controller\.ts$/.test(path) ? "EventController" : /\.socket\.controller\.ts$/.test(path) ? "SocketController" : "Controller";
+      const rule = `a controller is an exported class …Controller that extends a controller of CAITS: Controller for a request, StartController for the start of the backend, TimerController for a timer, EventController for the events that the handlers publish, SocketController for a WebSocket. Write \`export class ${expected} extends ${base}\`, with ${base} from @ingenioz-it/caits/${KERNEL_CONTROLLERS[base]}.`;
       if (!declared) return `${fileName(path)} holds no exported class …Controller, but ${rule}`;
       const name = declared.name ?? "Its class";
       if (!declared.exported) return at(declared.line, `${name} is not exported, but ${rule}`);
@@ -585,7 +589,7 @@ export const rules = [
     /** The scenario of each layer, and the start of a test that it drives. */
     scenarios: {
       application: ["applicationScenario", "applicationScenario(app).givenTheDto(…)"],
-      presentation: ["presentationScenario", "presentationScenario(app).givenTheRequest(…), or givenTheSocket(…), givenTheTimer(…) or givenTheEvent(…)"]
+      presentation: ["presentationScenario", "presentationScenario(app).givenTheRequest(…), or givenTheSocket(…), givenTheStart(…), givenTheTimer(…) or givenTheEvent(…)"]
     },
     /** @this {{ scenarios: Record<string, [string, string]> }} */
     check({ path, tests }) {

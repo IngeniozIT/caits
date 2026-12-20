@@ -8,6 +8,7 @@ import { InProcessMessageBus, UnknownInputError } from "../messaging/InProcessMe
 import { MessageBus } from "../messaging/MessageBus.js";
 import { ReportError, reportToConsole } from "../messaging/ReportError.js";
 import { Rooms } from "../messaging/Rooms.js";
+import { StartController } from "../messaging/StartController.js";
 import { TimerController } from "../messaging/TimerController.js";
 import { Container, type Concrete, type Key } from "./Container.js";
 import type { BackendModules, Class } from "./discover.js";
@@ -46,6 +47,7 @@ const everyInterval: Schedule = (every, turn) => {
 
 const isTimer = (type: Class): type is Concrete<TimerController<object>> => type.prototype instanceof TimerController;
 const isEventController = (type: Class): type is Concrete<EventController> => type.prototype instanceof EventController;
+const isStart = (type: Class): type is Concrete<StartController<object>> => type.prototype instanceof StartController;
 
 type Listener = (event: DomainEvent) => void;
 
@@ -149,8 +151,13 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   const schedule = options.schedule ?? everyInterval;
   const cancels: (() => void)[] = [];
   let started = false;
-  /** The turns that run, and the name of their timer controller. */
-  const turns = new Map<Promise<void>, string>();
+  /** The starts and the turns that run, and what each one is: the start of a start controller, or a turn of a timer controller. */
+  const ongoing = new Map<Promise<void>, string>();
+  /** Keeps a start or a turn until it ends: the stop waits for it, and reports it if it outlives the grace. */
+  const keep = (work: Promise<void>, what: string) => {
+    const kept: Promise<void> = work.finally(() => { ongoing.delete(kept); });
+    ongoing.set(kept, what);
+  };
 
   /** A timer controller, and its rhythm in milliseconds: one that Node cannot keep is refused. */
   const timerOf = (type: Concrete<TimerController<object>>) => {
@@ -168,11 +175,7 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
     const turnNow = () => {
       if (running) return;
       running = true;
-      const turn: Promise<void> = timer.tick().finally(() => {
-        running = false;
-        turns.delete(turn);
-      });
-      turns.set(turn, name);
+      keep(timer.tick().finally(() => { running = false; }), `a turn of ${name}`);
     };
     cancels.push(schedule(timer.every, turnNow));
     turnNow();
@@ -181,37 +184,39 @@ export function createBackend(modules: BackendModules, options: BackendOptions =
   return {
     /**
      * Starts what serves from the start of the backend: the server calls it when it boots the backend. It builds the event controllers,
-     * which get each event that the handlers publish from now on, and the timer controllers, each with a first turn at once. An entry or
-     * a variable that they need and that is absent shows now. A second call starts nothing more. Each rhythm is checked before any timer
-     * runs: a timer that is refused leaves none running.
+     * which get each event that the handlers publish from now on, the start controllers, which each send their DTO once, then the timer
+     * controllers, each with a first turn at once. An entry or a variable that they need and that is absent shows now. A second call
+     * starts nothing more. Each rhythm is checked before any start or timer runs: a timer that is refused leaves none running.
      */
     start: () => {
       if (started) return;
       const eventControllers = controllers.filter(isEventController).map(type => controllerOf(type));
+      const starts = controllers.filter(isStart).map(type => ({ start: container.get(type), name: type.name }));
       const timers = controllers.filter(isTimer).map(timerOf);
       started = true;
       for (const eventController of eventControllers) listeners.add(event => { eventController.hear(event); });
+      for (const { start, name } of starts) keep(start.start(), `the start of ${name}`);
       for (const timer of timers) run(timer);
     },
     /**
-     * Stops what start started, and releases what the container built: the server calls it when it stops. It ends the rooms first: a
-     * stream may have no end, and would hold the requests that the server waits for. Then it cancels the timers. It waits for the turns that
-     * run, for the requests that the server still serves (`requestsDone`), and for the reactions to the events, until the grace ends
-     * (`graceOver`, no limit without it): the backend reports those that still run then. Last, it releases what the container built. A
+     * Stops what start started, and releases what the container built: the server calls it when it stops. It ends the rooms first: a stream
+     * may have no end, and would hold the requests that the server waits for. Then it cancels the timers. It waits for the starts and the
+     * turns that run, for the requests that the server still serves (`requestsDone`), and for the reactions to the events, until the grace
+     * ends (`graceOver`, no limit without it): the backend reports those that still run then. Last, it releases what the container built. A
      * failure to release is reported.
      */
     stop: async (requestsDone?: Promise<unknown>, graceOver?: AbortSignal) => {
       container.get(Rooms).end();
       for (const cancel of cancels.splice(0)) cancel();
       const done = (async () => {
-        while (turns.size > 0) await Promise.all([...turns.keys()]);
+        while (ongoing.size > 0) await Promise.all([...ongoing.keys()]);
         await requestsDone;
         await settled();
       })();
       if (graceOver === undefined) await done;
       else {
         await untilEndOrAbort(done, graceOver);
-        const running = [...[...turns.values()].map(name => `a turn of ${name}`), ...[...reactions.values()].map(name => `a reaction with ${name}`)];
+        const running = [...ongoing.values(), ...[...reactions.values()].map(name => `a reaction with ${name}`)];
         if (running.length > 0) reportError(new Error(`The backend stopped before these ended: ${running.join(", ")}`));
       }
       try {

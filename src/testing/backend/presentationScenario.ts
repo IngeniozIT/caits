@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import type { DomainEvent } from "../../DomainEvent.js";
+import type { StartController } from "../../messaging/StartController.js";
 import type { TimerController } from "../../messaging/TimerController.js";
 import type { ServerSentEvent } from "../../messaging/sse.js";
 import { offerUpgrade, type Connection } from "../../messaging/upgrades.js";
@@ -104,6 +105,7 @@ export class PresentationScenario {
   private socket: SocketClient | undefined;
   /** The client of the request: it leaves when the test has read the start of a stream. */
   private readonly client = new AbortController();
+  private starting: (abstract new (...args: never[]) => StartController<object>) | undefined;
   private timer: (abstract new (...args: never[]) => TimerController<object>) | undefined;
   private event: DomainEvent | undefined;
   /** The messages that the rooms receive once the stream or the socket of the request is open. */
@@ -216,6 +218,12 @@ export class PresentationScenario {
     }
   }
 
+  /** The start controller whose start the test runs, instead of a request. */
+  givenTheStart(starting: abstract new (...args: never[]) => StartController<object>): this {
+    this.starting = starting;
+    return this;
+  }
+
   /** The timer controller whose turn the test runs, instead of a request. */
   givenTheTimer(timer: abstract new (...args: never[]) => TimerController<object>): this {
     this.timer = timer;
@@ -268,6 +276,14 @@ export class PresentationScenario {
   expectItToReport(...errors: Error[]): this {
     this.reported = errors;
     return this;
+  }
+
+  /** Runs the start: it sends what the test expects, and reports no error. */
+  async expectTheStartToRun(): Promise<void> {
+    if (this.starting === undefined) throw new Error("PresentationScenario: call givenTheStart(...) before expectTheStartToRun(...).");
+    await this.app.start(this.starting);
+    expect(this.app.reportedErrors).toEqual([]);
+    this.app.messageBus.verify();
   }
 
   /** Runs one turn of the timer: it runs every `every` milliseconds, sends what the test expects, and reports no error. */
