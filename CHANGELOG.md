@@ -9,6 +9,10 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.11.x.
 2. Run `npx caits update`, and the `npm install` command that it gives.
 
+### Dependency injection
+
+- `Scheduler` (`@ingenioz-it/caits/time/Scheduler`) is also a token. An app that defines it in its container, `container.setValue(Scheduler, …)`, gives its time to each class that the container builds and that takes a `Scheduler`. A parameter `scheduler: Scheduler = systemScheduler` keeps its default value when nothing defines the token. Before, a constructor that took a `Scheduler` made the build warn that the import of `Scheduler` is always undefined.
+
 ### Controllers and messages
 
 - A start controller sends an input DTO once, when the backend starts: `<use-case>.start.controller.ts`, `export class WatchNotesStartController extends StartController<WatchNotesCommand>`, from `@ingenioz-it/caits/messaging/StartController`, with its `toDto()`. Its use case starts what serves while the backend runs, as the watch of a folder or the stream of another program: its handler publishes an event at each change that it sees, and the dependency that the container built closes what it opened when the backend stops (`Symbol.dispose`). The kernel sends the DTO of each start controller once the event controllers listen, before the first turn of the timers. The stop waits for a start that runs, as for a turn of a timer. An error is reported, and the backend starts anyway. Before, only a request or a timer started a use case: a use case that followed a change from the start of the backend asked for it at each turn of a timer.

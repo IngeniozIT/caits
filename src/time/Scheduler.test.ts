@@ -1,5 +1,10 @@
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import { systemScheduler } from "./Scheduler.js";
+import { Container } from "../di/Container.js";
+import { Scheduler, systemScheduler } from "./Scheduler.js";
+
+class Reminder {
+  constructor(readonly scheduler: Scheduler = systemScheduler) {}
+}
 
 describe("the time of the computer", () => {
   test("waits the time given", async () => {
@@ -27,5 +32,15 @@ describe("the time of the computer", () => {
     expect(deadline.aborted).toBe(false);
     await new Promise(resolve => { deadline.addEventListener("abort", resolve); });
     expect((deadline.reason as DOMException).name).toBe("TimeoutError");
+  });
+});
+
+describe("the time of an app", () => {
+  test("the container gives the time that the app defines to each class that takes one", () => {
+    const container = new Container();
+    const appTime: Scheduler = { wait: () => Promise.resolve(), timeout: () => AbortSignal.abort() };
+    container.setValue(Scheduler, appTime);
+
+    expect(container.get(Reminder).scheduler).toBe(appTime);
   });
 });
