@@ -2,6 +2,16 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## 0.12.1
+
+### Upgrade from 0.12.0
+
+1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. Nothing else in the project changes.
+
+### Development server
+
+- `caits dev` boots the backend with the runner of the SSR environment of Vite, which loads the routes since `@marko/run` 0.12. A route uses the backend that the server booted: a stream that a route opens gets what an event controller writes to its room, and the events of a request reach the event controllers. Before, a route loaded a second copy of the backend at its first request, as each runner of Vite keeps its own copy of each module: the stream of a route got nothing from the event controllers, and stayed open. `npm start` and the end-to-end tests, which run the build, have one backend, and had one before.
+
 ## 0.12.0
 
 ### Upgrade from 0.11.0

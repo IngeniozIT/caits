@@ -4,13 +4,15 @@
 // knows the vulnerabilities of the day. With --keep, the projects stay in the temporary folder.
 // The example is the folder of its repository next to this one, ../caits-example, with its changes: clone IngeniozIT/caits-example there.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
 const caits = join(import.meta.dirname, "..");
 const example = join(caits, "../caits-example");
+/** A context and a route that the test adds to a project with a backend: the route opens a stream, which an event controller ends. */
+const streamFixture = join(import.meta.dirname, "dev-stream");
 if (!existsSync(example)) throw new Error(`the example is not in ${example}: clone https://github.com/IngeniozIT/caits-example.git there`);
 const folder = mkdtempSync(join(tmpdir(), "caits-template-"));
 /** The projects, and a file of the backend of each project that has one. */
@@ -66,12 +68,15 @@ function run(command, args, cwd) {
  * While the configuration has an error, the server keeps the configuration that it has.
  * A change of the backend starts a new process of the server. An error of the backend stops the server, until the next change.
  * The server uses the ports of the file .infra/dev.env of the project. The page opens its live reload at its own host.
+ * A route and the event controllers use the backend that the server booted: a stream that a route opens gets the end that an event
+ * controller writes.
  * @param {string} app
  * @param {string | undefined} backend a file of the backend of the project, if it has one
  */
 async function checkDevServer(app, backend) {
   console.log("\n> npm run dev: the pages after a build, after a change of the configuration or of the backend, and while they have an error");
   const page = `http://127.0.0.1:${PORTS.PORT}/`;
+  if (backend) cpSync(join(streamFixture, "src"), join(app, "src"), { recursive: true });
   const server = spawn("npm", ["run", "dev"], { cwd: app, detached: true, env: { ...process.env, ...WITHOUT_PORTS } });
   let output = "";
   server.stdout.on("data", chunk => { output += chunk; });
@@ -92,10 +97,16 @@ async function checkDevServer(app, backend) {
       await new Promise(resolve => setTimeout(resolve, 200));
     }
   };
+  const expectStreamToEnd = async () => {
+    const stream = `${page}api/ping`;
+    const body = await fetch(stream, { signal: AbortSignal.timeout(10_000) }).then(response => response.text()).catch(() => undefined);
+    if (!body?.includes("event: pinged")) throw new Error(`the stream of ${stream} does not get the end that the event controller writes:\n${body ?? "it did not end"}\n${output}`);
+  };
   const listenings = () => output.split("Server listening at").length - 1;
   try {
     await waitFor(() => listenings() === 1, "start");
     await expectPage("at the start");
+    if (backend) await expectStreamToEnd();
     const client = await (await fetch(`${page}@vite/client`)).text();
     if (client.includes("0.0.0.0")) throw new Error(`the page opens its live reload at 0.0.0.0, which a browser does not reach:\n${/const socketHost = .*/.exec(client)?.[0]}`);
     await new Promise((resolve, reject) => {
