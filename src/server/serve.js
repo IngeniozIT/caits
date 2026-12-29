@@ -107,7 +107,7 @@ function open(incoming, connection, head, { pingMs, maxSize, onMessage, onClose 
   ws.on("pong", () => { alive = true; });
   ws.on("message", (data, binary) => {
     if (binary) ws.close(1003, "The messages are text");
-    else onMessage(TEXT.decode(/** @type {Buffer} */ (data)));
+    else onMessage(TEXT.decode(/** @type {Exclude<typeof data, Buffer[]>} */ (data)));
   });
   // A connection that fails closes: its close tells it.
   ws.onerror = () => {};
