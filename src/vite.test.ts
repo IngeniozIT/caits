@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import marko from "@marko/run/vite";
@@ -13,10 +13,13 @@ const writeFile = (file: string, text: string) => promises.writeFile(file, text)
 const folders: string[] = [];
 afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
 
+/** The folder of a project, with marko: its plugin loads the translator of Marko from the project. */
 function newFolder(): string {
   const folder = mkdtempSync(join(tmpdir(), "caits-route-types-"));
   folders.push(folder);
   mkdirSync(join(folder, ".marko-run"));
+  mkdirSync(join(folder, "node_modules"));
+  symlinkSync(join(import.meta.dirname, "../node_modules/marko"), join(folder, "node_modules/marko"));
   return folder;
 }
 

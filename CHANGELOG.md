@@ -6,8 +6,15 @@ The changes of each version of CAITS, the newest first. A version is a git tag, 
 
 ### Upgrade from 0.11.0
 
-1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.11.x.
-2. Run `npx caits update`, and the `npm install` command that it gives.
+1. Remove CAITS and `@marko/run`: `npm uninstall @ingenioz-it/caits @marko/run`. Each version of CAITS needs its own version of `@marko/run`, and npm refuses to change one while the other is there (`ERESOLVE`).
+2. Install the new `@marko/run`: `npm install @marko/run@^0.12.2`.
+3. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest vite@^8.4.5`.
+4. Run `npx caits update`, and the `npm install` command that it gives.
+
+### Packages
+
+- **Breaking**: CAITS needs `@marko/run` 0.12.2 or later in 0.12.x, and Vite 8.4.5 or later. `@marko/run` 0.12 builds the server and the client together. An app that has its own options of the build moves those that read `isSsrBuild` or `build.ssr` to `environments.ssr` and `environments.client`: see the [changelog of @marko/run](https://github.com/marko-js/run/blob/main/packages/run/CHANGELOG.md).
+- **Breaking**: a plugin of Vite of the app that reads `build.outDir` in `configResolved` gets the folder of the server for both builds. In `closeBundle`, it reads the folder of the build that ends: `this.environment.config.build.outDir`.
 
 ### Dependency injection
 

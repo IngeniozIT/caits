@@ -26,7 +26,7 @@ function newProject() {
   mkdirSync(join(root, "quality/caits"));
   copyFileSync(join(REPOSITORY, "template/caits/eslint.js"), join(root, "quality/caits/eslint.js"));
   mkdirSync(join(root, "node_modules/@ingenioz-it"), { recursive: true });
-  for (const name of ["@eslint", "@marko", "typescript-eslint"]) symlinkSync(join(REPOSITORY, "node_modules", name), join(root, "node_modules", name));
+  for (const name of ["@eslint", "@marko", "marko", "typescript-eslint"]) symlinkSync(join(REPOSITORY, "node_modules", name), join(root, "node_modules", name));
   symlinkSync(REPOSITORY, join(root, "node_modules/@ingenioz-it/caits"));
   return root;
 }
