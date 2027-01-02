@@ -2,6 +2,22 @@
 
 The changes of each version of CAITS, the newest first. A version is a git tag, and a version of the package `@ingenioz-it/caits` on npm: `npx @ingenioz-it/caits@<version> init my-app`.
 
+## 0.13.0
+
+### Upgrade from 0.12.1
+
+1. Install the new CAITS: `npm install --save-dev @ingenioz-it/caits@latest`. `npm update` stays in 0.12.x.
+2. Run `npx caits update`, and the `npm install` command that it gives.
+
+### Architecture rules
+
+- **Breaking**: new rules refuse:
+  - `presentation-imports-only-events-of-domain`: in the frontend, a store, a view, a component, a presenter or a loader that imports a file of `domain/`, also for a type. Of the domain, the presentation imports only the events, in `event/`. The rest of the domain serves the handlers: the store sends the DTO of a use case with the state that the use case needs, the handler builds the objects of the domain from it, lets them decide, and publishes the result in its events, which the store keeps. A test of a view may still import the domain, to make the data of an event: the rules on the imports read only the production code.
+  - `messages-carry-only-data`: in the frontend, a field of an event or of an input DTO that names the domain (`readonly page: Page`, `readonly problems: Settings["problems"]`), a field without a type, except `type`, and a method or a getter of an event or of an input DTO. Their constructor may still take an object of the domain, and copy its values into the fields.
+  - `presentation-imports-the-events-it-publishes`: in the frontend, a view, a component, a presenter or a loader that imports an event that a handler of its context imports, also for a type. Such an event is a result of a use case, and only the store imports it, to copy its data into its state: a presenter takes the type of the data from the state of the store, or declares it. A view publishes only what the person did: when the person and a handler cause the same change, each publishes its own event, and the store reduces both. The type that joins the events of the context stays free.
+- The rule `frontend-routes-content` accepts a `+handler.ts` in a folder at a dynamic address, `$<name>/` or `$$<name>/`, next to its page or alone: `blog/$slug/+handler.ts`, `og/$preview/+handler.ts`. As the handler of a document, it only gives the GET of a view of a frontend context, `export { articlePage as GET } from "#frontend/site/presentation/view/article/articlePage.js";`. A page at a dynamic address can then answer an address that has no content with the status 404. A project that replaced this rule for such a handler can remove its own version.
+- For the rules of a project: the facts of a class give the names that the type of each property names (`types`, or null for a property without a type), also for the properties that its constructor declares, whether a property is static (`isStatic`), and its getters (`getters`).
+
 ## 0.12.1
 
 ### Upgrade from 0.12.0
