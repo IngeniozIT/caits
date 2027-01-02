@@ -40,6 +40,26 @@ const objectOf = layer => layer === "di" ? "di.ts" : layer === "map" ? "the cont
 const isDto = target => /\.dto$/.test(withoutExtension(target));
 /** Whether a path, or the target of an import, is the handler of a use case. @type {(target: string) => boolean} */
 const isHandler = target => /^src\/(backend|frontend)\/[^/]+\/(command|query)\/[^/]+\/[^/]+\.handler$/.test(withoutExtension(target));
+/** Whether a file is in the folder domain/ of a frontend context, which does not hold its events: they are in event/. @type {(target: string) => boolean} */
+const isFrontendDomain = target => /^src\/frontend\/[^/]+\/domain\//.test(target);
+/** The store of a frontend context, from the folder of the context. @type {(context: string | undefined, paths: Set<string>) => string} */
+const storeOf = (context, paths) => [...paths].sort().find(path => path.startsWith(`${context}/presentation/store/`) && path.endsWith("Store.ts")) ?? "the store of the context";
+/** For the files of a project, the handler that imports each event class of the frontend, by the module of the event. @type {WeakMap<File[], Map<string, string>>} */
+const publishers = new WeakMap();
+/**
+ * The handler that imports an event class of the frontend, or undefined when no handler imports it. An event that a handler imports is a
+ * result of its use case: the handler publishes it. The type that joins the events of a context is no class, so it has no handler.
+ * @type {(module: string, project: { files: File[]; root: string }) => string | undefined}
+ */
+const publisherOf = (module, { files, root }) => {
+  if (!publishers.has(files)) {
+    const events = new Set(files.filter(({ path, classes }) => /^src\/frontend\/[^/]+\/event\/\w+\.ts$/.test(path) && classes.some(({ exported }) => exported))
+      .map(({ path }) => withoutExtension(path)));
+    const handlers = files.filter(({ path }) => isHandler(path)).sort((one, other) => other.path.localeCompare(one.path));
+    publishers.set(files, new Map(handlers.flatMap(handler => importedModules(handler, root).filter(imported => events.has(imported)).map(event => [event, handler.path]))));
+  }
+  return publishers.get(files)?.get(module);
+};
 /** What a file of the project is, in a sentence, from its path: a handler, a view, an adapter… @type {(target: string) => string} */
 const fileKindOf = target =>
   /\.handler$/.test(withoutExtension(target)) ? "a handler"
@@ -653,6 +673,33 @@ export const rules = [
       }
     }
   },
+  {
+    name: "messages-carry-only-data",
+    description: "In the frontend, an event (event/) and an input DTO ({usecase}.dto.ts) store and expose no object of the domain: each field but `type` declares its type, which names nothing of domain/, and they have no method and no getter. Their constructor may take an object of the domain, and copy its values into the fields. Their static members stay free.",
+    on: "file",
+    check: ({ path, classes, imported }, { root }) => {
+      const message = /^src\/frontend\/[^/]+\/event\/\w+\.ts$/.test(path) ? "event"
+        : /^src\/frontend\/[^/]+\/(command|query)\/[^/]+\/[^/]+\.dto\.ts$/.test(path) ? "input DTO" : null;
+      if (message === null) return;
+      const file = fileName(path);
+      const carries = `${message === "event" ? "an event" : "an input DTO"} carries only data`;
+      const ofDomain = new Set(imported.filter(({ from }) => isFrontendDomain(resolveImport(path, from, root).target)).map(({ name }) => name));
+      return classes.flatMap(({ properties, parameterProperties, methods, getters }) => {
+        const functions = new Set(methods.map(({ name }) => name));
+        const fields = [...properties.filter(({ name, isStatic }) => name !== "type" && !isStatic && !functions.has(name)), ...parameterProperties];
+        const ofFields = fields.flatMap(({ name: field, types, line }) => {
+          if (types === null) {
+            return [at(line, `The field ${field} of ${file} declares no type, so TypeScript takes it from its value or from the constructor, which may give it an object of the domain, but ${carries}. Declare the type of ${field}.`)];
+          }
+          const named = types.filter(type => ofDomain.has(type));
+          return named.length === 0 ? [] : [at(line, `The field ${field} of ${file} names ${listOf(named)}, of the domain, but ${carries}: in the frontend, only the handlers use the domain. Give ${field} the type of the data that it carries, and let the constructor copy into it the values of ${listOf(named)}.`)];
+        });
+        const functionsOf = [...methods.map(method => ({ ...method, kind: "method" })), ...getters.map(getter => ({ ...getter, kind: "getter" }))]
+          .map(({ name, kind, line }) => at(line, `${file} has the ${kind} ${name}, but ${carries}: in the frontend, only the handlers use the domain. Remove ${name}, and give the ${message} a field with the value that it gives.`));
+        return [...ofFields, ...functionsOf];
+      });
+    }
+  },
 
   // Presentation: the views, the components and the store of the frontend; the controllers live in their use cases
 
@@ -710,8 +757,6 @@ export const rules = [
     description: "In the frontend, only the store and the use cases import the input DTOs, and no file imports a handler but its test. A view publishes events; the store turns them into DTOs and sends them to the message bus, which gives each one to its handler.",
     on: "import",
     check: ({ file, from, to, specifier, target }, { paths }) => {
-      /** @type {(context: string | undefined) => string} */
-      const storeOf = context => [...paths].sort().find(path => path.startsWith(`${context}/presentation/store/`) && path.endsWith("Store.ts")) ?? "the store of the context";
       const names = file.imported.filter(({ from: module }) => module === specifier).map(({ name }) => name);
       const named = names.length > 0 ? `${listOf(names)} (${target})` : target;
       // The handlers that the other rules leave aside: those that the presentation and the infra of its context import.
@@ -719,11 +764,11 @@ export const rules = [
         const useCase = /\/((?:command|query)\/[^/]+)\/[^/]+$/.exec(target)?.[1];
         const head = `This file imports ${named}, the handler of the use case ${useCase}, but in the frontend the message bus gives each handler its DTO`;
         return /\/presentation\/store\//.test(file.path) ? `${head}. Send the DTO of ${useCase} to the message bus instead.`
-          : `${head}, which the store sends. Publish an event of ${from.context} instead, and let ${storeOf(contextFolderOf(file.path))} send the DTO of ${useCase}.`;
+          : `${head}, which the store sends. Publish an event of ${from.context} instead, and let ${storeOf(contextFolderOf(file.path), paths)} send the DTO of ${useCase}.`;
       }
       const [, context, useCase] = /^(src\/frontend\/[^/]+)\/((?:command|query)\/[^/]+)\/.+\.dto$/.exec(withoutExtension(target)) ?? [];
       if (!context || /^src\/frontend\/[^/]+\/(presentation\/store|command|query|event)\//.test(file.path)) return;
-      const store = storeOf(context);
+      const store = storeOf(context, paths);
       return `This file imports ${named}, ${names.length > 1 ? "input DTOs" : "an input DTO"} of the use case ${useCase}, but in the frontend only the store sends input DTOs. Publish an event of ${context.split("/")[2]} instead, and let ${store} turn it into ${names.length > 0 ? listOf(names, "or") : "its DTO"}.`;
     }
   },
@@ -1293,6 +1338,25 @@ export const rules = [
       if (!withinContext(from, to) || from.layer !== "application" || to.layer !== "infra") return;
       const port = portOfAdapter(target, project);
       return `The application layer must not import the infra layer (${target}). Depend on its port${port ? `, ${port.name} (${port.path}),` : " in domain/port/"} instead, and give the port its adapter in ${contextFolderOf(target)}/di.ts.`;
+    }
+  },
+  {
+    name: "presentation-imports-only-events-of-domain",
+    description: "In the frontend, of the domain, the presentation imports only the events, in event/. The rest of the domain, in domain/, serves the handlers: a handler builds its objects from the input DTO, lets them decide, and publishes the result in events.",
+    on: "import",
+    check: ({ from, to, target }) => withinContext(from, to) && from.layer === "presentation" && isFrontendDomain(target)
+      && `The presentation layer must not import a file of domain/ (${target}): in the frontend, of the domain, the presentation imports only the events, in event/. Let the store send the DTO of a use case with the state that the use case needs, let its handler build the objects of the domain and let them decide, and let it publish the result in its events.`
+  },
+  {
+    name: "presentation-imports-the-events-it-publishes",
+    description: "In the frontend, a view, a component, a presenter or a loader imports only the events that it publishes: what the person did. An event that a handler imports is a result of its use case, and only the store imports it, to copy its data into its state. One event tells one fact: when the person and a handler cause the same change, each publishes its own event, and the store reduces both. The type that joins the events of the context stays free.",
+    on: "import",
+    check: ({ file, from, to, specifier, target }, project) => {
+      if (!withinContext(from, to) || to.context !== from.context || from.layer !== "presentation" || /\/presentation\/store\//.test(file.path)) return;
+      const handler = publisherOf(withoutExtension(target), project);
+      if (!handler) return;
+      const names = file.imported.filter(({ from: module }) => module === specifier).map(({ name }) => name);
+      return `This file imports ${names.length > 0 ? `${listOf(names)} (${target})` : target}, which ${handler} publishes, but only the store imports an event that a handler publishes: it copies its data into its state. To show these data, read the state of ${storeOf(contextFolderOf(file.path), project.paths)}. To tell what the person did, publish an event that no handler publishes: give the view an event of its own, or let the handler publish its own result.`;
     }
   },
   {

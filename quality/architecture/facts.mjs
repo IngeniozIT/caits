@@ -14,12 +14,19 @@
  * its line.
  * @typedef {{ name: string | null; kind: string; from: string | null; types: TypeName[]; line: number }} Export
  */
-/** @typedef {{ name: string | null; readonly: boolean; value: string | null; asConst: boolean; line: number }} Property a property of a class */
 /**
- * A property that the constructor of a class declares with a parameter (`private readonly notes: NoteRepository`), and whether it is
- * readonly.
- * @typedef {{ name: string | null; readonly: boolean; line: number }} ParameterProperty
+ * A property of a class: its name, whether it is readonly, and static, its value when it is a string, whether its value is `as const`,
+ * the names that its type names, or null when it has no type, and its line.
+ * @typedef {{
+ *   name: string | null; readonly: boolean; isStatic: boolean; value: string | null; asConst: boolean; types: string[] | null; line: number
+ * }} Property
  */
+/**
+ * A property that the constructor of a class declares with a parameter (`private readonly notes: NoteRepository`), whether it is
+ * readonly, the names that its type names, or null when it has no type, and its line.
+ * @typedef {{ name: string | null; readonly: boolean; types: string[] | null; line: number }} ParameterProperty
+ */
+/** A getter of a class, out of the static and the computed ones: its name, and its line. @typedef {{ name: string | null; line: number }} Getter */
 /** @typedef {{ name: string | null; text: string }} TypeName a type that a signature names: its name when it is a name (`Note`), and its text */
 /**
  * A method of a class, or a property whose value is a function (`execute = async (): Promise<A> => …`), and what it returns: each type of
@@ -30,10 +37,10 @@
  * A class: its name; whether the file exports it, where it declares it, in a list (`export { A }`) or by default; the name of its parent
  * (`Base` for `extends Base` and `extends K.Base`) and the name that its parent starts from (`K` for `extends K.Base`, `Base` for
  * `extends Base`), or null; the interfaces that it implements, its properties, those that its constructor declares with its parameters,
- * its methods, and its line.
+ * its methods, its getters, and its line.
  * @typedef {{
  *   name: string | null; exported: boolean; extends: string | null; extendsRoot: string | null; implements: string[]; properties: Property[];
- *   parameterProperties: ParameterProperty[]; methods: Method[]; line: number
+ *   parameterProperties: ParameterProperty[]; methods: Method[]; getters: Getter[]; line: number
  * }} Class
  */
 /**
@@ -212,6 +219,18 @@ const typeNamesOf = (type, text) => {
   return [{ name: reference, text: text.slice(type.start, type.end) }];
 };
 
+/** The name that a type or a typeof starts from: K for K.Page. @type {(node: Node) => string | null} */
+const firstNameOf = node => node.type === "TSQualifiedName" ? firstNameOf(node.left) : node.name ?? null;
+/** The names that a type names, at each depth: the name that each type and each typeof in it starts from. @type {(node: Node) => string[]} */
+const namesIn = node => {
+  if (!node || typeof node !== "object") return [];
+  if (Array.isArray(node)) return node.flatMap(namesIn);
+  const own = node.type === "TSTypeReference" ? firstNameOf(node.typeName) : node.type === "TSTypeQuery" ? firstNameOf(node.exprName) : null;
+  return [...(own === null ? [] : [own]), ...Object.entries(node).filter(([key]) => !SKIPPED_KEYS.has(key)).flatMap(([, child]) => namesIn(child))];
+};
+/** The names that the type of a property names, once each, or null when it has no type. @type {(node: Node) => string[] | null} */
+const typesOf = node => node.typeAnnotation ? [...new Set(namesIn(node.typeAnnotation))] : null;
+
 /** @type {(node: Node, exported: boolean, lineOf: (node: Node) => number, text: string) => Class} */
 const classOf = (node, exported, lineOf, text) => ({
   name: node.id?.name ?? null,
@@ -222,14 +241,18 @@ const classOf = (node, exported, lineOf, text) => ({
   properties: node.body.body.filter((/** @type {Node} */ member) => member.type === "PropertyDefinition" || member.type === "ClassProperty").map((/** @type {Node} */ member) => ({
     name: keyOf(member),
     readonly: Boolean(member.readonly),
+    isStatic: Boolean(member.static),
     value: stringOf(member.value),
     asConst: member.value?.type === "TSAsExpression" && member.value.typeAnnotation?.typeName?.name === "const",
+    types: typesOf(member),
     line: lineOf(member)
   })),
   parameterProperties: node.body.body.filter((/** @type {Node} */ member) => member.kind === "constructor")
     .flatMap((/** @type {Node} */ member) => (member.value ?? member).params)
     .filter((/** @type {Node} */ parameter) => parameter.type === "TSParameterProperty")
-    .map((/** @type {Node} */ { parameter, readonly }) => ({ name: (parameter.left ?? parameter).name ?? null, readonly: Boolean(readonly), line: lineOf(parameter) })),
+    .map((/** @type {Node} */ { parameter, readonly }) => ({
+      name: (parameter.left ?? parameter).name ?? null, readonly: Boolean(readonly), types: typesOf(parameter.left ?? parameter), line: lineOf(parameter)
+    })),
   methods: node.body.body.filter((/** @type {Node} */ member) => !member.static && !member.computed
     && (((member.type === "MethodDefinition" || member.type === "ClassMethod") && member.kind === "method")
       || ((member.type === "PropertyDefinition" || member.type === "ClassProperty") && isFunction(member.value))))
@@ -237,6 +260,9 @@ const classOf = (node, exported, lineOf, text) => ({
       const returnType = (member.value ?? member).returnType?.typeAnnotation;
       return { name: keyOf(member), returns: returnType ? typeNamesOf(returnType, text) : null, line: lineOf(member) };
     }),
+  getters: node.body.body.filter((/** @type {Node} */ member) => !member.static && !member.computed
+    && (member.type === "MethodDefinition" || member.type === "ClassMethod") && member.kind === "get")
+    .map((/** @type {Node} */ member) => ({ name: keyOf(member), line: lineOf(member) })),
   line: lineOf(node)
 });
 
@@ -262,7 +288,8 @@ export function stylesOf(node) {
  *   call takes first (X), and the classes that the item builds, or null;
  * - defaultFunction: whether the file exports a function by default (`export default (container: Container) => { … }`);
  * - classes: the classes, whether the file exports them, what they extend and implement, their properties, those that their constructor
- *   declares with its parameters, and the return types of their methods (a property whose value is a function counts as one);
+ *   declares with its parameters, and the names that the type of each one names, the return types of their methods (a property whose
+ *   value is a function counts as one), and their getters;
  * - constructed: the class of each `new X(…)`;
  * - typeReferences: the name of each type that the file names (`Note`, `globalThis.Request`), its arguments too (`Map<string, Note>` names Map
  *   and Note);

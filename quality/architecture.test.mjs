@@ -9,11 +9,9 @@ import { allowed } from "../template/caits/imports.mjs";
 /** @import { Packages, Rule } from "./architecture.mjs" */
 
 /** A component of the frontend context shared: a Marko tag, which the contexts place by its name. */
-const BADGE = `import type { Label } from "#context/domain/value-object/Label.js";
+const BADGE = `export interface Input { label: string }
 
-export interface Input { label: Label }
-
-<strong>\${input.label.text}</strong>
+<strong>\${input.label}</strong>
 `;
 
 /** A template of a folder of tags at the root of src, which Marko finds from each template of src: it reaches another context, and the backend. */
@@ -177,10 +175,9 @@ import "./NotesBlock.scss";
   "src/frontend/notes/presentation/view/notes-count/NotesCount.marko": 'import NoteLabel from "#context/presentation/component/note-label/NoteLabel.marko";\n\n<NoteLabel label=input.label/>\n',
   "src/frontend/notes/presentation/component/note-label/NoteLabel.marko": `import { frontendOf } from "@ingenioz-it/caits/di/frontend";
 import { NoteLabelChosen } from "#context/event/NoteLabelChosen.js";
-import type { Label } from "#frontend-shared/domain/value-object/Label.js";
 import "./NoteLabel.scss";
 
-export interface Input { label: Label }
+export interface Input { label: string }
 
 <button onClick() { frontendOf($global, "notes").events.publish(new NoteLabelChosen()); }><badge label=input.label/></button>
 `,
@@ -251,6 +248,12 @@ const backendRoute = "src/routes/_backend/api/notes/+handler.ts";
 const controller = "src/backend/notes/command/add-note/add-note.http.controller.ts";
 const backendAdapter = "src/backend/notes/infra/note-repository/in-memory-note-repository.ts";
 const frontendAdapter = "src/frontend/notes/infra/notes-gateway/http-notes-gateway.ts";
+const frontendHandler = "src/frontend/notes/query/list-notes/list-notes.handler.ts";
+/** NotesLoaded, a result of the use case list-notes: its handler publishes it. */
+const RESULT = {
+  "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n  readonly count: number = 0;\n}\n',
+  [frontendHandler]: `import { NotesLoaded } from "#context/event/NotesLoaded.js";\n${project[frontendHandler]}`
+};
 /** The imports of a di.ts of the backend that defines the key ReportError of the kernel. */
 const REPORT_ERROR = 'import type { Container } from "@ingenioz-it/caits/di/Container";\nimport { ReportError } from "@ingenioz-it/caits/messaging/ReportError";\n';
 /** The import of the SocketController of the kernel. */
@@ -339,6 +342,10 @@ const cases = [
     files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.loaded" as const; }\nexport const LIMIT = 10;\n' }
   },
   { rule: "event-type-names-context", breaks: "the type of an event is not its name", files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded { readonly type = "notes.load" as const; }\n' } },
+  {
+    rule: "messages-carry-only-data", breaks: "an event keeps an object of the domain",
+    files: { "src/frontend/notes/event/NotesLoaded.ts": 'import type { Label } from "#frontend-shared/domain/value-object/Label.js";\n\nexport class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n\n  constructor(readonly label: Label) {}\n}\n' }
+  },
 
   { rule: "frontend-presentation-shape", breaks: "the presentation holds a helper out of a view", files: { "src/frontend/notes/presentation/helpers.ts": "export const trim = (text: string) => text.trim();\n" } },
   { rule: "zod-where-data-comes-in", breaks: "the di.ts of the backend imports zod", files: { "src/backend/notes/di.ts": `import { z } from "zod";\n${project["src/backend/notes/di.ts"]}` } },
@@ -417,6 +424,14 @@ const cases = [
   { rule: "domain-imports-no-infra", breaks: "the domain imports an adapter", files: { [entity]: 'import "#context/infra/note-repository/in-memory-note-repository.js";\n\nexport class Note {}\n' } },
   { rule: "application-imports-no-presentation", breaks: "a handler imports its controller", files: { [handler]: 'import "./add-note.http.controller.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
   { rule: "application-imports-no-infra", breaks: "a handler imports an adapter", files: { [handler]: 'import "#context/infra/note-repository/in-memory-note-repository.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' } },
+  {
+    rule: "presentation-imports-only-events-of-domain", breaks: "the store of the frontend imports a value object",
+    files: { [store]: `import type { Label } from "#frontend-shared/domain/value-object/Label.js";\n${project[store]}` }
+  },
+  {
+    rule: "presentation-imports-the-events-it-publishes", breaks: "a presenter reads an event that a handler publishes",
+    files: { "src/frontend/notes/presentation/view/notes-block/presentNotesBlock.ts": 'import type { NotesLoaded } from "#context/event/NotesLoaded.js";\n\nexport const countOf = (loaded: NotesLoaded) => loaded.count;\n', ...RESULT }
+  },
   { rule: "presentation-imports-no-infra", breaks: "a controller imports an adapter", files: { [controller]: `import "#context/infra/note-repository/in-memory-note-repository.js";\n${project[controller]}` } },
   {
     rule: "infra-imports-no-presentation", breaks: "an adapter of the frontend imports a view",
@@ -1039,6 +1054,40 @@ export class AddNoteHttpController extends Controller {
     ] },
 
   {
+    rule: "messages-carry-only-data", branch: "a field that names the domain, which the constructor declares or not",
+    files: { "src/frontend/notes/event/NotesLoaded.ts": 'import type { Label } from "#frontend-shared/domain/value-object/Label.js";\n\nexport class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n  readonly labels: readonly Label[];\n\n  constructor(readonly first: Label["text"]) {\n    this.labels = [];\n  }\n}\n' }, expected: [
+      ["src/frontend/notes/event/NotesLoaded.ts", 5, "The field labels of NotesLoaded.ts names Label, of the domain, but an event carries only data: in the frontend, only the handlers use the domain. Give labels the type of the data that it carries, and let the constructor copy into it the values of Label."],
+      ["src/frontend/notes/event/NotesLoaded.ts", 7, "The field first of NotesLoaded.ts names Label, of the domain, but an event carries only data: in the frontend, only the handlers use the domain. Give first the type of the data that it carries, and let the constructor copy into it the values of Label."]
+    ]
+  },
+  {
+    rule: "messages-carry-only-data", branch: "a field without a type, which the constructor declares or not",
+    files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n  readonly count = 0;\n\n  constructor(readonly first = "") {}\n}\n' }, expected: [
+      ["src/frontend/notes/event/NotesLoaded.ts", 3, "The field count of NotesLoaded.ts declares no type, so TypeScript takes it from its value or from the constructor, which may give it an object of the domain, but an event carries only data. Declare the type of count."],
+      ["src/frontend/notes/event/NotesLoaded.ts", 5, "The field first of NotesLoaded.ts declares no type, so TypeScript takes it from its value or from the constructor, which may give it an object of the domain, but an event carries only data. Declare the type of first."]
+    ]
+  },
+  {
+    rule: "messages-carry-only-data", branch: "a method, a property whose value is a function, and a getter",
+    files: { "src/frontend/notes/event/NotesLoaded.ts": 'export class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n  readonly format = (): string => "";\n\n  get first(): string { return ""; }\n\n  count(): number { return 0; }\n}\n' }, expected: [
+      ["src/frontend/notes/event/NotesLoaded.ts", 3, "NotesLoaded.ts has the method format, but an event carries only data: in the frontend, only the handlers use the domain. Remove format, and give the event a field with the value that it gives."],
+      ["src/frontend/notes/event/NotesLoaded.ts", 7, "NotesLoaded.ts has the method count, but an event carries only data: in the frontend, only the handlers use the domain. Remove count, and give the event a field with the value that it gives."],
+      ["src/frontend/notes/event/NotesLoaded.ts", 5, "NotesLoaded.ts has the getter first, but an event carries only data: in the frontend, only the handlers use the domain. Remove first, and give the event a field with the value that it gives."]
+    ]
+  },
+  {
+    rule: "messages-carry-only-data", branch: "an event whose constructor copies the values of an object of the domain into its fields",
+    files: { "src/frontend/notes/event/NotesLoaded.ts": 'import type { Label } from "#frontend-shared/domain/value-object/Label.js";\nimport type { NotesRequested } from "#context/event/NotesRequested.js";\n\nexport class NotesLoaded {\n  readonly type = "notes.loaded" as const;\n  readonly text: string;\n\n  constructor(label: Label, readonly requested: NotesRequested["type"], readonly at: Date) {\n    this.text = label.text;\n  }\n\n  static readonly LIMIT = 10;\n}\n' }, expected: []
+  },
+  {
+    rule: "messages-carry-only-data", branch: "an input DTO that keeps an object of the domain, and has a getter",
+    files: { "src/frontend/notes/query/list-notes/list-notes.dto.ts": 'import type { Label } from "#frontend-shared/domain/value-object/Label.js";\n\nexport class ListNotesQuery {\n  constructor(readonly label: Label) {}\n\n  get text(): string { return ""; }\n}\n' }, expected: [
+      ["src/frontend/notes/query/list-notes/list-notes.dto.ts", 4, "The field label of list-notes.dto.ts names Label, of the domain, but an input DTO carries only data: in the frontend, only the handlers use the domain. Give label the type of the data that it carries, and let the constructor copy into it the values of Label."],
+      ["src/frontend/notes/query/list-notes/list-notes.dto.ts", 6, "list-notes.dto.ts has the getter text, but an input DTO carries only data: in the frontend, only the handlers use the domain. Remove text, and give the input DTO a field with the value that it gives."]
+    ]
+  },
+  { rule: "messages-carry-only-data", branch: "an event of the domain of the backend", files: { "src/backend/notes/domain/event/NoteAdded.ts": 'import type { Note } from "#context/domain/entity/Note.js";\n\nexport class NoteAdded {\n  constructor(readonly note: Note) {}\n}\n' }, expected: [] },
+  {
     rule: "frontend-presentation-shape", branch: "at the root of the presentation, used by one view",
     files: {
       "src/frontend/notes/presentation/helpers.ts": "export const trim = (text: string) => text.trim();\n",
@@ -1376,8 +1425,8 @@ export class AddNoteHttpController extends Controller {
   { rule: "imports-by-shortcut", branch: "a file of shared in the backend", files: { [entity]: 'import "../../../shared/domain/value-object/Text.js";\n\nexport class Note {}\n' }, expected: [
       ["src/backend/notes/domain/entity/Note.ts", 1, "This file imports ../../../shared/domain/value-object/Text.js, which goes up a folder: the import breaks when the file moves. Import it as #shared/domain/value-object/Text.js."]
     ] },
-  { rule: "imports-by-shortcut", branch: "a file of shared in the frontend", files: { "src/frontend/notes/presentation/NotesFrontend.ts": 'import "../../shared/domain/value-object/Label.js";\n\nexport type NotesFrontend = { events: object };\n' }, expected: [
-      ["src/frontend/notes/presentation/NotesFrontend.ts", 1, "This file imports ../../shared/domain/value-object/Label.js, which goes up a folder: the import breaks when the file moves. Import it as #frontend-shared/domain/value-object/Label.js."]
+  { rule: "imports-by-shortcut", branch: "a file of shared in the frontend", files: { "src/frontend/notes/presentation/NotesFrontend.ts": 'import "../../shared/event/LabelChosen.js";\n\nexport type NotesFrontend = { events: object };\n' }, expected: [
+      ["src/frontend/notes/presentation/NotesFrontend.ts", 1, "This file imports ../../shared/event/LabelChosen.js, which goes up a folder: the import breaks when the file moves. Import it as #frontend-shared/event/LabelChosen.js."]
     ] },
   { rule: "imports-by-shortcut", branch: "a route", files: { "src/routes/_frontend/+page.marko": 'import NotesBlock from "../../frontend/notes/presentation/view/notes-block/NotesBlock.marko";\n\n<main><${NotesBlock}/></main>\n' }, expected: [
       ["src/routes/_frontend/+page.marko", 1, "This file imports ../../frontend/notes/presentation/view/notes-block/NotesBlock.marko, which goes up a folder: the import breaks when the file moves. Import it as #frontend/notes/presentation/view/notes-block/NotesBlock.marko."]
@@ -1463,6 +1512,42 @@ export class AddNoteHttpController extends Controller {
   { rule: "application-imports-no-infra", branch: "a file of the infra out of the folders of the ports", files: { [handler]: 'import "#context/infra/helpers.js";\n\nimport type { AddNoteOutput } from "./add-note.dto.js";\nexport class AddNoteHandler { execute(): AddNoteOutput { return new AddNoteOutput(); } }\n' }, expected: [
       ["src/backend/notes/command/add-note/add-note.handler.ts", 1, "The application layer must not import the infra layer (src/backend/notes/infra/helpers.js). Depend on its port in domain/port/ instead, and give the port its adapter in src/backend/notes/di.ts."]
     ] },
+  { rule: "presentation-imports-only-events-of-domain", branch: "the store of the frontend", files: { [store]: `import type { Label } from "#frontend-shared/domain/value-object/Label.js";\n${project[store]}` }, expected: [
+      ["src/frontend/notes/presentation/store/notesStore.ts", 1, "The presentation layer must not import a file of domain/ (src/frontend/shared/domain/value-object/Label.js): in the frontend, of the domain, the presentation imports only the events, in event/. Let the store send the DTO of a use case with the state that the use case needs, let its handler build the objects of the domain and let them decide, and let it publish the result in its events."]
+    ] },
+  { rule: "presentation-imports-only-events-of-domain", branch: "a controller of the backend, which reads the domain", files: { [controller]: `import "#context/domain/entity/Note.js";\n${project[controller]}` }, expected: [] },
+  { rule: "presentation-imports-only-events-of-domain", branch: "the domain of another context: contexts-isolated says it", files: { [store]: `import "#frontend/alerts/domain/value-object/Level.js";\n${project[store]}` }, expected: [] },
+  {
+    rule: "presentation-imports-the-events-it-publishes", branch: "a presenter that names an event that a handler publishes",
+    files: { "src/frontend/notes/presentation/view/notes-block/presentNotesBlock.ts": 'import type { NotesLoaded } from "#context/event/NotesLoaded.js";\n\nexport const countOf = (loaded: NotesLoaded) => loaded.count;\n', ...RESULT }, expected: [
+      ["src/frontend/notes/presentation/view/notes-block/presentNotesBlock.ts", 1, "This file imports NotesLoaded (src/frontend/notes/event/NotesLoaded.js), which src/frontend/notes/query/list-notes/list-notes.handler.ts publishes, but only the store imports an event that a handler publishes: it copies its data into its state. To show these data, read the state of src/frontend/notes/presentation/store/notesStore.ts. To tell what the person did, publish an event that no handler publishes: give the view an event of its own, or let the handler publish its own result."]
+    ]
+  },
+  {
+    rule: "presentation-imports-the-events-it-publishes", branch: "a loader that imports an event that a handler publishes, without a name",
+    files: { "src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts": 'import "#context/event/NotesLoaded.js";\n', ...RESULT }, expected: [
+      ["src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts", 1, "This file imports src/frontend/notes/event/NotesLoaded.js, which src/frontend/notes/query/list-notes/list-notes.handler.ts publishes, but only the store imports an event that a handler publishes: it copies its data into its state. To show these data, read the state of src/frontend/notes/presentation/store/notesStore.ts. To tell what the person did, publish an event that no handler publishes: give the view an event of its own, or let the handler publish its own result."]
+    ]
+  },
+  {
+    rule: "presentation-imports-the-events-it-publishes", branch: "the store, which copies the data of the event into its state",
+    files: { [store]: `import { NotesLoaded } from "#context/event/NotesLoaded.js";\n${project[store]}`, ...RESULT }, expected: []
+  },
+  {
+    rule: "presentation-imports-the-events-it-publishes", branch: "an event of shared that a handler publishes: shared-events-in-map says it",
+    files: {
+      "src/frontend/notes/presentation/view/notes-block/loadNotesBlock.ts": 'import "#frontend-shared/event/LabelChosen.js";\n',
+      [frontendHandler]: `import { LabelChosen } from "#frontend-shared/event/LabelChosen.js";\n${project[frontendHandler]}`
+    }, expected: []
+  },
+  {
+    rule: "presentation-imports-the-events-it-publishes", branch: "the type that joins the events, which a handler imports too",
+    files: {
+      "src/frontend/notes/event/NotesEvent.ts": 'import type { NotesRequested } from "#context/event/NotesRequested.js";\n\nexport type NotesEvent = NotesRequested;\n',
+      [frontendHandler]: `import type { NotesEvent } from "#context/event/NotesEvent.js";\n${project[frontendHandler]}`,
+      "src/frontend/notes/presentation/NotesFrontend.ts": 'import type { NotesEvent } from "#context/event/NotesEvent.js";\n\nexport type NotesFrontend = { events: NotesEvent };\n'
+    }, expected: []
+  },
   { rule: "presentation-imports-no-infra", branch: "a controller", files: { [controller]: `import "#context/infra/note-repository/in-memory-note-repository.js";\n${project[controller]}` }, expected: [
       ["src/backend/notes/command/add-note/add-note.http.controller.ts", 1, "The presentation layer must not import the infra layer (src/backend/notes/infra/note-repository/in-memory-note-repository.js): a controller sends a DTO to its use case, and the handler uses the port. Send the DTO of add-note, and let src/backend/notes/command/add-note/add-note.handler.ts depend on NoteRepository (src/backend/notes/domain/port/note-repository/NoteRepository.ts); src/backend/notes/di.ts gives the port its adapter."]
     ] },
@@ -2092,7 +2177,7 @@ export default [when(LabelChosen, () => [new AlertShown()]), share(AlertShown, (
     ]);
   });
 
-  test("in the frontend, when gives the events of the context; a line may build the values of the domain that its events hold", () => {
+  test("in the frontend, when gives the events of the context; a line may build the values of the domain that its events take", () => {
     const imports = `${FRONTEND_MAP_IMPORTS}import { Label } from "#frontend-shared/domain/value-object/Label.js";\n`;
     expect(messagesWith({ [frontendMap]: `${imports}\nexport default [when(LabelChosen, () => [new LabelChosen(), new NotesRequested(new Label("a"))]), share(NoteLabelChosen, () => [new LabelChosen()])];\n` })).toEqual([
       ["context-map-line-direction", "The line `when(LabelChosen, …)` gives LabelChosen, which is not an event of notes, but when(…) gives what its context reacts to. Give an event of src/frontend/notes/event/ instead."]

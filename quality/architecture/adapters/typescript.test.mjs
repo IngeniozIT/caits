@@ -32,7 +32,7 @@ describe("readTypeScript", () => {
     expect(read(readTypeScript("src/backend/notes/infra/clock/adapter.ts", TEXT))).toEqual(expected);
   });
 
-  test("gives the properties that the constructor of a class declares with its parameters, and whether each one is readonly", () => {
+  test("gives the properties that the constructor of a class declares with its parameters, whether each one is readonly, and the names that its type names", () => {
     const facts = readTypeScript("src/backend/notes/command/add-note/add-note.handler.ts", `export class AddNoteHandler {
   constructor(
     private readonly notes: NoteRepository,
@@ -45,9 +45,43 @@ export class Other {}
 `);
 
     expect(facts.classes.map(({ name, parameterProperties }) => [name, parameterProperties])).toEqual([
-      ["AddNoteHandler", [{ name: "notes", readonly: true, line: 3 }, { name: "clock", readonly: false, line: 4 }, { name: "limit", readonly: true, line: 5 }]],
+      ["AddNoteHandler", [
+        { name: "notes", readonly: true, types: ["NoteRepository"], line: 3 },
+        { name: "clock", readonly: false, types: ["Clock"], line: 4 },
+        { name: "limit", readonly: true, types: null, line: 5 }
+      ]],
       ["Other", []]
     ]);
+  });
+
+  test("gives whether each property is static, and the names that its type names, at each depth and once each, or null without a type", () => {
+    const facts = readTypeScript("src/frontend/notes/event/NotesLoaded.ts", `export class NotesLoaded {
+  readonly type = "notes.loaded" as const;
+  readonly page: K.Page;
+  readonly shape: { readonly labels: readonly Label[]; readonly last: Label; readonly first: Settings["first"] };
+  readonly of: ReturnType<typeof Page.of>;
+  readonly count: number;
+  static readonly LIMIT = 10;
+}
+`);
+
+    expect(facts.classes[0].properties.map(({ name, isStatic, types }) => [name, isStatic, types])).toEqual([
+      ["type", false, null], ["page", false, ["K"]], ["shape", false, ["Label", "Settings"]], ["of", false, ["ReturnType", "Page"]], ["count", false, []],
+      ["LIMIT", true, null]
+    ]);
+  });
+
+  test("gives the getters of a class, out of the static and the computed ones", () => {
+    const facts = readTypeScript("src/frontend/notes/event/NotesLoaded.ts", `export class NotesLoaded {
+  get first(): string { return ""; }
+  static get none(): number { return 0; }
+  get [Symbol.toStringTag](): string { return ""; }
+  set last(value: string) {}
+  count(): number { return 0; }
+}
+`);
+
+    expect(facts.classes[0].getters).toEqual([{ name: "first", line: 2 }]);
   });
 
   test("gives what each call takes first: its name when it is a name, and its text", () => {
