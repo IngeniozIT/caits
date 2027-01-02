@@ -1905,8 +1905,22 @@ describe("the routes of the documents", () => {
     expect(violationsWith({ "src/routes/_frontend/blog/`rss.xml`/+handler.ts": 'export { notesFeed as GET } from "#frontend/notes/presentation/view/notes-feed/notesFeed.js";\n' })).toEqual([]);
   });
 
+  const view = 'export { picture as GET } from "#frontend/notes/presentation/view/picture/picture.js";\n';
+
+  test.for([
+    { name: "a document at a dynamic address", files: { "src/routes/_frontend/img/$picture/+handler.ts": view } },
+    { name: "a document at every address under a path", files: { "src/routes/_frontend/img/$$path/+handler.ts": view } },
+    { name: "a page at a dynamic address, with its handler", files: { "src/routes/_frontend/notes/$slug/+page.marko": "<p>A note</p>\n", "src/routes/_frontend/notes/$slug/+handler.ts": view } }
+  ])("$name gives a view and breaks no rule", ({ files }) => {
+    expect(violationsWith(files)).toEqual([]);
+  });
+
   test.for([
     ["a page of the frontend has a handler", "src/routes/_frontend/notes/+handler.ts"],
+    ["the folder of the handler is under a dynamic address", "src/routes/_frontend/notes/$slug/edit/+handler.ts"],
+    ["a dynamic address is a flat route", "src/routes/_frontend/notes/$slug+handler.ts"],
+    ["the name of a folder holds a $ after its start", "src/routes/_frontend/notes$slug/+handler.ts"],
+    ["the code of a dynamic address is not its handler", "src/routes/_frontend/notes/$slug/note.ts"],
     ["the folder of a document names no file", "src/routes/_frontend/`notes`/+handler.ts"],
     ["a document is a flat route", "src/routes/_frontend/`sitemap.xml`+handler.ts"],
     ["a document is a file of its own", "src/routes/_frontend/`sitemap.xml`.ts"]

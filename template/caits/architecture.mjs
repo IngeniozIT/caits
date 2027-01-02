@@ -1377,13 +1377,13 @@ export const rules = [
   },
   {
     name: "frontend-routes-content",
-    description: "src/routes/_frontend holds the pages (+page.marko), the layouts (+layout.marko), in component/ the components of Marko that only these pages use and their stylesheets, in style/ the stylesheets (SCSS) of the app, and next to a page or a layout its stylesheet. A document that the pages give in another format than HTML (a sitemap, a feed, llms.txt) has its route as a page has: a folder named after its file, `sitemap.xml`/+handler.ts, which only gives the GET of a view of a frontend context. The routes hold no logic and no test: the code that a test reads lives in a context, with its test.",
+    description: "src/routes/_frontend holds the pages (+page.marko), the layouts (+layout.marko), in component/ the components of Marko that only these pages use and their stylesheets, in style/ the stylesheets (SCSS) of the app, and next to a page or a layout its stylesheet. A document that the pages give in another format than HTML (a sitemap, a feed, llms.txt) has its route as a page has: a folder named after its file, `sitemap.xml`/+handler.ts, which only gives the GET of a view of a frontend context. A folder at a dynamic address ($<name>, or $$<name> for every address under it) may hold such a +handler.ts too, next to its page or alone: the view answers an address that has no content with the status 404. The routes hold no logic and no test: the code that a test reads lives in a context, with its test.",
     on: "file",
     check: ({ path }, { paths }) => {
       if (!path.startsWith("src/routes/_frontend/") || /\/\+(page|layout)\.marko$/.test(path) || /\/component\/[^/]+\.(marko|scss)$/.test(path)
         || /^src\/routes\/_frontend\/style\/([^/]+\/)*[^/]+\.scss$/.test(path)
         || (path.endsWith(".scss") && ["+page.marko", "+layout.marko"].some(name => paths.has(`${folderOf(path)}/${name}`)))
-        || /\/`[\w-]+(\.[\w-]+)+`\/\+handler\.ts$/.test(path)) return;
+        || /\/(`[\w-]+(\.[\w-]+)+`|\$\$?\w+)\/\+handler\.ts$/.test(path)) return;
       const relative = path.slice("src/routes/_frontend/".length);
       const [, before, name, after] = /^(.*?)`([^`]+)`(.*)$/.exec(relative) ?? [];
       if (name !== undefined && !name.includes(".")) {
